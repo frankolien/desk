@@ -5,7 +5,7 @@ import SwiftUI
 
 struct MarketScreen: View {
     private enum Shelf: String, CaseIterable, Identifiable {
-        case perps = "Perps", tokens = "Tokens", watchlist = "Watchlist"
+        case perps = "Perps", tokens = "Tokens", predictions = "Predictions", watchlist = "Watchlist"
         var id: String { rawValue }
     }
 
@@ -23,6 +23,9 @@ struct MarketScreen: View {
     @State private var tokenShelf: TokenShelves.Kind = .crypto
     @State private var tokenShelves = TokenShelves()
     @State private var tokensExpanded = false
+    @State private var predictions = PredictionsModel()
+    @State private var predictionCategory: PredictionCategory = .trending
+    @State private var openEvent: PredictionEvent?
     @State private var selectedTrader: TraderSnapshot?
     @State private var openToken: TokenOpenRequest.Target?
     @State private var directory = TraderDirectory()
@@ -46,13 +49,14 @@ struct MarketScreen: View {
                     VStack(alignment: .leading, spacing: 10) {
                         header.padding(.horizontal, 16)
                         if !Self.tradersOnly {
-                            hotMarkets.padding(.top, 10)
-                            if Showcase.spotTrading && !tickerTokens.isEmpty {
+                            if !Self.predictionsOnly { hotMarkets.padding(.top, 10) }
+                            if Showcase.spotTrading && !tickerTokens.isEmpty && !Self.predictionsOnly {
                                 TrendingTicker(tokens: Array(tickerTokens.prefix(10)), sparklines: sparklines) { token in
                                     openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol)
                                 }
                                 .padding(.top, 18)
                             }
+                            hotPredictions.padding(.top, 22)
                             explore.padding(.top, 26).padding(.horizontal, 16)
                         }
                         if !Self.newsOnly {
@@ -107,6 +111,8 @@ struct MarketScreen: View {
                 SpotTokenPage(target: target, model: model)
                     .toolbar(.hidden, for: .tabBar)
             }
+            .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event) }
+            .task { await predictions.load(.trending) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
             .task { if Showcase.spotTrading { await discovery.run() } }
@@ -138,6 +144,14 @@ struct MarketScreen: View {
             .task { if ProcessInfo.processInfo.arguments.contains("-crowd-demo") { directory.seedCrowdForReview() } }
             .task { if ProcessInfo.processInfo.arguments.contains("-explore-tokens") { shelf = .tokens } }
             .task {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-explore-predictions") { shelf = .predictions }
+                guard arguments.contains("-open-prediction") else { return }
+                while predictions.lists[.trending] == nil { try? await Task.sleep(for: .milliseconds(300)) }
+                let events = predictions.lists[.trending] ?? []
+                openEvent = events.first { $0.count > 3 } ?? events.first
+            }
+            .task {
                 guard ProcessInfo.processInfo.arguments.contains("-open-news") else { return }
                 while news.items.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                 article = news.items.first
@@ -158,6 +172,15 @@ struct MarketScreen: View {
     private static var tradersOnly: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-trade-traders") || newsOnly
+        #else
+        false
+        #endif
+    }
+
+    /// Brings the predictions sections to the top of the page for a screenshot.
+    private static var predictionsOnly: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-trade-predictions")
         #else
         false
         #endif
@@ -288,6 +311,51 @@ struct MarketScreen: View {
         }
     }
 
+    /// The same strip as Hot Markets, for what people are betting on today.
+    private var hotPredictions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                sectionTitle("Hot Predictions")
+                Text("Most traded on Polymarket today")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+            }
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    if let events = predictions.lists[.trending], !events.isEmpty {
+                        ForEach(events.prefix(8)) { event in
+                            Button { openEvent = event } label: { HotPredictionCard(event: event) }
+                                .buttonStyle(.plain)
+                        }
+                    } else {
+                        ForEach(0..<2, id: \.self) { _ in hotPlaceholder }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var predictionRows: some View {
+        let events = predictions.lists[predictionCategory] ?? []
+        if events.isEmpty {
+            if predictions.failed.contains(predictionCategory) {
+                emptyShelf("Predictions couldn't load. Pull down to try again.")
+            } else {
+                placeholderRows(3)
+            }
+        } else {
+            VStack(spacing: 10) {
+                ForEach(events) { event in
+                    Button { openEvent = event } label: { PredictionEventCard(event: event) }
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private var hotPlaceholder: some View {
         RoundedRectangle(cornerRadius: 22, style: .continuous)
             .fill(Color.white.opacity(0.05))
@@ -302,33 +370,40 @@ struct MarketScreen: View {
     private var explore: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Explore Markets")
-            HStack(spacing: 8) {
-                ForEach(Shelf.allCases.filter { Showcase.spotTrading || $0 != .tokens }) { item in
-                    Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(.snappy(duration: 0.2)) { shelf = item }
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(shelf == item ? DeskColor.night.color : DeskColor.nightText.color)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .background(shelf == item ? DeskColor.nightText.color : Color.white.opacity(0.08), in: Capsule())
-                            .contentShape(Capsule())
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Shelf.allCases.filter { Showcase.spotTrading || $0 != .tokens }) { item in
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.snappy(duration: 0.2)) { shelf = item }
+                        } label: {
+                            Text(item.rawValue)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(shelf == item ? DeskColor.night.color : DeskColor.nightText.color)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(shelf == item ? DeskColor.nightText.color : Color.white.opacity(0.08), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
+            .scrollClipDisabled()
             switch shelf {
             case .perps:
                 perpRows(market.allMarkets)
             case .tokens:
                 subChips(TokenShelves.Kind.allCases, selected: tokenShelf) { tokenShelf = $0; tokensExpanded = false }
                 tokenRows
+            case .predictions:
+                subChips(PredictionCategory.allCases, selected: predictionCategory) { predictionCategory = $0 }
+                predictionRows
             case .watchlist: watchlistRows
             }
         }
         .task(id: tokenShelf) { await tokenShelves.load(tokenShelf) }
+        .task(id: predictionCategory) { await predictions.load(predictionCategory) }
     }
 
     /// The second row under Tokens: quieter than the shelves above it.
