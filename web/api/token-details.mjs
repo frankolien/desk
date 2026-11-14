@@ -229,6 +229,7 @@ export async function monadSmartMoney({ key, store, get = okxGet, fetchImpl = fe
 
   const smart = (score) => score && score.realized >= MIN_REALIZED_USD && (score.winRate ?? 0) >= 50 && score.tokens >= 3
     && !score.labels.some((label) => SKIP_LABELS.has(label));
+  console.log(`smart-money monad: ${picked.length} tokens, ${trades.length} trades, ${candidates.length} wallets, ${scores.size} scored, ${[...scores.values()].filter(smart).length} smart`);
   // One row per wallet, token and side within an hour: eight fills of one sell are one sell.
   const groups = new Map();
   for (const trade of trades.filter((t) => smart(scores.get(walletOf(t)))).sort((a, b) => b.date - a.date)) {
