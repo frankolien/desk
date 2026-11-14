@@ -1,5 +1,6 @@
 import { encodeAbiParameters, encodeFunctionData } from "viem";
 import { chainName, isBuyable, rpcEndpoint } from "./_chains.mjs";
+import { depositActivity, depositAddress } from "./_deposit.mjs";
 import { AUSD as SEND_AUSD, prepare as prepareSend, status as sendStatus, submit as submitSend } from "./_send.mjs";
 import { redisStore } from "./_store.mjs";
 import { baseUnits, readableUnits, resolveDecimals } from "./swap-quote.mjs";
@@ -364,6 +365,13 @@ export function createHandler(fetchImpl = fetch, store = redisStore()) {
   return async function handler(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     if (["send", "send-submit", "send-status"].includes(req.query?.view)) return sendViews(fetchImpl, store, req, res);
+    // Deposit from any chain (api/_deposit.mjs): the wallet's address, then what arrived there.
+    if (req.query?.view === "deposit" || req.query?.view === "deposit-activity") {
+      if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
+      const ask = { store, fetchImpl, wallet: String(req.query.wallet ?? ""), family: String(req.query.family ?? "evm") };
+      const out = req.query.view === "deposit" ? await depositAddress(ask) : await depositActivity(ask);
+      return res.status(out.status).json(out.body);
+    }
     if (req.query?.view === "execute") {
       if (req.method !== "POST") return res.status(405).json({ error: "POST required" });
       return execute(fetchImpl, req, res);
