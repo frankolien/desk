@@ -217,14 +217,15 @@ export async function monadSmartMoney({ key, store, get = okxGet, fetchImpl = fe
     if (cached[index]) scores.set(wallet, JSON.parse(cached[index]));
     else fresh.push(wallet);
   });
-  const scored = await Promise.all(fresh.slice(0, wallets).map(async (wallet) => {
-    try { return [wallet, monadScore(await mobula(`/api/2/wallet/analysis?wallet=${wallet}&blockchains=monad&period=30d`))]; }
-    catch { return null; }
+  // Each score is kept the moment it arrives, so a build cut off by its deadline still leaves
+  // the next one less to fetch.
+  await Promise.all(fresh.slice(0, wallets).map(async (wallet) => {
+    try {
+      const score = monadScore(await mobula(`/api/2/wallet/analysis?wallet=${wallet}&blockchains=monad&period=30d`));
+      scores.set(wallet, score);
+      if (store) await store.set(cacheKey(wallet), JSON.stringify(score), { ex: SCORE_TTL_S }).catch(() => {});
+    } catch {}
   }));
-  for (const entry of scored.filter(Boolean)) {
-    scores.set(entry[0], entry[1]);
-    if (store) await store.set(cacheKey(entry[0]), JSON.stringify(entry[1]), { ex: SCORE_TTL_S }).catch(() => {});
-  }
 
   const smart = (score) => score && score.realized >= MIN_REALIZED_USD && (score.winRate ?? 0) >= 50 && score.tokens >= 3
     && !score.labels.some((label) => SKIP_LABELS.has(label));
@@ -252,16 +253,28 @@ export async function monadSmartMoney({ key, store, get = okxGet, fetchImpl = fe
     });
 }
 
+/// Each feed's share of the function's 30 seconds, leaving room to store the answer. Past it
+/// the feed counts as empty: a build that runs over is killed and stores nothing at all.
+const SMART_BUILD_MS = 20_000;
+
+export function within(ms, promise) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve([]), ms); });
+  return Promise.race([promise.catch(() => []), late]).finally(() => clearTimeout(timer));
+}
+
 async function handleSmartMoney(req, res) {
   try {
     const key = process.env.MOBULA_API_KEY;
     const store = redisStore();
     // Ten minutes per rebuild, as before: each fresh answer spends up to ~45 Mobula credits.
     // Held in Redis, so a cold edge answers from the last build instead of a 12-second rebuild.
-    const { value, stale } = await lastGood(store, "swr:smart-money", { freshMs: 600_000, keepS: 86_400 }, async () => {
+    // A feed that came back empty is retried after a minute rather than held for ten.
+    const freshMs = (held) => (held?.monad?.length && held?.trades?.length ? 600_000 : 60_000);
+    const { value, stale } = await lastGood(store, "swr:smart-money", { freshMs, keepS: 86_400 }, async () => {
       const [monad, trades] = await Promise.all([
-        key ? monadSmartMoney({ key, store }).catch(() => []) : [],
-        smartMoneyFeed().catch(() => []),
+        key ? within(SMART_BUILD_MS, monadSmartMoney({ key, store })) : [],
+        within(SMART_BUILD_MS, smartMoneyFeed()),
       ]);
       return { observedAt: Date.now(), monad, trades };
     });
