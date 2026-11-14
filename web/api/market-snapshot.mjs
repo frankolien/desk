@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { filter, headlines } from "./_news.mjs";
+import { handlePredictions } from "./_predictions.mjs";
 import { redisStore } from "./_store.mjs";
 
 const TOKENS = {
@@ -48,6 +49,7 @@ async function dexCandles(identity, bar) {
 
 export default async function handler(req, res) {
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
+  if (["predictions", "prediction", "prediction-history"].includes(req.query.view)) return handlePredictions(req, res);
   if (req.query.view === "news") {
     try {
       const items = filter(await headlines({ store: redisStore() }), req.query.symbols);
