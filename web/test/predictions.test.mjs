@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { eventOf, handlePredictions, history, listEvents, outcomeOf } from "../api/_predictions.mjs";
+import { eventOf, handlePredictions, history, listEvents, outcomeOf, settledSide, upDown } from "../api/_predictions.mjs";
 
 const market = (over = {}) => ({
   id: "1", question: "Will Barcelona win?", groupItemTitle: "Barcelona", outcomes: '["Yes", "No"]', outcomePrices: '["0.235", "0.765"]',
@@ -79,4 +79,52 @@ test("the handler serves the three views and says so when Polymarket is down", a
   assert.equal(status, 404);
   await handlePredictions({ query: { view: "predictions" } }, res, { fetchImpl: async () => new Response("no", { status: 500 }) });
   assert.equal(status, 502);
+});
+
+test("an up/down window reads its market, the price to beat and how earlier windows settled", async () => {
+  const now = Date.UTC(2026, 10, 15, 15, 2, 10);
+  const start = Date.UTC(2026, 10, 15, 15, 0, 0) / 1000;
+  const updown = (s, over = {}) => ({
+    id: String(s), slug: `btc-updown-5m-${s}`, title: "Bitcoin Up or Down", description: "Resolves Up if…",
+    markets: [market({ outcomes: '["Up", "Down"]', outcomePrices: '["0.5", "0.5"]', bestBid: 0.37, bestAsk: 0.38, ...over })],
+  });
+  const seen = [];
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    if (url.includes("crypto-price")) return { ok: true, json: async () => ({ openPrice: 64728.15 }) };
+    return { ok: true, json: async () => [
+      updown(start),
+      updown(start - 300, { closed: true, outcomePrices: '["1", "0"]' }),
+      updown(start - 600, { closed: true, outcomePrices: '["0", "1"]' }),
+      updown(start - 900, { closed: false }),
+    ] };
+  };
+  const round = await upDown({ fetchImpl, coin: "btc", window: "5m", now });
+  assert.equal(round.start, start);
+  assert.equal(round.end, start + 300);
+  assert.equal(round.priceToBeat, 64728.15);
+  assert.deepEqual([round.up.label, round.up.price, round.down.label, round.down.price], ["Up", 0.38, "Down", 0.63]);
+  assert.deepEqual(round.past, ["down", "up"], "oldest first; one still settling is left out");
+  assert.ok(seen[0].includes(`slug=btc-updown-5m-${start}`) && seen[0].includes(`slug=btc-updown-5m-${start - 1800}`));
+  assert.ok(seen[1].includes("variant=fiveminute") && seen[1].includes("eventStartTime=2026-11-15T15%3A00%3A00Z"));
+  assert.equal(await upDown({ fetchImpl, coin: "doge", window: "5m", now }), null);
+  assert.equal(await upDown({ fetchImpl, coin: "btc", window: "1h", now }), null);
+});
+
+test("a window counts as settled only once it's closed and paid out to one side", () => {
+  assert.equal(settledSide({ closed: true, outcomePrices: '["1", "0"]' }), "up");
+  assert.equal(settledSide({ closed: true, outcomePrices: '["0", "1"]' }), "down");
+  assert.equal(settledSide({ closed: false, outcomePrices: '["1", "0"]' }), null);
+  assert.equal(settledSide({ closed: true, outcomePrices: '["0.5", "0.5"]' }), null);
+});
+
+test("without a price to beat the window is still served", async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes("crypto-price")) return { ok: false, status: 403, json: async () => ({}) };
+    const s = Math.floor(Date.now() / 1000 / 900) * 900;
+    return { ok: true, json: async () => [{ id: "9", slug: `eth-updown-15m-${s}`, title: "Ethereum Up or Down", markets: [market({ outcomes: '["Up", "Down"]' })] }] };
+  };
+  const round = await upDown({ fetchImpl, coin: "eth", window: "15m" });
+  assert.equal(round.priceToBeat, null);
+  assert.equal(round.symbol, "ETH");
 });

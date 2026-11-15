@@ -8,6 +8,7 @@
 
 const GAMMA = "https://gamma-api.polymarket.com";
 const CLOB = "https://clob.polymarket.com";
+const SITE = "https://polymarket.com";
 
 /// Desk's categories and the Polymarket tag each reads. Trending is every tag.
 export const CATEGORIES = [
@@ -134,6 +135,66 @@ export async function history({ fetchImpl = fetch, tokens, range = "ALL", now = 
   return { range: RANGES[range] ? range : "ALL", series };
 }
 
+/// Up or Down: one market per window per coin, asking whether the coin ends the window at or
+/// above where it started. Windows follow each other back to back and are named
+/// `<coin>-updown-<window>-<start in unix seconds>`.
+export const UPDOWN_COINS = { btc: "BTC", eth: "ETH", sol: "SOL", xrp: "XRP" };
+export const UPDOWN_WINDOWS = { "5m": { seconds: 300, variant: "fiveminute" }, "15m": { seconds: 900, variant: "fifteen" } };
+const PAST = 6;
+
+const slugFor = (coin, window, start) => `${coin}-updown-${window}-${start}`;
+const iso = (seconds) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
+
+/// What one window settled as, from its market once Polymarket has paid it out.
+export function settledSide(market) {
+  if (!market?.closed) return null;
+  const prices = list(market.outcomePrices).map(number);
+  if (prices[0] === 1) return "up";
+  if (prices[1] === 1) return "down";
+  return null;
+}
+
+/// The price a window has to beat: the oracle's price as the window opened.
+async function openPrice(fetchImpl, coin, window, start) {
+  const { seconds, variant } = UPDOWN_WINDOWS[window];
+  const query = new URLSearchParams({ symbol: UPDOWN_COINS[coin], eventStartTime: iso(start), variant, endDate: iso(start + seconds) });
+  try {
+    const body = await read(fetchImpl, `${SITE}/api/crypto/crypto-price?${query}`, 4_000);
+    return number(body?.openPrice);
+  } catch {
+    return null;
+  }
+}
+
+export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", now = Date.now() }) {
+  if (!UPDOWN_COINS[coin] || !UPDOWN_WINDOWS[window]) return null;
+  const { seconds } = UPDOWN_WINDOWS[window];
+  const start = Math.floor(now / 1000 / seconds) * seconds;
+  const starts = [start, ...Array.from({ length: PAST }, (_, i) => start - (i + 1) * seconds)];
+  const query = new URLSearchParams({ limit: String(starts.length) });
+  for (const s of starts) query.append("slug", slugFor(coin, window, s));
+  const [rows, beat] = await Promise.all([read(fetchImpl, `${GAMMA}/events?${query}`), openPrice(fetchImpl, coin, window, start)]);
+  const bySlug = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.slug, row]));
+  const current = bySlug.get(slugFor(coin, window, start));
+  const market = current?.markets?.[0];
+  const outcome = market ? outcomeOf(market) : null;
+  if (!outcome) return null;
+  return {
+    coin, symbol: UPDOWN_COINS[coin], window,
+    id: String(current.id),
+    title: String(current.title ?? "").trim(),
+    image: image(current.image) ?? image(current.icon),
+    start, end: start + seconds,
+    priceToBeat: beat,
+    volume: number(market.volumeNum ?? market.volume) ?? 0,
+    up: outcome.sides[0],
+    down: outcome.sides[1],
+    // Oldest first, the way they're read left to right; a window not yet paid out is skipped.
+    past: starts.slice(1).reverse().map((s) => settledSide(bySlug.get(slugFor(coin, window, s))?.markets?.[0])).filter(Boolean),
+    rules: String(current.description ?? "").trim().slice(0, 2_000),
+  };
+}
+
 /// `view=predictions` (a category's events), `view=prediction` (one event, every answer and its
 /// rules) and `view=prediction-history` (the odds lines), served by the market-snapshot function.
 export async function handlePredictions(req, res, { fetchImpl = fetch } = {}) {
@@ -149,6 +210,12 @@ export async function handlePredictions(req, res, { fetchImpl = fetch } = {}) {
       if (!event) return res.status(404).json({ error: "That market isn't open." });
       res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=60");
       return res.status(200).json({ observedAt: Date.now(), event });
+    }
+    if (view === "updown") {
+      const round = await upDown({ fetchImpl, coin: String(req.query.coin ?? "btc").toLowerCase(), window: String(req.query.window ?? "5m") });
+      if (!round) return res.status(404).json({ error: "That market isn't open right now." });
+      res.setHeader("Cache-Control", "public, s-maxage=2, stale-while-revalidate=5");
+      return res.status(200).json({ observedAt: Date.now(), round });
     }
     const body = await history({ fetchImpl, tokens: req.query.tokens, range: String(req.query.range ?? "ALL") });
     res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
