@@ -213,11 +213,22 @@ struct UpDownScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .preferredColorScheme(.dark)
         .task { await model.run() }
+        #if DEBUG
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-updown-ticket") else { return }
+            while model.round == nil { try? await Task.sleep(for: .milliseconds(300)) }
+            try? await Task.sleep(for: .seconds(2))
+            pick = model.round?.up
+        }
+        #endif
         .onDisappear { model.feed.stop() }
-        .sheet(item: $pick) { side in
+        .sheet(item: $pick) { picked in
             if let round = model.round {
-                UpDownTicketSheet(round: round, side: side, isUp: side == round.up)
-                    .presentationDetents([.medium])
+                // Matched by token: the odds refresh every few seconds, and the sheet should
+                // follow the side's live price rather than the one it was opened with.
+                let isUp = picked.token == round.up.token || (picked.token != round.down.token && picked.label == round.up.label)
+                UpDownTicketSheet(round: round, side: isUp ? round.up : round.down, isUp: isUp)
+                    .presentationDetents(duoPosture == .single ? [.medium, .large] : [.large])
                     .presentationDragIndicator(.visible)
             }
         }
@@ -275,16 +286,17 @@ struct UpDownScreen: View {
                 pickers
                 if let round = model.round {
                     if duoPosture == .seated { facts(round) }
-                    UpDownPads(round: round) { pick = $0 }
-                    Button { showsRules = true } label: {
-                        Label("How this settles", systemImage: "info.circle")
+                    HStack(spacing: 12) {
+                        UpDownSideButton(side: round.up, isUp: true, tall: true) { pick = $0 }
+                        UpDownSideButton(side: round.down, isUp: false, tall: true) { pick = $0 }
                     }
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    Button("How this settles", systemImage: "info.circle") { showsRules = true }
+                        .deskSecondaryButton()
+                        .controlSize(.small)
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Text("All races · \(model.window.label)")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.headline)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                         ForEach(UpDownCoin.allCases) { coin in
                             UpDownRaceTile(coin: coin, window: model.window, selected: coin == model.coin) {
@@ -384,58 +396,30 @@ struct UpDownScreen: View {
     }
 
     private func factRow<Value: View>(_ title: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack(spacing: 0) {
-            Text(title).foregroundStyle(.secondary).frame(width: 122, alignment: .leading)
-            value()
-            Spacer(minLength: 0)
-        }
+        LabeledContent { value() } label: { Text(title) }
     }
 
     private func prediction(_ round: UpDownRound) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Make your prediction").font(.system(size: 17, weight: .bold, design: .rounded))
+                Text("Make your prediction").font(.headline)
                 Spacer()
-                Button { showsRules = true } label: {
-                    Label("Rules", systemImage: "info.circle").labelStyle(.titleAndIcon)
-                }
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
+                Button("Rules", systemImage: "info.circle") { showsRules = true }
+                    .deskSecondaryButton()
+                    .controlSize(.small)
             }
             HStack(spacing: 10) {
-                sideButton(round.up, title: "Up", tint: DeskColor.rise.color)
-                sideButton(round.down, title: "Down", tint: DeskColor.fall.color)
+                UpDownSideButton(side: round.up, isUp: true) { pick = $0 }
+                UpDownSideButton(side: round.down, isUp: false) { pick = $0 }
             }
         }
-    }
-
-    private func sideButton(_ side: UpDownRound.Side, title: String, tint: Color) -> some View {
-        Button { pick = side } label: {
-            Text("\(title)  \(Self.cents(side.price))")
-                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(tint)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(tint.opacity(0.16), in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     private var yourBets: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Your bets").font(.system(size: 17, weight: .bold, design: .rounded))
-            VStack(spacing: 6) {
-                Image(systemName: "chart.line.uptrend.xyaxis")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.secondary)
-                Text("No bets yet").font(.system(size: 15, weight: .semibold, design: .rounded))
-                Text("Betting in AUSD opens soon.")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Your bets").font(.headline)
+            ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
+                                   description: Text("Betting in AUSD opens soon."))
         }
         .padding(.top, 6)
     }
@@ -446,10 +430,12 @@ struct UpDownScreen: View {
         return inWindow.count >= 2 ? inWindow : model.feed.points
     }
 
-    /// Dollars at the precision the coin's price needs: four places under $10, two above.
+    /// Dollars at the precision the coin's price needs: five places under $1, four under $10,
+    /// two above.
     /// A gap is shown at its coin's precision, not its own, so BTC moves by cents.
     static func usd(_ value: Double, scale: Double? = nil) -> String {
-        let digits = (scale ?? value) < 10 ? 4 : 2
+        let reference = scale ?? value
+        let digits = reference < 1 ? 5 : reference < 10 ? 4 : 2
         return "$" + value.formatted(.number.precision(.fractionLength(digits)))
     }
 
@@ -471,7 +457,7 @@ struct UpDownScreen: View {
     }
 }
 
-extension UpDownRound.Side: Identifiable { var id: String { token } }
+extension UpDownRound.Side: Identifiable { var id: String { label } }
 
 /// The live price since the window opened, with the price to beat as a dashed line. The axis
 /// always includes that line, so it's clear at a glance which side is winning.
@@ -544,63 +530,59 @@ struct UpDownTicketSheet: View {
     let side: UpDownRound.Side
     let isUp: Bool
     @State private var stake: Double = 10
+    @Environment(\.dismiss) private var dismiss
 
     private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
     private var payout: Double { side.price > 0 ? stake / side.price : 0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                MarketTokenLogo(symbol: round.symbol, size: 42)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(round.symbol) \(isUp ? "Up" : "Down")")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
-                    Text(UpDownScreen.span(round))
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent {
+                        Text(UpDownScreen.cents(side.price)).monospacedDigit()
+                    } label: {
+                        Label {
+                            Text("\(round.symbol) \(isUp ? "Up" : "Down")").foregroundStyle(tint)
+                            Text(UpDownScreen.span(round))
+                        } icon: {
+                            MarketTokenLogo(symbol: round.symbol, size: 30)
+                        }
+                    }
                 }
-                Spacer()
-                Text(UpDownScreen.cents(side.price))
-                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                Section("Stake") {
+                    Picker("Stake", selection: $stake) {
+                        ForEach([5.0, 10, 25, 100], id: \.self) { Text("\(Int($0)) AUSD").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                Section {
+                    LabeledContent("Pays if \(isUp ? "Up" : "Down") wins", value: String(format: "%.2f AUSD", payout))
+                    LabeledContent("Profit", value: String(format: "+%.2f AUSD", max(0, payout - stake)))
+                } footer: {
+                    Text("Settles on Chainlink's \(round.symbol) price, averaged over the window's last minute. Before fees, at the price right now.")
+                }
             }
-
-            Picker("Stake", selection: $stake) {
-                ForEach([5.0, 10, 25, 100], id: \.self) { Text("\(Int($0)) AUSD").tag($0) }
+            .monospacedDigit()
+            .navigationTitle("Your bet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
-            .pickerStyle(.segmented)
-
-            VStack(spacing: 10) {
-                row("Pays if \(isUp ? "Up" : "Down") wins", String(format: "%.2f AUSD", payout))
-                row("Profit", String(format: "+%.2f AUSD", max(0, payout - stake)))
+            .safeAreaInset(edge: .bottom) {
+                Button {} label: {
+                    Text("Betting opens soon").frame(maxWidth: .infinity)
+                }
+                .deskProminentButton(tint: tint)
+                .controlSize(.large)
+                .disabled(true)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
             }
-            .padding(16)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-            Text("Settles on Chainlink's \(round.symbol) price when the window ends. Before fees, at the price right now.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Betting opens soon")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.45))
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(Color.white.opacity(0.1), in: Capsule())
         }
-        .padding(24)
-        .foregroundStyle(.white)
         .preferredColorScheme(.dark)
-    }
-
-    private func row(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).monospacedDigit()
-        }
-        .font(.system(size: 14, weight: .semibold, design: .rounded))
     }
 }
 
@@ -645,52 +627,52 @@ struct UpDownClock: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let total = max(1, round.end - round.start)
             let left = max(0, round.endDate.timeIntervalSince(context.date))
-            let tint = left <= 30 ? Color.orange : DeskColor.action.color
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.1), lineWidth: 5)
-                Circle()
-                    .trim(from: 0, to: left / total)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 1), value: left)
-                Text(left > 0 ? UpDownScreen.clock(left) : "…")
-                    .font(.system(size: size * 0.26, weight: .bold, design: .rounded).monospacedDigit())
+            Gauge(value: left, in: 0...total) {
+                Text("Time left")
+            } currentValueLabel: {
+                Text(left > 0 ? UpDownScreen.clock(left) : "…").monospacedDigit()
             }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .tint(left <= 30 ? Color.orange : DeskColor.action.color)
+            .scaleEffect(size / 58)
             .frame(width: size, height: size)
+            .animation(.linear(duration: 1), value: left)
         }
         .accessibilityLabel("Time left in this window")
     }
 }
 
-/// Up and Down as two large pads, for the console page.
-struct UpDownPads: View {
-    let round: UpDownRound
+/// Up or Down as a native Liquid Glass button tinted green or red: a capsule on the phone, a
+/// tall pad on iPhone Duo's console page.
+struct UpDownSideButton: View {
+    let side: UpDownRound.Side
+    let isUp: Bool
+    var tall = false
     let onPick: (UpDownRound.Side) -> Void
 
-    var body: some View {
-        HStack(spacing: 12) {
-            pad(round.up, title: "Up", symbol: "arrow.up", tint: DeskColor.rise.color)
-            pad(round.down, title: "Down", symbol: "arrow.down", tint: DeskColor.fall.color)
-        }
-    }
+    private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
+    private var title: String { isUp ? "Up" : "Down" }
+    private var symbol: String { isUp ? "arrow.up" : "arrow.down" }
 
-    private func pad(_ side: UpDownRound.Side, title: String, symbol: String, tint: Color) -> some View {
+    var body: some View {
         Button { Haptics.selection(); onPick(side) } label: {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 26, weight: .heavy))
-                Text(title).font(.system(size: 22, weight: .heavy, design: .rounded))
-                Text("\(UpDownScreen.cents(side.price)) · pays \(String(format: "%.2f", side.price > 0 ? 1 / side.price : 0))×")
-                    .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
-                    .opacity(0.85)
+            if tall {
+                VStack(spacing: 6) {
+                    Image(systemName: symbol).font(.title2.weight(.heavy))
+                    Text(title).font(.title2.weight(.heavy))
+                    Text("\(UpDownScreen.cents(side.price)) · pays \(String(format: "%.2f", side.price > 0 ? 1 / side.price : 0))×")
+                        .font(.footnote.weight(.semibold)).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, minHeight: 96)
+            } else {
+                Label("\(title)  \(UpDownScreen.cents(side.price))", systemImage: symbol)
+                    .font(.headline).monospacedDigit()
+                    .frame(maxWidth: .infinity)
             }
-            .foregroundStyle(tint)
-            .frame(maxWidth: .infinity)
-            .frame(height: 128)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(tint.opacity(0.35)))
-            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .deskProminentButton(tint: tint)
+        .buttonBorderShape(tall ? .roundedRectangle(radius: 26) : .capsule)
+        .controlSize(.large)
     }
 }
 
@@ -736,19 +718,25 @@ struct UpDownRaceTile: View {
                     Text("Reading…").font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
                 }
             }
-            .padding(12)
+            .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(selected ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(selected ? DeskColor.action.color.opacity(0.7) : Color.white.opacity(0.06)))
             .foregroundStyle(.white)
         }
-        .buttonStyle(.plain)
+        .raceTileStyle(selected: selected)
+        .buttonBorderShape(.roundedRectangle(radius: 18))
         .task(id: window) {
             model.window = window
             model.coin = coin
             await model.run()
         }
         .onDisappear { model.feed.stop() }
+    }
+}
+
+private extension View {
+    /// The race on the race page is tinted; the others are plain glass.
+    @ViewBuilder
+    func raceTileStyle(selected: Bool) -> some View {
+        if selected { deskProminentButton(tint: Color.white.opacity(0.2)) } else { deskSecondaryButton() }
     }
 }
