@@ -99,6 +99,12 @@ enum PredictionAPI {
     static func history(tokens: [String], range: PredictionRange) async throws -> History {
         try await get([.init(name: "view", value: "prediction-history"), .init(name: "tokens", value: tokens.joined(separator: ",")), .init(name: "range", value: range.rawValue)])
     }
+
+    static func upDown(coin: UpDownCoin, window: UpDownWindow) async throws -> UpDownRound {
+        struct Body: Decodable { let round: UpDownRound }
+        let body: Body = try await get([.init(name: "view", value: "updown"), .init(name: "coin", value: coin.rawValue), .init(name: "window", value: window.rawValue)])
+        return body.round
+    }
 }
 
 @MainActor @Observable

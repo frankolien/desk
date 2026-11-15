@@ -26,6 +26,7 @@ struct MarketScreen: View {
     @State private var predictions = PredictionsModel()
     @State private var predictionCategory: PredictionCategory = .trending
     @State private var openEvent: PredictionEvent?
+    @State private var showsUpDown = false
     @State private var selectedTrader: TraderSnapshot?
     @State private var openToken: TokenOpenRequest.Target?
     @State private var directory = TraderDirectory()
@@ -112,6 +113,7 @@ struct MarketScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event) }
+            .navigationDestination(isPresented: $showsUpDown) { UpDownScreen() }
             .task { await predictions.load(.trending) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
@@ -146,6 +148,7 @@ struct MarketScreen: View {
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("-explore-predictions") { shelf = .predictions }
+                if arguments.contains("-open-updown") { showsUpDown = true }
                 guard arguments.contains("-open-prediction") else { return }
                 while predictions.lists[.trending] == nil { try? await Task.sleep(for: .milliseconds(300)) }
                 let events = predictions.lists[.trending] ?? []
@@ -323,6 +326,8 @@ struct MarketScreen: View {
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
+                    Button { showsUpDown = true } label: { UpDownEntryCard() }
+                        .buttonStyle(.plain)
                     if let events = predictions.lists[.trending], !events.isEmpty {
                         ForEach(events.prefix(8)) { event in
                             Button { openEvent = event } label: { HotPredictionCard(event: event) }
