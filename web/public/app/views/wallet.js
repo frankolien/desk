@@ -44,6 +44,11 @@ a.wl-row:hover { background: rgba(255, 255, 255, 0.025); }
 .wl-recent { display: grid; gap: 4px; }
 .wl-recent .person { padding: 6px 4px; border-radius: 8px; }
 .wl-recent .person:hover { background: var(--chip); }
+.wl-perp { display: grid; gap: 8px; }
+.wl-perp .wl-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wl-perp .wl-cells .num { font-size: 17px; }
+.wl-perp .about { font-size: 13px; color: var(--text-2); line-height: 1.45; }
+@media (max-width: 720px) { .wl-perp .wl-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .wl-big { font-size: 34px; } .wl-open { flex-wrap: wrap; } .wl-open .field { flex-basis: 100%; } }
 </style>`;
 
@@ -129,8 +134,9 @@ export default async function mount(el, params) {
       <div class="wl-who"><div class="wl-name">${esc(name)}</div><div class="wl-status">${status}</div></div>
       ${isEvm && !own ? `<button class="btn btn-line" type="button" data-follow aria-pressed="${isFollowing(address)}">${isFollowing(address) ? "Following" : "Follow"}</button>` : own ? `<span class="chip chip-brand" style="align-self:center">Your portfolio</span>` : ""}
     </div>
+    <div class="wl-perp" data-perp hidden></div>
     <div class="wl-pnl">
-      <div class="row-between"><span class="eyebrow">PNL</span>
+      <div class="row-between"><span class="eyebrow">Spot PnL</span>
         <div class="seg seg-sm" role="tablist" data-windows>${WINDOWS.map(([k, label]) => `<button type="button" role="tab" data-window="${k}" aria-selected="${k === window_}">${label}</button>`).join("")}</div></div>
       <div data-pnl></div>
       <div class="wl-cells">
@@ -230,6 +236,14 @@ export default async function mount(el, params) {
   });
   paintPnl();
 
+  // The Perpl record: every closed perpetual, read from the exchange's own events, so a profile
+  // link proves the trading rather than a screenshot of it.
+  if (isEvm) {
+    api(`/api/traders?view=history&address=${encodeURIComponent(address)}`, { ttl: 120_000 })
+      .then((history) => { if (el.isConnected) paintPerp($("[data-perp]", el), history); })
+      .catch(() => {});
+  }
+
   const list = $("[data-list]", el);
   const foot = $("[data-foot]", el);
   const tabs = {
@@ -286,6 +300,34 @@ export default async function mount(el, params) {
   paintTab(tab0);
 
   return () => { if (chart) chart.remove(); document.removeEventListener("wallet", onWallet); };
+}
+
+function paintPerp(host, history) {
+  const stats = history?.stats;
+  if (!host || !stats?.trades) return;
+  const since = stats.since ? new Date(stats.since * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null;
+  const sub = [`${stats.trades} closed ${stats.trades === 1 ? "trade" : "trades"}`, stats.winRate != null ? `win rate ${Math.round(stats.winRate * 100)}%` : null, since ? `since ${since}` : null].filter(Boolean).join(" · ");
+  const big = fmtUsd(stats.realised, { sign: true }).replace(/(\.\d{2})$/, "<small>$1</small>");
+  const factor = stats.profitFactor == null ? (stats.grossProfit > 0 ? "∞" : "—") : stats.profitFactor.toFixed(2);
+  const best = stats.bestMarket ? `${esc(stats.bestMarket.symbol)} <span class="up">${fmtUsd(stats.bestMarket.pnl, { sign: true, compact: true })}</span>` : "—";
+  const trades = (history.trades ?? []).slice().sort((a, b) => (b.time ?? 0) - (a.time ?? 0)).slice(0, 8);
+  const rows = trades.map((t) => `<a class="wl-row" href="/app/trade/${esc(t.market)}" data-link>
+      <span class="wl-side"><span class="side-chip ${t.side === "long" ? "long" : "short"}">${t.side === "long" ? "LONG" : "SHORT"}</span></span>
+      <div class="name"><b>${esc(t.market)}${t.leverage ? ` · ${Math.round(t.leverage)}×` : ""}</b><span>${t.entry != null && t.exit != null ? `${fmtUsd(t.entry)} → ${fmtUsd(t.exit)}` : ""}${t.liquidated ? " · liquidated" : ""}</span></div>
+      <div class="right"><b class="num ${dirClass(t.pnl)}">${fmtUsd(t.pnl, { sign: true })}</b><span class="faint">${t.time ? esc(ago(t.time * 1000)) : ""}</span></div></a>`).join("");
+  host.innerHTML = `
+    <div class="row-between"><span class="eyebrow">Perpetuals on Perpl</span><span class="faint" style="font-size:12px">All time · on-chain</span></div>
+    <div class="wl-big ${dirClass(stats.realised)}">${big}</div>
+    <div class="sub">${esc(sub)}</div>
+    <div class="wl-cells">
+      <div class="cell stat"><span class="eyebrow">Profit factor</span><span class="num">${factor}</span></div>
+      <div class="cell stat"><span class="eyebrow">Max drawdown</span><span class="num">${fmtUsd(stats.maxDrawdown, { compact: true })}</span></div>
+      <div class="cell stat"><span class="eyebrow">Volume</span><span class="num">${fmtUsd(stats.volume, { compact: true })}</span></div>
+      <div class="cell stat"><span class="eyebrow">Best market</span><span class="num">${best}</span></div>
+    </div>
+    ${history.summary ? `<div class="about">${esc(history.summary)}</div>` : ""}
+    ${rows ? `<div class="wl-list">${rows}</div>` : ""}`;
+  host.hidden = false;
 }
 
 function mountConnect(el) {
