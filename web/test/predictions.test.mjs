@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { eventOf, handlePredictions, history, listEvents, outcomeOf, settledSide, upDown } from "../api/_predictions.mjs";
+import { displayPrice, eventOf, handlePredictions, history, listEvents, outcomeOf, settledSide, upDown } from "../api/_predictions.mjs";
 
 const market = (over = {}) => ({
   id: "1", question: "Will Barcelona win?", groupItemTitle: "Barcelona", outcomes: '["Yes", "No"]', outcomePrices: '["0.235", "0.765"]',
@@ -92,8 +92,10 @@ test("an up/down window reads its market, the price to beat and how earlier wind
   const fetchImpl = async (url) => {
     seen.push(url);
     if (url.includes("crypto-price")) return { ok: true, json: async () => ({ openPrice: 64728.15 }) };
-    if (url.includes("/book?token_id=111")) return { ok: true, json: async () => ({ asks: [{ price: "0.99" }, { price: "0.97" }], bids: [] }) };
-    if (url.includes("/book?token_id=222")) return { ok: true, json: async () => ({ asks: [], bids: [{ price: "0.02" }] }) };
+    if (url.includes("/book?token_id=111")) return { ok: true, json: async () => ({ asks: [{ price: "0.99" }, { price: "0.97" }], bids: [{ price: "0.91" }] }) };
+    if (url.includes("/book?token_id=222")) return { ok: true, json: async () => ({ asks: [{ price: "0.99" }], bids: [{ price: "0.02" }] }) };
+    if (url.includes("/last-trade-price?token_id=222")) return { ok: true, json: async () => ({ price: "0.06" }) };
+    if (url.includes("/last-trade-price")) return { ok: false, status: 404, json: async () => ({}) };
     return { ok: true, json: async () => [
       updown(start),
       updown(start - 300, { closed: true, outcomePrices: '["1", "0"]' }),
@@ -105,7 +107,7 @@ test("an up/down window reads its market, the price to beat and how earlier wind
   assert.equal(round.start, start);
   assert.equal(round.end, start + 300);
   assert.equal(round.priceToBeat, 64728.15);
-  assert.deepEqual([round.up.label, round.up.price, round.down.label, round.down.price], ["Up", 0.97, "Down", 0.63], "the book's lowest ask; Gamma's price when the book has none");
+  assert.deepEqual([round.up.label, round.up.price, round.down.label, round.down.price], ["Up", 0.94, "Down", 0.06], "the book's middle; the last trade when the spread is wide");
   assert.deepEqual(round.past, ["down", "up"], "oldest first; one still settling is left out");
   assert.ok(seen[0].includes(`slug=btc-updown-5m-${start}`) && seen[0].includes(`slug=btc-updown-5m-${start - 1800}`));
   assert.ok(seen[1].includes("variant=fiveminute") && seen[1].includes("eventStartTime=2026-11-15T15%3A00%3A00Z"));
@@ -129,4 +131,12 @@ test("without a price to beat the window is still served", async () => {
   const round = await upDown({ fetchImpl, coin: "eth", window: "15m" });
   assert.equal(round.priceToBeat, null);
   assert.equal(round.symbol, "ETH");
+});
+
+test("a side's price is the book's middle while the spread is tight, else the last trade", () => {
+  const book = (bids, asks) => ({ bids: bids.map((price) => ({ price: String(price) })), asks: asks.map((price) => ({ price: String(price) })) });
+  assert.equal(displayPrice(book([0.48, 0.47], [0.5, 0.52]), 0.4), 0.49);
+  assert.equal(displayPrice(book([0.01], [0.99]), 0.03), 0.03, "a thin book near the end");
+  assert.equal(displayPrice(book([], [0.99]), null), null);
+  assert.equal(displayPrice(null, 0.7), 0.7);
 });

@@ -166,16 +166,25 @@ async function openPrice(fetchImpl, coin, window, start) {
   }
 }
 
-/// What one share of a token costs right now: the lowest ask on its order book. Gamma's
-/// prices trail the book by minutes, which a five-minute window can't afford.
-async function liveAsk(fetchImpl, token) {
-  try {
-    const book = await read(fetchImpl, `${CLOB}/book?token_id=${token}`, 3_000);
-    const asks = (Array.isArray(book?.asks) ? book.asks : []).map((a) => number(a?.price)).filter((p) => p != null && p > 0);
-    return asks.length ? clamp(Math.min(...asks)) : null;
-  } catch {
-    return null;
-  }
+/// A side's price right now, the way Polymarket shows it: the middle of the book while the
+/// spread is 10 cents or less, the last trade when it's wider (a thin book near a window's end
+/// keeps stray 99-cent asks on the losing side). Gamma's prices trail the book by minutes,
+/// which a five-minute window can't afford; it is the last resort.
+export function displayPrice(book, lastTrade) {
+  const bids = (Array.isArray(book?.bids) ? book.bids : []).map((b) => number(b?.price)).filter((p) => p != null && p > 0);
+  const asks = (Array.isArray(book?.asks) ? book.asks : []).map((a) => number(a?.price)).filter((p) => p != null && p > 0);
+  const bid = bids.length ? Math.max(...bids) : null;
+  const ask = asks.length ? Math.min(...asks) : null;
+  if (bid != null && ask != null && ask >= bid && ask - bid <= 0.1 + 1e-9) return clamp((bid + ask) / 2);
+  return lastTrade != null && lastTrade > 0 ? clamp(lastTrade) : null;
+}
+
+async function livePrice(fetchImpl, token) {
+  const [book, last] = await Promise.all([
+    read(fetchImpl, `${CLOB}/book?token_id=${token}`, 3_000).catch(() => null),
+    read(fetchImpl, `${CLOB}/last-trade-price?token_id=${token}`, 3_000).then((b) => number(b?.price)).catch(() => null),
+  ]);
+  return displayPrice(book, last);
 }
 
 export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", now = Date.now() }) {
@@ -191,7 +200,7 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
   const market = current?.markets?.[0];
   const outcome = market ? outcomeOf(market) : null;
   if (!outcome) return null;
-  const [up, down] = await Promise.all(outcome.sides.map(async (side) => ({ ...side, price: (await liveAsk(fetchImpl, side.token)) ?? side.price })));
+  const [up, down] = await Promise.all(outcome.sides.map(async (side) => ({ ...side, price: (await livePrice(fetchImpl, side.token)) ?? side.price })));
   return {
     coin, symbol: UPDOWN_COINS[coin], window,
     id: String(current.id),
