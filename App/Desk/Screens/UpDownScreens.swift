@@ -51,6 +51,14 @@ final class ChainlinkFeed {
 
     var latest: Point? { points.last }
 
+    /// The average of the last minute's prices: these markets settle on a 60-second average,
+    /// so near the end this, not the last tick, is what decides the window.
+    var minuteAverage: Double? {
+        guard let last = points.last else { return nil }
+        let recent = points.filter { $0.time > last.time.addingTimeInterval(-60) }
+        return recent.isEmpty ? nil : recent.map(\.price).reduce(0, +) / Double(recent.count)
+    }
+
     func follow(_ feed: String) {
         guard feed != symbol else { return }
         symbol = feed
@@ -173,28 +181,31 @@ struct UpDownScreen: View {
     @State private var pick: UpDownRound.Side?
     @State private var showsRules = false
 
+    @Environment(\.duoPosture) private var duoPosture
+
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                pickers
-                if let round = model.round {
-                    header(round)
-                    facts(round)
-                    UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
-                        .frame(height: 230)
-                    prediction(round)
-                    yourBets
-                } else if model.failed {
-                    ContentUnavailableView("This market isn't open right now",
-                                           systemImage: "clock.arrow.circlepath",
-                                           description: Text("A new window opens every few minutes. Try again shortly."))
-                        .padding(.top, 60)
-                } else {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 120)
+        DuoPages {
+            racePage
+        } second: {
+            consolePage
+        } compact: {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    pickers
+                    if let round = model.round {
+                        header(round)
+                        facts(round)
+                        UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
+                            .frame(height: 230)
+                        prediction(round)
+                        yourBets
+                    } else {
+                        waiting
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 40)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 40)
         }
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
@@ -226,6 +237,90 @@ struct UpDownScreen: View {
         }
     }
 
+    @ViewBuilder private var waiting: some View {
+        if model.failed {
+            ContentUnavailableView("This market isn't open right now",
+                                   systemImage: "clock.arrow.circlepath",
+                                   description: Text("A new window opens every few minutes. Try again shortly."))
+                .padding(.top, 60)
+        } else {
+            ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 120)
+        }
+    }
+
+    // MARK: iPhone Duo
+
+    /// The race: the window's chart as large as the page allows, with the clock on it.
+    private var racePage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let round = model.round {
+                header(round)
+                liveGap
+                UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
+                    .frame(maxHeight: .infinity)
+                if duoPosture != .seated { facts(round) }
+            } else {
+                waiting
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    /// The console: the bet itself, then every coin's race at once.
+    private var consolePage: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                pickers
+                if let round = model.round {
+                    if duoPosture == .seated { facts(round) }
+                    UpDownPads(round: round) { pick = $0 }
+                    Button { showsRules = true } label: {
+                        Label("How this settles", systemImage: "info.circle")
+                    }
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("All races · \(model.window.label)")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(UpDownCoin.allCases) { coin in
+                            UpDownRaceTile(coin: coin, window: model.window, selected: coin == model.coin) {
+                                withAnimation(.snappy) { model.coin = coin }
+                            }
+                        }
+                    }
+                }
+                yourBets
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+    }
+
+    /// The gap to the price to beat, large: the number that decides it. Underneath, the
+    /// minute's average, which is what the market actually settles on.
+    @ViewBuilder private var liveGap: some View {
+        if let beat = model.priceToBeat, let now = model.feed.latest?.price {
+            let gap = now - beat
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text("\(gap >= 0 ? "+" : "−")\(Self.usd(abs(gap), scale: beat))")
+                    .font(.system(size: 34, weight: .heavy, design: .rounded).monospacedDigit())
+                    .foregroundStyle(gap >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                    .contentTransition(.numericText(value: gap))
+                if let average = model.feed.minuteAverage {
+                    let settles = average - beat
+                    Text("60-s average: \(settles >= 0 ? "Up" : "Down") by \(Self.usd(abs(settles), scale: beat))")
+                        .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle((settles >= 0 ? DeskColor.rise.color : DeskColor.fall.color).opacity(0.85))
+                }
+            }
+            .animation(.snappy, value: gap)
+        }
+    }
+
     private var pickers: some View {
         HStack(spacing: 10) {
             Picker("Coin", selection: $model.coin) {
@@ -252,16 +347,7 @@ struct UpDownScreen: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let left = max(0, round.endDate.timeIntervalSince(context.date))
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(left > 0 ? Self.clock(left) : "Settling")
-                        .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                    Text("ends in")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            UpDownClock(round: round, size: duoPosture == .single ? 58 : 70)
         }
     }
 
@@ -271,13 +357,13 @@ struct UpDownScreen: View {
         let gap = beat.flatMap { b in now.map { $0 - b } }
         return VStack(alignment: .leading, spacing: 9) {
             factRow("Price to beat") {
-                Text(beat.map(Self.usd) ?? "—").monospacedDigit()
+                Text(beat.map { Self.usd($0) } ?? "—").monospacedDigit()
             }
             factRow("Current price") {
                 HStack(spacing: 8) {
-                    Text(now.map(Self.usd) ?? "—").monospacedDigit()
+                    Text(now.map { Self.usd($0) } ?? "—").monospacedDigit()
                     if let gap, let beat, beat > 0 {
-                        Text("\(gap >= 0 ? "▲" : "▼") \(Self.usd(abs(gap))) (\(Int((abs(gap) / beat * 10_000).rounded())) bps)")
+                        Text("\(gap >= 0 ? "▲" : "▼") \(Self.usd(abs(gap), scale: beat)) (\(Int((abs(gap) / beat * 10_000).rounded())) bps)")
                             .monospacedDigit()
                             .foregroundStyle(gap >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
                     }
@@ -360,8 +446,10 @@ struct UpDownScreen: View {
         return inWindow.count >= 2 ? inWindow : model.feed.points
     }
 
-    static func usd(_ value: Double) -> String {
-        let digits = value < 10 ? 4 : 2
+    /// Dollars at the precision the coin's price needs: four places under $10, two above.
+    /// A gap is shown at its coin's precision, not its own, so BTC moves by cents.
+    static func usd(_ value: Double, scale: Double? = nil) -> String {
+        let digits = (scale ?? value) < 10 ? 4 : 2
         return "$" + value.formatted(.number.precision(.fractionLength(digits)))
     }
 
@@ -544,5 +632,123 @@ struct UpDownEntryCard: View {
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(DeskColor.action.color.opacity(0.35)))
         .foregroundStyle(.white)
+    }
+}
+
+/// The window's time left as a ring that empties, with the clock inside. The last 30 seconds
+/// turn it amber.
+struct UpDownClock: View {
+    let round: UpDownRound
+    var size: CGFloat = 58
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let total = max(1, round.end - round.start)
+            let left = max(0, round.endDate.timeIntervalSince(context.date))
+            let tint = left <= 30 ? Color.orange : DeskColor.action.color
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.1), lineWidth: 5)
+                Circle()
+                    .trim(from: 0, to: left / total)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 1), value: left)
+                Text(left > 0 ? UpDownScreen.clock(left) : "…")
+                    .font(.system(size: size * 0.26, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            .frame(width: size, height: size)
+        }
+        .accessibilityLabel("Time left in this window")
+    }
+}
+
+/// Up and Down as two large pads, for the console page.
+struct UpDownPads: View {
+    let round: UpDownRound
+    let onPick: (UpDownRound.Side) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            pad(round.up, title: "Up", symbol: "arrow.up", tint: DeskColor.rise.color)
+            pad(round.down, title: "Down", symbol: "arrow.down", tint: DeskColor.fall.color)
+        }
+    }
+
+    private func pad(_ side: UpDownRound.Side, title: String, symbol: String, tint: Color) -> some View {
+        Button { Haptics.selection(); onPick(side) } label: {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 26, weight: .heavy))
+                Text(title).font(.system(size: 22, weight: .heavy, design: .rounded))
+                Text("\(UpDownScreen.cents(side.price)) · pays \(String(format: "%.2f", side.price > 0 ? 1 / side.price : 0))×")
+                    .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                    .opacity(0.85)
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 128)
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(tint.opacity(0.35)))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One coin's current race, small: who's winning and by how much, and the clock. Each tile
+/// follows its own coin's price.
+struct UpDownRaceTile: View {
+    let coin: UpDownCoin
+    let window: UpDownWindow
+    let selected: Bool
+    let onSelect: () -> Void
+
+    @State private var model = UpDownModel()
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    MarketTokenLogo(symbol: coin.symbol, size: 24)
+                    Text(coin.symbol).font(.system(size: 15, weight: .bold, design: .rounded))
+                    Spacer(minLength: 0)
+                    if let round = model.round {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(UpDownScreen.clock(max(0, round.endDate.timeIntervalSince(context.date))))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let beat = model.priceToBeat, let now = model.feed.latest?.price {
+                    let gap = now - beat
+                    let tint = gap >= 0 ? DeskColor.rise.color : DeskColor.fall.color
+                    Text(UpDownScreen.usd(now))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                    HStack(spacing: 4) {
+                        Image(systemName: gap >= 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                            .font(.system(size: 9))
+                        Text("\(gap >= 0 ? "Up" : "Down") by \(UpDownScreen.usd(abs(gap), scale: beat))")
+                            .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(tint)
+                } else {
+                    Text("Reading…").font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(selected ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(selected ? DeskColor.action.color.opacity(0.7) : Color.white.opacity(0.06)))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .task(id: window) {
+            model.window = window
+            model.coin = coin
+            await model.run()
+        }
+        .onDisappear { model.feed.stop() }
     }
 }
