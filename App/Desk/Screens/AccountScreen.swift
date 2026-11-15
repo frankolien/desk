@@ -13,6 +13,8 @@ struct AccountScreen: View {
     @State private var showsNetwork = false
     @State private var showsCurrency = false
     @State private var showsNad = false
+    @State private var showsRecord = false
+    @Environment(\.openURL) private var openURL
     @State private var confirmsDelete = false
     @State private var deleteProblem: String?
     @State private var perplPage: PerplPage?
@@ -53,6 +55,33 @@ struct AccountScreen: View {
                                 subtitle: "Face ID confirmation required",
                                 action: { showsWithdraw = true }
                             )
+                        }
+
+                        if let address = model.address?.checksummed {
+                            let tag = IdentityDirectory.shared.identity(for: address)?.tag
+                            settingsSection("YOUR RECORD") {
+                                SettingsRow(
+                                    icon: "chart.line.uptrend.xyaxis",
+                                    tint: .green,
+                                    title: "Share your record",
+                                    subtitle: "Your Perpl PnL and win rate, as a card to post",
+                                    action: { showsRecord = true }
+                                )
+
+                                sectionDivider
+
+                                SettingsRow(
+                                    icon: "person.crop.circle",
+                                    tint: .blue,
+                                    title: "Public profile",
+                                    subtitle: "What people see when they open your link",
+                                    value: tag.map { "@\($0)" },
+                                    action: {
+                                        let link = tag.map { "https://trydesk.trade/@\($0)" } ?? "https://trydesk.trade/app/wallet/\(address)"
+                                        if let url = URL(string: link) { openURL(url) }
+                                    }
+                                )
+                            }
                         }
 
                         if Showcase.nadNames {
@@ -201,7 +230,13 @@ struct AccountScreen: View {
         .task { await TradeAlerts.shared.refreshPermission() }
         #if DEBUG
         .task { if ProcessInfo.processInfo.arguments.contains("-open-nad") { showsNad = true } }
+        .task { if ProcessInfo.processInfo.arguments.contains("-open-record") { showsRecord = true } }
         #endif
+        .sheet(isPresented: $showsRecord) {
+            if let address = model.address?.checksummed {
+                RecordShareSheet(address: address, tag: IdentityDirectory.shared.identity(for: address)?.tag)
+            }
+        }
         .sheet(isPresented: $showsFunding) {
             AddFundsSheet(model: model)
                 .presentationDetents([.large])

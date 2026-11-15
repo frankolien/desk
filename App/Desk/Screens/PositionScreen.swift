@@ -1,7 +1,6 @@
 import DeskPerpl
 import DeskMoney
 import DeskUI
-import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -87,8 +86,10 @@ struct PositionScreen: View {
             #endif
             .sheet(isPresented: $showsShare) {
                 if let figures {
-                    TradeShareSheet(symbol: market.symbol, figures: figures,
-                                    tag: model.address.flatMap { IdentityDirectory.shared.identity(for: $0.checksummed)?.tag })
+                    let tag = model.address.flatMap { IdentityDirectory.shared.identity(for: $0.checksummed)?.tag }
+                    ShareCardSheet(title: "Share position") { photo in
+                        TradeShareCard(symbol: market.symbol, figures: figures, photo: photo, tag: tag)
+                    }
                 }
             }
             .fullScreenCover(isPresented: $showsStudio) {
@@ -803,210 +804,6 @@ extension PerplPosition: @retroactive Identifiable {
     public var id: Int64 { positionID }
 }
 
-private struct TradeShareSheet: View {
-    let symbol: String
-    let figures: PositionFigures
-    let tag: String?
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var photoItem: PhotosPickerItem?
-    @State private var photo: UIImage?
-    @State private var rendered: UIImage?
-    @State private var presentsActivity = false
-    @State private var saveNotice: String?
-    @State private var saver = PhotoSaver()
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                DeskColor.night.color.ignoresSafeArea()
-                GeometryReader { proxy in
-                    let usableWidth = proxy.size.width - 28
-                    let controlsHeight: CGFloat = 174
-                    let cardHeight = min(usableWidth * 1.25, proxy.size.height - controlsHeight)
-                    let cardWidth = cardHeight * 0.8
-
-                    VStack(spacing: 10) {
-                        ShareCardPreview(
-                            symbol: symbol, figures: figures, photo: photo, tag: tag,
-                            width: cardWidth, height: cardHeight)
-                            .frame(maxWidth: .infinity)
-
-                        backgroundPicker
-
-                        HStack(spacing: 10) {
-                            Button(action: save) {
-                                Label("Save", systemImage: "square.and.arrow.down")
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    .frame(maxWidth: .infinity).frame(height: 48)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(DeskColor.nightText.color)
-                            .background(DeskColor.nightChip.color, in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.12)))
-
-                            Button {
-                                rendered = render()
-                                presentsActivity = rendered != nil
-                            } label: {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    .frame(maxWidth: .infinity).frame(height: 48)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(DeskColor.night.color)
-                            .background(DeskColor.action.color, in: Capsule())
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                }
-            }
-            .navigationTitle("Share position")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }.foregroundStyle(DeskColor.action.color)
-                }
-            }
-        }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            Task {
-                guard let data = try? await item.loadTransferable(type: Data.self),
-                      let selected = UIImage(data: data) else { return }
-                photo = selected
-            }
-        }
-        #if DEBUG
-        .task {
-            if ProcessInfo.processInfo.arguments.contains("-share-photo") {
-                photo = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 700)).image { context in
-                    UIColor.systemTeal.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 700))
-                    UIColor.systemOrange.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 120))
-                }
-            }
-        }
-        #endif
-        .sheet(isPresented: $presentsActivity) {
-            if let rendered { ActivitySheet(items: [rendered]) }
-        }
-        .overlay(alignment: .top) {
-            if let saveNotice {
-                Label(saveNotice, systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(DeskColor.nightText.color)
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-    }
-
-    private func save() {
-        guard let image = render() else { return }
-        saver.save(image) { saved in
-            withAnimation(.snappy) {
-                saveNotice = saved ? "Saved to Photos" : "Allow Photos access in Settings to save"
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                withAnimation(.snappy) { saveNotice = nil }
-            }
-        }
-    }
-
-    private var backgroundPicker: some View {
-        let hasPhoto = photo != nil
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("BACKGROUND")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(DeskColor.nightMuted.color)
-            HStack(spacing: 12) {
-                Button { photo = nil; photoItem = nil } label: {
-                    backgroundTile(image: Image("TradeShareCardBackground"), selected: photo == nil)
-                }
-                .buttonStyle(.plain)
-
-                PhotosPicker(selection: $photoItem, matching: .images) {
-                    SharePhotoTile(selected: hasPhoto)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func backgroundTile(image: Image, selected: Bool) -> some View {
-        image.resizable().scaledToFill()
-            .frame(width: 106, height: 68).clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16)
-                .stroke(selected ? DeskColor.action.color : Color.white.opacity(0.1), lineWidth: 2))
-    }
-
-    @MainActor private func render() -> UIImage? {
-        let card = TradeShareCard(symbol: symbol, figures: figures, photo: photo, tag: tag)
-            .frame(width: 900, height: 1125)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = 1
-        renderer.isOpaque = true
-        return renderer.uiImage
-    }
-}
-
-private struct ShareCardPreview: View {
-    let symbol: String
-    let figures: PositionFigures
-    let photo: UIImage?
-    let tag: String?
-    let width: CGFloat
-    let height: CGFloat
-
-    var body: some View {
-        TradeShareCard(symbol: symbol, figures: figures, photo: photo, tag: tag)
-            .frame(width: 900, height: 1125)
-            .scaleEffect(width / 900, anchor: .topLeading)
-            .frame(width: width, height: height, alignment: .topLeading)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.1)))
-    }
-}
-
-private struct SharePhotoTile: View {
-    let selected: Bool
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 16)
-                .fill(DeskColor.nightChip.color)
-                .overlay {
-                    VStack(spacing: 7) {
-                        Image(systemName: selected ? "photo.fill" : "photo.on.rectangle.angled")
-                        Text(selected ? "Photo selected" : "Your photo")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                    }
-                    .foregroundStyle(selected ? DeskColor.nightText.color : DeskColor.nightMuted.color)
-                }
-                .overlay(RoundedRectangle(cornerRadius: 16)
-                    .stroke(selected ? DeskColor.action.color : Color.white.opacity(0.1), lineWidth: 2))
-            Image(systemName: "pencil")
-                .font(.system(size: 11, weight: .bold))
-                .frame(width: 28, height: 28)
-                .foregroundStyle(DeskColor.night.color)
-                .background(DeskColor.action.color, in: Circle())
-                .padding(7)
-        }
-        .frame(width: 106, height: 68)
-    }
-}
-
 private struct TradeShareCard: View {
     let symbol: String
     let figures: PositionFigures
@@ -1096,22 +893,7 @@ private struct TradeShareCard: View {
         // The card's size is fixed and the background fills it from behind; as a ZStack sibling
         // a photo shaped unlike the card would set the stack's size and move every figure.
         .frame(width: Self.size.width, height: Self.size.height)
-        .background {
-            if let photo {
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: Self.size.width, height: Self.size.height)
-                    .clipped()
-                    .overlay { Color.black.opacity(0.58) }
-                    .overlay {
-                        LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.84)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-            } else {
-                Image("TradeShareCardBackground").resizable().scaledToFill()
-                    .frame(width: Self.size.width, height: Self.size.height)
-                    .clipped()
-            }
-        }
+        .background { ShareCardBackground(photo: photo) }
         .clipped()
     }
 
@@ -1123,29 +905,4 @@ private struct TradeShareCard: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
     }
-}
-
-@MainActor
-private final class PhotoSaver: NSObject {
-    private var completion: ((Bool) -> Void)?
-
-    func save(_ image: UIImage, completion: @escaping (Bool) -> Void) {
-        self.completion = completion
-        UIImageWriteToSavedPhotosAlbum(image, self, #selector(finished(_:didFinishSavingWithError:contextInfo:)), nil)
-    }
-
-    @objc nonisolated private func finished(
-        _ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeRawPointer
-    ) {
-        let saved = error == nil
-        Task { @MainActor in self.completion?(saved) }
-    }
-}
-
-private struct ActivitySheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
