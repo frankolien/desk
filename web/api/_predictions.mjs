@@ -166,6 +166,18 @@ async function openPrice(fetchImpl, coin, window, start) {
   }
 }
 
+/// What one share of a token costs right now: the lowest ask on its order book. Gamma's
+/// prices trail the book by minutes, which a five-minute window can't afford.
+async function liveAsk(fetchImpl, token) {
+  try {
+    const book = await read(fetchImpl, `${CLOB}/book?token_id=${token}`, 3_000);
+    const asks = (Array.isArray(book?.asks) ? book.asks : []).map((a) => number(a?.price)).filter((p) => p != null && p > 0);
+    return asks.length ? clamp(Math.min(...asks)) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", now = Date.now() }) {
   if (!UPDOWN_COINS[coin] || !UPDOWN_WINDOWS[window]) return null;
   const { seconds } = UPDOWN_WINDOWS[window];
@@ -179,6 +191,7 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
   const market = current?.markets?.[0];
   const outcome = market ? outcomeOf(market) : null;
   if (!outcome) return null;
+  const [up, down] = await Promise.all(outcome.sides.map(async (side) => ({ ...side, price: (await liveAsk(fetchImpl, side.token)) ?? side.price })));
   return {
     coin, symbol: UPDOWN_COINS[coin], window,
     id: String(current.id),
@@ -187,8 +200,8 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
     start, end: start + seconds,
     priceToBeat: beat,
     volume: number(market.volumeNum ?? market.volume) ?? 0,
-    up: outcome.sides[0],
-    down: outcome.sides[1],
+    up,
+    down,
     // Oldest first, the way they're read left to right; a window not yet paid out is skipped.
     past: starts.slice(1).reverse().map((s) => settledSide(bySlug.get(slugFor(coin, window, s))?.markets?.[0])).filter(Boolean),
     rules: String(current.description ?? "").trim().slice(0, 2_000),
