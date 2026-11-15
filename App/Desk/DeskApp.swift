@@ -36,6 +36,10 @@ struct DeskApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .duoPosture()
+                #if DEBUG
+                .background { DuoProbe() }
+                #endif
                 .preferredColorScheme(.dark)
                 // Putting the phone down is not switching apps. The grace exists for the
                 // second case only, so a lock wipes the key at once.
