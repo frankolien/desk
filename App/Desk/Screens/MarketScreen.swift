@@ -888,43 +888,68 @@ struct PerpDetailScreen: View {
     @State private var tickFade: Task<Void, Never>?
     @State private var scrubbing = false
     @AppStorage("desk.watchlist") private var savedIDs = ""
+    @Environment(\.duoPosture) private var duoPosture
+
+    /// Seated, the chart page is the top half and gets a shorter chart.
+    private var duoPage: DuoPage { duoPosture == .seated ? .stacked : .side }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    detailHeader
-                    priceRow.padding(.top, 26)
-                    chart.padding(.top, 20)
-                    ranges.padding(.top, 16)
-                    if let held = heldHere { yourPosition(held).padding(.top, 22) }
-                    if Showcase.marketChat {
-                        MarketChatPreview(chat: chat) { showsChat = true }.padding(.top, 26)
+            DuoPages {
+                // iPhone Duo, first page: the market and a chart tall enough to read.
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        detailHeader
+                        priceRow.padding(.top, 22)
+                        chart(height: duoPage == .stacked ? 190 : 400).padding(.top, 18)
+                        ranges.padding(.top, 14)
+                        if let held = heldHere { yourPosition(held).padding(.top, 22) }
                     }
-                    tabs.padding(.top, 26)
-                    switch tab {
-                    case .book:
-                        OrderBookView(market: market).padding(.top, 14)
-                    case .holders:
-                        MarketHoldersList(model: holders, directory: directory) { openHolder = $0 }
-                    case .about:
-                        VStack(spacing: 12) {
-                            about
-                            FundingHistoryView(market: market)
-                        }
-                        .padding(.top, 16)
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
-            }
-            .refreshable { await market.refreshNow(); await holders.load(symbol: market.symbol) }
-            .scrollPosition($scrollPosition)
-            .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y > 150 }) { _, past in
-                withAnimation(.snappy(duration: 0.22)) { scrolledPastHeader = past }
+            } second: {
+                // Second page: the book and the crowd, with the trade bar at its foot.
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if Showcase.marketChat {
+                            MarketChatPreview(chat: chat) { showsChat = true }.padding(.bottom, 22)
+                        }
+                        tabs
+                        tabContent
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+                    .padding(.bottom, 24)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { tradeBar }
+            } compact: {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        detailHeader
+                        priceRow.padding(.top, 26)
+                        chart(height: 250).padding(.top, 20)
+                        ranges.padding(.top, 16)
+                        if let held = heldHere { yourPosition(held).padding(.top, 22) }
+                        if Showcase.marketChat {
+                            MarketChatPreview(chat: chat) { showsChat = true }.padding(.top, 26)
+                        }
+                        tabs.padding(.top, 26)
+                        tabContent
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                }
+                .refreshable { await market.refreshNow(); await holders.load(symbol: market.symbol) }
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y > 150 }) { _, past in
+                    withAnimation(.snappy(duration: 0.22)) { scrolledPastHeader = past }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { tradeBar }
             }
         }
         .overlay(alignment: .top) {
@@ -932,7 +957,6 @@ struct PerpDetailScreen: View {
                 compactHeader.transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { tradeBar }
         .toolbar(.hidden, for: .navigationBar)
         .statusBarHidden(scrubbing)
         .task(id: market.symbol) { await holders.run(symbol: market.symbol) }
@@ -1292,13 +1316,28 @@ struct PerpDetailScreen: View {
         }
     }
 
-    @ViewBuilder private var chart: some View {
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case .book:
+            OrderBookView(market: market).padding(.top, 14)
+        case .holders:
+            MarketHoldersList(model: holders, directory: directory) { openHolder = $0 }
+        case .about:
+            VStack(spacing: 12) {
+                about
+                FundingHistoryView(market: market)
+            }
+            .padding(.top, 16)
+        }
+    }
+
+    @ViewBuilder private func chart(height: CGFloat) -> some View {
         if !market.candles.isEmpty, let config = market.market?.config {
             let scale = pow(10.0, Double(config.priceDecimals))
             CandlestickChart(candles: market.candles.map { $0.chartCandle(scale: scale) }) { active in
                 withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }
             }
-                .frame(height: 250)
+                .frame(height: height)
                 .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
                 .overlay(alignment: .topTrailing) { ChartExpandButton { showsStudio = true } }
         } else {
@@ -1307,7 +1346,7 @@ struct PerpDetailScreen: View {
                 SkeletonRow(widthFraction: 0.64)
                 SkeletonRow(widthFraction: 0.76)
             }
-            .frame(height: 250)
+            .frame(height: height)
         }
     }
 
