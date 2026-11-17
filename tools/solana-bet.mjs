@@ -5,7 +5,8 @@
 //   node tools/solana-bet.mjs                      what the wallet holds and the live window
 //   node tools/solana-bet.mjs bet up 5 --yes       buy $5 of Up in the current 15-minute window
 //   node tools/solana-bet.mjs bet down 5 --window 5m --yes
-//   node tools/solana-bet.mjs fuel 3 --yes         turn $3 of USDC into SOL for fees, holding no SOL
+//   node tools/solana-bet.mjs bet up 5 --jupiter --yes   the same, sent through Jupiter as the phone does
+//   node tools/solana-bet.mjs fuel 3 --yes       turn $3 of USDC into SOL for fees, holding no SOL
 //   node tools/solana-bet.mjs claim --yes          collect the payout of every settled winning bet
 //
 // The wallet is ~/.desk-spike/solana-test-wallet.json ({ address, pkcs8 }), made outside the
@@ -16,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
+import { JUPITER, JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
 import { solanaRpc } from "../web/api/_solana.mjs";
 import { ed25519Signer, inspectTransaction, signTransaction, transactionId } from "../web/api/_solana-tx.mjs";
 
@@ -81,8 +82,10 @@ async function bet() {
   console.log(`buying   $${usd} of ${side.label} at ${price(side)} (${side.marketId})`);
   await sleep(2200);
 
+  // Winnings first, the way the app pays for a bet.
+  const mint = (await balances()).jupusd >= usd ? JUPUSD : USDC;
   const began = Date.now();
-  const built = await buildOrder({ owner: wallet.address, marketId: side.marketId, isYes: side.isYes, usd });
+  const built = await buildOrder({ owner: wallet.address, marketId: side.marketId, isYes: side.isYes, usd, mint });
   if (built.status !== 200) throw new Error(`Jupiter wouldn't build it: ${built.body.error}`);
   console.log(`built    in ${seconds(began)} · ${built.body.order.shares} shares · cost $${built.body.order.cost} · fee $${built.body.order.fee}`);
 
@@ -94,8 +97,15 @@ async function bet() {
   const before = await balances();
   const signed = signTransaction(unsigned, wallet);
   const sent = Date.now();
-  const signature = await rpc("sendTransaction", [signed.toString("base64"), { encoding: "base64", skipPreflight: true, maxRetries: 5 }]);
-  console.log(`sent     ${signature} (${transactionId(signed) === signature ? "id matches" : "id differs"})`);
+  let signature = transactionId(signed);
+  if (flag("--jupiter")) {
+    // The way the phone sends: through Jupiter's execute, with no RPC of our own.
+    const response = await fetch(`${JUPITER}/execute`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signedTransaction: signed.toString("base64") }) });
+    console.log(`execute  ${response.status} in ${seconds(sent)} · ${JSON.stringify(await response.json().catch(() => null)).slice(0, 400)}`);
+  } else {
+    signature = await rpc("sendTransaction", [signed.toString("base64"), { encoding: "base64", skipPreflight: true, maxRetries: 5 }]);
+  }
+  console.log(`sent     ${signature}`);
 
   let landed = null;
   let last = "";
