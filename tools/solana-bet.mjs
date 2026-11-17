@@ -5,6 +5,7 @@
 //   node tools/solana-bet.mjs                      what the wallet holds and the live window
 //   node tools/solana-bet.mjs bet up 5 --yes       buy $5 of Up in the current 15-minute window
 //   node tools/solana-bet.mjs bet down 5 --window 5m --yes
+//   node tools/solana-bet.mjs fuel 3 --yes         turn $3 of USDC into SOL for fees, holding no SOL
 //
 // The wallet is ~/.desk-spike/solana-test-wallet.json ({ address, pkcs8 }), made outside the
 // repo and holding small test funds only. Without --yes the order is built and inspected but
@@ -117,5 +118,38 @@ async function bet() {
   console.log(`total    ${seconds(began)} from asking to ${last}`);
 }
 
-const run = args[0] === "bet" ? bet : status;
+const SOL = "So11111111111111111111111111111111111111112";
+const ULTRA = "https://api.jup.ag/ultra/v1";
+
+// Jupiter won't build a bet for a wallet with no SOL. A wallet that holds only dollars gets
+// its first SOL here: an Ultra swap where the market maker pays the network fee.
+async function fuel() {
+  const usd = Number(args[1] ?? 3);
+  if (!(usd >= 1 && usd <= 10)) throw new Error("fuel takes $1 to $10");
+  const began = Date.now();
+  const query = new URLSearchParams({ inputMint: USDC, outputMint: SOL, amount: String(Math.round(usd * 1e6)), taker: wallet.address });
+  const quote = await (await fetch(`${ULTRA}/order?${query}`)).json();
+  if (!quote?.transaction) throw new Error(`Jupiter wouldn't quote it: ${quote?.errorMessage ?? quote?.error ?? "no transaction"}`);
+  console.log(`quote    $${usd} USDC for ${(Number(quote.outAmount) / 1e9).toFixed(5)} SOL · gasless ${quote.gasless} · ${quote.router}`);
+
+  const unsigned = Buffer.from(quote.transaction, "base64");
+  const seen = inspectTransaction(unsigned);
+  console.log(`tx       ${unsigned.length} bytes · fee payer ${seen.feePayer === wallet.address ? "this wallet" : seen.feePayer} · signers ${seen.signers.length}`);
+  if (seen.feePayer === wallet.address) throw new Error("this swap would need SOL the wallet doesn't have");
+  if (!flag("--yes")) { console.log("stopped  not signed or sent (add --yes to swap)"); return; }
+
+  const before = await balances();
+  const signed = signTransaction(unsigned, wallet);
+  const response = await fetch(`${ULTRA}/execute`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ signedTransaction: signed.toString("base64"), requestId: quote.requestId }),
+  });
+  const done = await response.json();
+  console.log(`swap     ${done.status ?? "unknown"}${done.signature ? ` · ${done.signature}` : ""}${done.error ? ` · ${done.error}` : ""} in ${seconds(began)}`);
+  await sleep(4000);
+  const after = await balances();
+  console.log(`now      ${after.usdc.toFixed(2)} USDC · ${after.sol.toFixed(5)} SOL (was ${before.usdc.toFixed(2)} · ${before.sol.toFixed(5)})`);
+}
+
+const run = args[0] === "bet" ? bet : args[0] === "fuel" ? fuel : status;
 run().catch((error) => { console.error(`failed   ${error.message}`); process.exit(1); });
