@@ -59,7 +59,7 @@ let package = Package(
         .testTarget(
             name: "DeskChainTests",
             dependencies: ["DeskChain"],
-            resources: [.process("EnrolmentPayload.json"), .process("EIP712Vectors.json"), .process("TransactionVectors.json")],
+            resources: [.process("EnrolmentPayload.json"), .process("EIP712Vectors.json"), .process("TransactionVectors.json"), .process("SolanaTransactions.json")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(
