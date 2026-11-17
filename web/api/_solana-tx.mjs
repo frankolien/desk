@@ -62,7 +62,70 @@ export function inspectTransaction(serialized) {
   const signers = [];
   for (let i = 0; i < required; i += 1) signers.push(base58(message.subarray(keysAt + 32 * i, keysAt + 32 * (i + 1))));
   const signed = signers.map((_, i) => tx.subarray(slotBytes + 64 * i, slotBytes + 64 * (i + 1)).some((byte) => byte !== 0));
-  return { slots, slotBytes, message, versioned, signers, signed, feePayer: signers[0] ?? null };
+  return { slots, slotBytes, message, versioned, signers, signed, feePayer: signers[0] ?? null, programs: programsOf(message, keysAt, count) };
+}
+
+/// The program each instruction calls, in order. A program is always one of the message's own
+/// keys, never one loaded through a lookup table, so this list is complete.
+function programsOf(message, keysAt, count) {
+  let at = keysAt + 32 * count + 32;
+  const [instructions, read] = compactU16(message, at);
+  at += read;
+  const programs = [];
+  for (let i = 0; i < instructions; i += 1) {
+    const program = message[at];
+    if (program === undefined || program >= count) throw new Error("transaction is malformed");
+    programs.push(base58(message.subarray(keysAt + 32 * program, keysAt + 32 * (program + 1))));
+    at += 1;
+    for (let part = 0; part < 2; part += 1) {
+      const [length, bytes] = compactU16(message, at);
+      at += bytes + length;
+    }
+  }
+  if (at > message.length) throw new Error("transaction is cut short");
+  return programs;
+}
+
+function encodeCompactU16(value) {
+  const out = [];
+  let rest = value;
+  do { out.push((rest & 0x7f) | (rest > 0x7f ? 0x80 : 0)); rest >>= 7; } while (rest > 0);
+  return Buffer.from(out);
+}
+
+/// An unsigned transaction from loose instructions, for a service that hands those back
+/// instead of a finished transaction. Each instruction is { programId, keys: [{ pubkey,
+/// isSigner, isWritable }], data } with data as bytes. The message is the legacy kind, with
+/// every account written out: fine for a handful of instructions, too big for a long route.
+export function compileTransaction({ payer, blockhash, instructions }) {
+  const accounts = new Map([[payer, { signer: true, writable: true }]]);
+  const note = (key, signer, writable) => {
+    const seen = accounts.get(key) ?? { signer: false, writable: false };
+    accounts.set(key, { signer: seen.signer || signer, writable: seen.writable || writable });
+  };
+  for (const ix of instructions) {
+    for (const key of ix.keys) note(key.pubkey, Boolean(key.isSigner), Boolean(key.isWritable));
+    note(ix.programId, false, false);
+  }
+  // Signers first, and within each group the writable ones: the header counts depend on it.
+  const rank = ([key, flags]) => (key === payer ? -1 : (flags.signer ? 0 : 2) + (flags.writable ? 0 : 1));
+  const ordered = [...accounts].sort((a, b) => rank(a) - rank(b));
+  const keys = ordered.map(([key]) => key);
+  const signers = ordered.filter(([, f]) => f.signer).length;
+  const header = Buffer.from([
+    signers,
+    ordered.filter(([, f]) => f.signer && !f.writable).length,
+    ordered.filter(([, f]) => !f.signer && !f.writable).length,
+  ]);
+  const key32 = (text) => { const bytes = fromBase58(text); if (bytes.length !== 32) throw new Error("not a Solana key"); return bytes; };
+  const parts = [header, encodeCompactU16(keys.length), ...keys.map(key32), key32(blockhash), encodeCompactU16(instructions.length)];
+  for (const ix of instructions) {
+    const data = Buffer.from(ix.data);
+    parts.push(Buffer.from([keys.indexOf(ix.programId)]), encodeCompactU16(ix.keys.length), Buffer.from(ix.keys.map((k) => keys.indexOf(k.pubkey))), encodeCompactU16(data.length), data);
+  }
+  const out = Buffer.concat([encodeCompactU16(signers), Buffer.alloc(64 * signers), ...parts]);
+  if (out.length > 1232) throw new Error("transaction is too large");
+  return out;
 }
 
 /// The transaction with `address`'s signature in its slot. Throws if the transaction doesn't

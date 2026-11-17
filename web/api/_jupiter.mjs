@@ -194,7 +194,8 @@ export async function holdings({ fetchImpl = fetch, owner, apiKey }) {
   const { ok, json } = await call(fetchImpl, `/holdings/${owner}`, { base: ULTRA, apiKey });
   if (!ok || !json) return null;
   const held = (mint) => (Array.isArray(json.tokens?.[mint]) ? json.tokens[mint] : []).reduce((sum, account) => sum + (Number(account?.uiAmount) || 0), 0);
-  return { sol: Number(json.uiAmount) || 0, usdc: held(USDC), jupusd: held(JUPUSD) };
+  const raw = (mint) => (Array.isArray(json.tokens?.[mint]) ? json.tokens[mint] : []).reduce((sum, account) => sum + (Number(account?.amount) || 0), 0);
+  return { sol: Number(json.uiAmount) || 0, usdc: held(USDC), jupusd: held(JUPUSD), usdcRaw: raw(USDC), jupusdRaw: raw(JUPUSD) };
 }
 
 /// A swap for the owner to sign, quoted by Jupiter Ultra. `gasless` is whether someone else

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, balanceOf, fuel, handleBets, mintFor, order, overview } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, order, overview } from "../api/_bets.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
-import { fromBase58 } from "../api/_solana-tx.mjs";
+import { compileTransaction, fromBase58, inspectTransaction } from "../api/_solana-tx.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const MAKER = "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP";
@@ -19,19 +19,21 @@ const up = { marketId: "POLY-7092085-0", title: "Up", status: "open", pricing: {
 const down = { marketId: "POLY-7092085-1", title: "Down", status: "open", pricing: { buyYesPriceUsd: 830000, sellYesPriceUsd: 820000 } };
 
 /// Jupiter as these routes see it. `asked` records every call so a test can say what wasn't made.
-function jupiter({ sol = 0.03, usdc = 0, jupusd = 0, markets = [up, down], built = transaction(OWNER), quote = { transaction: transaction(MAKER, OWNER), requestId: "01a1e980-6bac-7758-ace3-6c7f72c88057", outAmount: "20458419", gasless: true } } = {}) {
+function jupiter({ sol = 0.03, usdc = 0, jupusd = 0, markets = [up, down], built = transaction(OWNER), relay = null, quote = { transaction: transaction(MAKER, OWNER), requestId: "01a1e980-6bac-7758-ace3-6c7f72c88057", outAmount: "20458419", gasless: true } } = {}) {
   const asked = [];
   const fetchImpl = async (url, init = {}) => {
     const path = String(url).replace("https://api.jup.ag", "");
     asked.push({ path, body: init.body ? JSON.parse(init.body) : null });
     const answer = (json, status = 200) => ({ ok: status < 400, status, json: async () => json });
     if (path.startsWith("/ultra/v1/holdings/")) {
-      return answer({ uiAmount: sol, tokens: { [USDC]: usdc ? [{ uiAmount: usdc }] : [], [JUPUSD]: jupusd ? [{ uiAmount: jupusd }] : [] } });
+      const account = (amount) => (amount ? [{ uiAmount: amount, amount: String(Math.round(amount * 1e6)) }] : []);
+      return answer({ uiAmount: sol, tokens: { [USDC]: account(usdc), [JUPUSD]: account(jupusd) } });
     }
     if (path.startsWith("/prediction/v1/positions?")) return answer({ data: [] });
     if (path.startsWith("/prediction/v1/events/")) return answer({ eventId: "POLY-1401805", markets });
     if (path === "/prediction/v1/orders") return answer({ transaction: built, txMeta: { lastValidBlockHeight: 42 }, order: { orderPubkey: "ord", positionPubkey: "pos", contracts: "24", orderCostUsd: "4890000", estimatedTotalFeeUsd: "107000" } });
     if (path.startsWith("/ultra/v1/order?")) return answer(quote);
+    if (path === "https://api.relay.link/quote") return relay ? answer(relay) : answer({}, 500);
     return answer({}, 404);
   };
   return { fetchImpl, asked, paths: () => asked.map((a) => a.path.split("?")[0]) };
@@ -121,4 +123,60 @@ test("the routes take the right method and are never cached", async () => {
   assert.deepEqual([built.code, built.body.side], [200, "Up"]);
   assert.equal((await respond("POST", { view: "bet-send" }, { transaction: "nope" })).code, 400);
   assert.equal((await respond("GET", { view: "bet-nothing" })).code, 404);
+});
+
+const DESK = "0x50B240678777451BEfd67B7e8c3b4366482ba8F9";
+const REQUEST = "0x" + "17".repeat(32);
+const BLOCKHASH = "T95trSdTNWVuvww3v6iK9MdgnJm7qPYEGnb8zGbP7Y9";
+const deposit = (over = {}) => ({
+  programId: RELAY_DEPOSIT, data: "0b9c60da27a3b413c0c62d0000000000",
+  keys: [{ pubkey: OWNER, isSigner: true, isWritable: true }, { pubkey: USDC, isSigner: false, isWritable: false }, { pubkey: MAKER, isSigner: false, isWritable: true }], ...over,
+});
+const relayed = (instructions = [deposit()], arrives = "11.96") => ({ steps: [{ id: "deposit", requestId: REQUEST, items: [{ data: { instructions } }] }], details: { currencyOut: { amountFormatted: arrives } } });
+const rpc = async (method) => (method === "getLatestBlockhash" ? { value: { blockhash: BLOCKHASH } } : "5ig");
+
+test("cashing out swaps winnings to USDC first, all of them", async () => {
+  const world = jupiter({ usdc: 3.8, jupusd: 9.9, quote: { transaction: transaction(OWNER), requestId: "01a1ebd2-9eab-734a-80fb-e7de2c1bf6f3", outAmount: "9896000" } });
+  const out = await cashOut({ fetchImpl: world.fetchImpl, rpc, owner: OWNER, to: DESK });
+  assert.deepEqual([out.status, out.body.step, out.body.request], [200, "swap", "01a1ebd2-9eab-734a-80fb-e7de2c1bf6f3"]);
+  const asked = new URLSearchParams(world.asked.find((a) => a.path.startsWith("/ultra/v1/order?")).path.split("?")[1]);
+  assert.deepEqual([asked.get("inputMint"), asked.get("outputMint"), asked.get("amount")], [JUPUSD, USDC, "9900000"]);
+  assert.ok(!world.paths().includes("https://api.relay.link/quote"), "nothing is moved until the swap has landed");
+
+  const thin = jupiter({ jupusd: 9.9, quote: { transaction: transaction(OWNER), requestId: "01a1ebd2-9eab-734a-80fb-e7de2c1bf6f3", outAmount: "9000000" } });
+  assert.equal((await cashOut({ fetchImpl: thin.fetchImpl, rpc, owner: OWNER, to: DESK })).body.reason, "unavailable", "a swap that loses a tenth is not offered");
+});
+
+test("with only USDC left, cashing out is Relay's deposit, built for the owner to sign", async () => {
+  const world = jupiter({ usdc: 12, relay: relayed() });
+  const out = await cashOut({ fetchImpl: world.fetchImpl, rpc, owner: OWNER, to: DESK });
+  assert.deepEqual([out.status, out.body.step, out.body.id, out.body.sends, out.body.arrives], [200, "move", REQUEST, 12, 11.96]);
+  const seen = inspectTransaction(Buffer.from(out.body.transaction, "base64"));
+  assert.deepEqual([seen.signers, seen.programs, seen.versioned], [[OWNER], [RELAY_DEPOSIT], false]);
+  const asked = world.asked.find((a) => a.path === "https://api.relay.link/quote").body;
+  assert.deepEqual(asked, { user: OWNER, recipient: DESK, originChainId: 792703809, destinationChainId: 143, originCurrency: USDC, destinationCurrency: "0x00000000efe302beaa2b3e6e1b18d08d69a9012a", amount: "12000000", tradeType: "EXACT_INPUT" });
+});
+
+test("a cash-out is refused when it isn't one clean deposit for a fair amount", async () => {
+  const reason = async (world, to = DESK) => (await cashOut({ fetchImpl: world.fetchImpl, rpc, owner: OWNER, to })).body.reason;
+  assert.equal(await reason(jupiter({ usdc: 12, relay: relayed() }), "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re"), "invalid");
+  assert.equal(await reason(jupiter({ usdc: 0.4 })), "empty");
+  assert.equal(await reason(jupiter({ usdc: 12, sol: 0 })), "fuel");
+  assert.equal(await reason(jupiter({ usdc: 12 })), "unavailable", "Relay is down");
+  assert.equal(await reason(jupiter({ usdc: 12, relay: relayed([deposit(), deposit()]) })), "unavailable");
+  assert.equal(await reason(jupiter({ usdc: 12, relay: relayed([deposit({ programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" })]) })), "unavailable");
+  assert.equal(await reason(jupiter({ usdc: 12, relay: relayed([deposit({ keys: [{ pubkey: MAKER, isSigner: true, isWritable: true }] })]) })), "unavailable");
+  assert.equal(await reason(jupiter({ usdc: 12, relay: relayed([deposit()], "11.5") })), "unavailable", "more than 3% lost on the way");
+});
+
+test("only a signed Relay deposit is sent on to Solana", async () => {
+  const sent = [];
+  const sending = async (method, params) => { sent.push(method); return "5ig" + params[0].length; };
+  const move = compileTransaction({ payer: OWNER, blockhash: BLOCKHASH, instructions: [{ ...deposit(), data: Buffer.from(deposit().data, "hex") }] }).toString("base64");
+  const out = await cashSend({ rpc: sending, transaction: move });
+  assert.deepEqual([out.status, out.body.signature, sent], [200, "5ig" + move.length, ["sendTransaction"]]);
+  const transfer = compileTransaction({ payer: OWNER, blockhash: BLOCKHASH, instructions: [{ ...deposit({ programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }), data: Buffer.alloc(9) }] }).toString("base64");
+  assert.equal((await cashSend({ rpc: sending, transaction: transfer })).status, 400);
+  assert.equal((await cashSend({ rpc: sending, transaction: "nope" })).status, 400);
+  assert.equal(sent.length, 1);
 });

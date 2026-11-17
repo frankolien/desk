@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
 
-import { base58, compactU16, ed25519Signer, fromBase58, inspectTransaction, signTransaction, transactionId } from "../api/_solana-tx.mjs";
+import { base58, compactU16, compileTransaction, ed25519Signer, fromBase58, inspectTransaction, signTransaction, transactionId } from "../api/_solana-tx.mjs";
 
 const wallet = () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
@@ -58,4 +58,28 @@ test("a wallet refuses a transaction that doesn't ask for its signature", () => 
   const tx = unsigned({ signers: [wallet().address] });
   assert.throws(() => signTransaction(tx, wallet()), /doesn't ask for this wallet/);
   assert.throws(() => inspectTransaction(Buffer.from([1])), /cut short/);
+});
+
+test("loose instructions compile to a message Solana's own layout reads back", () => {
+  const key = (byte) => base58(Buffer.alloc(32, byte));
+  const [payer, cosigner, vault, mint, program, other] = [1, 2, 3, 4, 5, 6].map(key);
+  const tx = compileTransaction({
+    payer, blockhash: key(9),
+    instructions: [
+      { programId: program, data: Buffer.from([7, 7]), keys: [{ pubkey: mint }, { pubkey: vault, isWritable: true }, { pubkey: payer, isSigner: true }] },
+      { programId: other, data: Buffer.alloc(0), keys: [{ pubkey: cosigner, isSigner: true }, { pubkey: mint, isWritable: true }] },
+    ],
+  });
+  const seen = inspectTransaction(tx);
+  assert.deepEqual([seen.signers, seen.programs, seen.versioned, seen.slots], [[payer, cosigner], [program, other], false, 2]);
+  assert.deepEqual(seen.signed, [false, false]);
+  // One read-only signer (the cosigner), two read-only others (the two programs): the mint
+  // was read-only in one instruction and writable in the next, so it is writable.
+  assert.deepEqual([...seen.message.subarray(0, 4)], [2, 1, 2, 6]);
+  const keys = [0, 1, 2, 3, 4, 5].map((i) => base58(seen.message.subarray(4 + 32 * i, 36 + 32 * i)));
+  assert.deepEqual(keys.slice(0, 2), [payer, cosigner]);
+  assert.deepEqual(new Set(keys.slice(2, 4)), new Set([vault, mint]));
+  assert.deepEqual(new Set(keys.slice(4)), new Set([program, other]));
+  const big = Array.from({ length: 40 }, (_, i) => ({ programId: program, data: Buffer.alloc(0), keys: [{ pubkey: key(20 + i) }] }));
+  assert.throws(() => compileTransaction({ payer, blockhash: key(9), instructions: big }), /too large/);
 });

@@ -9,13 +9,17 @@
 ///   POST view=bet-send               { transaction } → sent
 ///   GET  view=bet-status&order=      pending, filled or failed
 ///   POST view=bet-fuel               { owner } → a swap that buys the wallet its SOL, to sign
-///   POST view=bet-fuel-send          { transaction, request } → sent
+///   POST view=bet-fuel-send          { transaction, request } → sent (any quoted swap)
+///   POST view=bet-cash               { owner, to } → the next cash-out step to sign
+///   POST view=bet-cash-send          { transaction } → sent
+///   GET  view=bet-cash-status&id=    pending, filled or failed
 ///
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
 import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
-import { inspectTransaction } from "./_solana-tx.mjs";
+import { solanaRpc } from "./_solana.mjs";
+import { compileTransaction, inspectTransaction } from "./_solana-tx.mjs";
 
 /// A bet needs about 0.0075 SOL free while it is open (deposits that come back) and a first
 /// bet another 0.0015 for the wallet's JupUSD account. Below this the wallet is fuelled first.
@@ -94,7 +98,83 @@ export async function fuel({ fetchImpl = fetch, owner }) {
   return { status: 200, body: { transaction: quote.transaction, request: quote.request, sol: quote.out / 1e9, usd: FUEL_USD } };
 }
 
-const POSTS = new Set(["bet-order", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send"]);
+const RELAY = "https://api.relay.link";
+const SOLANA_CHAIN = 792703809;
+const MONAD_CHAIN = 143;
+const AUSD = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
+/// Relay's deposit program on Solana: the only thing a cash-out's second step may call.
+export const RELAY_DEPOSIT = "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2";
+/// The least worth moving back: under this Relay's fee is most of it.
+export const MIN_CASH = 1;
+/// Both steps' network fees, paid by the wallet from the SOL it already holds.
+const CASH_SOL = 0.0002;
+
+/// Cashing out is two transactions: winnings (JupUSD) are swapped to USDC, then all the USDC
+/// is handed to Relay, which pays AUSD into the Desk wallet on Monad. Each call returns the
+/// next one to sign, so the phone asks again after sending the first.
+export async function cashOut({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetchImpl), owner, to }) {
+  if (!/^0x[a-fA-F0-9]{40}$/.test(String(to ?? ""))) return refusal(400, "A Desk wallet is required.", "invalid");
+  const held = await holdings({ fetchImpl, owner });
+  if (!held) return refusal(502, "Your predictions balance could not be read right now.", "unavailable");
+  if (held.sol < CASH_SOL) return refusal(409, "Your predictions balance needs setting up first.", "fuel");
+
+  if (held.jupusdRaw >= 10_000) {
+    const quote = await swapQuote({ fetchImpl, owner, from: JUPUSD, to: USDC, amount: held.jupusdRaw });
+    if (!quote || !addressedTo(quote.transaction, owner) || quote.out < held.jupusdRaw * 0.99) {
+      return refusal(502, "Cashing out didn't work just now. Your balance hasn't moved.", "unavailable");
+    }
+    return { status: 200, body: { step: "swap", transaction: quote.transaction, request: quote.request } };
+  }
+
+  if (held.usdc < MIN_CASH) return refusal(402, "There's nothing to cash out yet.", "empty");
+  let quote;
+  try {
+    const response = await fetchImpl(RELAY + "/quote", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(process.env.RELAY_API_KEY ? { "x-api-key": process.env.RELAY_API_KEY } : {}) },
+      body: JSON.stringify({ user: owner, recipient: to, originChainId: SOLANA_CHAIN, destinationChainId: MONAD_CHAIN, originCurrency: USDC, destinationCurrency: AUSD, amount: String(held.usdcRaw), tradeType: "EXACT_INPUT" }),
+    });
+    quote = response.ok ? await response.json() : null;
+  } catch {
+    quote = null;
+  }
+  const step = quote?.steps?.length === 1 ? quote.steps[0] : null;
+  const instructions = step?.items?.length === 1 ? step.items[0]?.data?.instructions : null;
+  const arrives = Number(quote?.details?.currencyOut?.amountFormatted);
+  // Relay's one deposit instruction and nothing else, signed by nobody but the owner, for a
+  // fair amount of AUSD. Anything else is not the cash-out this route offers.
+  const sound = Array.isArray(instructions) && instructions.length === 1 && instructions[0].programId === RELAY_DEPOSIT
+    && Array.isArray(instructions[0].keys) && instructions[0].keys.every((key) => !key.isSigner || key.pubkey === owner)
+    && /^0x[0-9a-f]{64}$/i.test(String(step.requestId ?? "")) && arrives >= held.usdc * 0.97;
+  if (!sound) return refusal(502, "Cashing out didn't work just now. Your balance hasn't moved.", "unavailable");
+  const latest = await rpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+  const transaction = compileTransaction({ payer: owner, blockhash: latest.value.blockhash, instructions: [{ ...instructions[0], data: Buffer.from(instructions[0].data, "hex") }] });
+  return { status: 200, body: { step: "move", transaction: transaction.toString("base64"), id: step.requestId, sends: held.usdc, arrives } };
+}
+
+/// Sends the signed deposit to Solana. Only a transaction that calls Relay's deposit program
+/// alone is passed on: this is not a relay for whatever a caller signs.
+export async function cashSend({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetchImpl), transaction }) {
+  let programs;
+  try { programs = inspectTransaction(Buffer.from(String(transaction ?? ""), "base64")).programs; } catch { programs = []; }
+  if (programs.length !== 1 || programs[0] !== RELAY_DEPOSIT) return refusal(400, "A signed cash-out is required.", "invalid");
+  try {
+    const signature = await rpc("sendTransaction", [transaction, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 5 }]);
+    return { status: 200, body: { signature: String(signature) } };
+  } catch {
+    return refusal(502, "Solana didn't take this. Your balance hasn't moved.", "rejected");
+  }
+}
+
+export async function cashStatus({ fetchImpl = fetch, id }) {
+  if (!/^0x[0-9a-f]{64}$/i.test(String(id ?? ""))) return refusal(400, "A cash-out is required.", "invalid");
+  const response = await fetchImpl(RELAY + "/intents/status/v3?requestId=" + id, { headers: process.env.RELAY_API_KEY ? { "x-api-key": process.env.RELAY_API_KEY } : {} });
+  const json = response.ok ? await response.json() : null;
+  const status = String(json?.status ?? "");
+  return { status: 200, body: { status: status === "success" ? "filled" : status === "failure" || status === "refund" ? "failed" : "pending" } };
+}
+
+const POSTS = new Set(["bet-order", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
 
 /// The `bets` and `bet-*` views, served by the market-snapshot function.
 export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
@@ -111,6 +191,9 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
     else if (view === "bet-send") out = await sendSigned({ fetchImpl, transaction: body.transaction });
     else if (view === "bet-fuel") out = await fuel({ fetchImpl, owner: body.owner });
     else if (view === "bet-fuel-send") out = await swapSend({ fetchImpl, transaction: body.transaction, request: body.request });
+    else if (view === "bet-cash") out = await cashOut({ fetchImpl, owner: body.owner, to: body.to });
+    else if (view === "bet-cash-send") out = await cashSend({ fetchImpl, transaction: body.transaction });
+    else if (view === "bet-cash-status") out = await cashStatus({ fetchImpl, id: req.query.id });
     else if (view === "bet-status") {
       const state = await orderStatus({ fetchImpl, orderId: req.query.order });
       out = state ? { status: 200, body: { status: orderState(state) } } : refusal(404, "That bet wasn't found.", "missing");
