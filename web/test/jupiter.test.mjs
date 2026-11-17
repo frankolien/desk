@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { buildOrder, jupiterEvent, positions, resolveSide, sidesOf } from "../api/_jupiter.mjs";
+
+const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
+const binary = { marketId: "POLY-7043499", title: "↑ 67,500", status: "open", pricing: { buyYesPriceUsd: 650000, sellYesPriceUsd: 640000, buyNoPriceUsd: 360000, sellNoPriceUsd: 350000 } };
+const up = { marketId: "POLY-7087575-0", title: "Up", status: "open", pricing: { buyYesPriceUsd: 300000, sellYesPriceUsd: 290000, buyNoPriceUsd: 0, sellNoPriceUsd: 0 } };
+const down = { marketId: "POLY-7087575-1", title: "Down", status: "open", pricing: { buyYesPriceUsd: 710000, sellYesPriceUsd: 700000 } };
+const answering = (status, json) => async () => ({ ok: status < 400, status, json: async () => json });
+
+test("a Yes/No market is one Jupiter market with two sides; named sides are a market each", () => {
+  assert.deepEqual(sidesOf(binary).map((s) => [s.marketId, s.isYes, s.label, s.buy, s.sell]), [["POLY-7043499", true, "Yes", 0.65, 0.64], ["POLY-7043499", false, "No", 0.36, 0.35]]);
+  assert.deepEqual(sidesOf(up).map((s) => [s.marketId, s.isYes, s.label, s.buy]), [["POLY-7087575-0", true, "Up", 0.3]]);
+});
+
+test("Desk's market id and side index find the Jupiter side to buy", () => {
+  const event = { markets: [binary, up, down] };
+  assert.deepEqual([resolveSide(event, "7087575", 1).marketId, resolveSide(event, "7087575", 1).isYes, resolveSide(event, "7087575", 1).buy], ["POLY-7087575-1", true, 0.71]);
+  assert.deepEqual([resolveSide(event, 7043499, 1).marketId, resolveSide(event, 7043499, 1).isYes], ["POLY-7043499", false]);
+  assert.equal(resolveSide(event, "999", 0), null);
+});
+
+test("an event is read under Polymarket's id", async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => { seen.push([url, init.headers["x-api-key"]]); return { ok: true, status: 200, json: async () => ({ eventId: "POLY-1399890", markets: [up, down] }) }; };
+  const event = await jupiterEvent({ fetchImpl, polymarketEventId: "1399890", apiKey: "k" });
+  assert.equal(event.markets.length, 2);
+  assert.deepEqual(seen, [["https://api.jup.ag/prediction/v1/events/POLY-1399890?includeMarkets=true", "k"]]);
+  assert.equal(await jupiterEvent({ fetchImpl, polymarketEventId: "abc" }), null);
+});
+
+test("an order is built in micro-dollars of USDC and comes back as a transaction to sign", async () => {
+  let sent;
+  const fetchImpl = async (url, init) => { sent = [url, init.method, JSON.parse(init.body)]; return { ok: true, status: 200, json: async () => ({ transaction: "AQAB", txMeta: { blockhash: "h", lastValidBlockHeight: 42 }, order: { orderPubkey: "ord", positionPubkey: "pos", contracts: "16", orderCostUsd: "4800000", estimatedTotalFeeUsd: "70000" } }) }; };
+  const out = await buildOrder({ fetchImpl, owner: OWNER, marketId: "POLY-7087575-0", usd: 5 });
+  assert.equal(out.status, 200);
+  assert.deepEqual(sent, ["https://api.jup.ag/prediction/v1/orders", "POST", { ownerPubkey: OWNER, marketId: "POLY-7087575-0", isYes: true, isBuy: true, depositAmount: "5000000", depositMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }]);
+  assert.deepEqual(out.body, { transaction: "AQAB", lastValidBlockHeight: 42, order: { id: "ord", position: "pos", shares: 16, cost: 4.8, fee: 0.07 } });
+});
+
+test("an order is refused before Jupiter is asked when it can't be valid", async () => {
+  const never = async () => { throw new Error("should not be called"); };
+  assert.equal((await buildOrder({ fetchImpl: never, owner: "0xabc", marketId: "POLY-1-0", usd: 5 })).body.reason, "invalid");
+  assert.equal((await buildOrder({ fetchImpl: never, owner: OWNER, marketId: "KALSHI-1", usd: 5 })).body.reason, "invalid");
+  assert.equal((await buildOrder({ fetchImpl: never, owner: OWNER, marketId: "POLY-1-0", usd: 4.99 })).body.reason, "minimum");
+});
+
+test("an empty wallet is told so, and other refusals pass Jupiter's words on", async () => {
+  const broke = await buildOrder({ fetchImpl: answering(400, { code: "INSUFFICIENT_FUNDS", message: "Insufficient funds" }), owner: OWNER, marketId: "POLY-1-0", usd: 5 });
+  assert.deepEqual([broke.status, broke.body.reason], [402, "funds"]);
+  const closed = await buildOrder({ fetchImpl: answering(400, { code: "MARKET_CLOSED", message: "Market is closed" }), owner: OWNER, marketId: "POLY-1-0", usd: 5 });
+  assert.deepEqual([closed.status, closed.body.error], [502, "Market is closed"]);
+  const down_ = await buildOrder({ fetchImpl: async () => { throw new Error("net"); }, owner: OWNER, marketId: "POLY-1-0", usd: 5 });
+  assert.equal(down_.body.reason, "unreachable");
+});
+
+test("positions come back in dollars", async () => {
+  const row = { pubkey: "pos", marketId: "POLY-7087575-0", isYes: true, contracts: "16", totalCostUsd: "4800000", valueUsd: "5600000", pnlUsd: "800000", payoutUsd: "16000000", claimable: false, claimed: false, eventMetadata: { title: "Bitcoin Up or Down" }, marketMetadata: { title: "Up" } };
+  const out = await positions({ fetchImpl: answering(200, { data: [row] }), owner: OWNER });
+  assert.deepEqual(out.body.positions, [{ id: "pos", marketId: "POLY-7087575-0", isYes: true, title: "Bitcoin Up or Down", side: "Up", shares: 16, cost: 4.8, value: 5.6, pnl: 0.8, payout: 16, claimable: false, claimed: false }]);
+  assert.equal((await positions({ fetchImpl: answering(200, {}), owner: "nope" })).status, 400);
+});
