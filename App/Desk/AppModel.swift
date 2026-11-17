@@ -250,6 +250,12 @@ final class AppModel {
         return try await passkey.withKeys { wallet, _ in try await body(wallet) }
     }
 
+    /// One Face ID for the key the predictions balance lives under; the key is gone after.
+    func withSolana<T: Sendable>(_ body: @escaping @Sendable (SolanaKey) async throws -> T) async throws -> T {
+        let passkey = passkey
+        return try await passkey.withKeys { _, keys in try await body(try keys.solanaKey()) }
+    }
+
     func saveProfile(name: String, image: Data?, tag: String? = nil) async throws -> String? {
         guard let address else { return nil }
         let passkey = passkey

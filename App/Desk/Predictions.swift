@@ -1,0 +1,271 @@
+import DeskAuth
+import DeskChain
+import DeskMoney
+import Foundation
+
+/// A bet as Desk holds it: what it cost, what it's worth now, and whether it can be collected.
+struct Bet: Decodable, Identifiable, Equatable {
+    let id: String
+    let marketId: String
+    let title: String
+    let side: String
+    let shares: Double
+    let cost: Double?
+    let value: Double?
+    let pnl: Double?
+    let payout: Double?
+    let claimable: Bool
+    let claimed: Bool
+}
+
+struct BetsOverview: Decodable, Equatable {
+    struct Balance: Decodable, Equatable {
+        let dollars: Double
+        /// False until the balance holds the little SOL a bet's deposits and fees take.
+        let fuelled: Bool
+        let canFuel: Bool
+    }
+    let balance: Balance
+    let minimum: Double
+    let fuel: Double
+    let bets: [Bet]
+}
+
+/// A bet Jupiter built, waiting for the phone's signature.
+struct BetOrder: Decodable, Equatable {
+    struct Order: Decodable, Equatable {
+        let id: String?
+        let shares: Double?
+        let cost: Double?
+        let fee: Double?
+    }
+    let transaction: String
+    let order: Order
+    let side: String
+    let price: Double?
+}
+
+/// The bets routes on Desk's API. Each money-moving one hands back a transaction to sign;
+/// nothing is sent until the signed bytes come back through `send`.
+enum BetsAPI {
+    struct Failure: Error { let sentence: String; let reason: String? }
+    private struct Refusal: Decodable { let error: String?; let reason: String? }
+    private struct Claim: Decodable { let transaction: String }
+    private struct Sent: Decodable { let signature: String }
+    private struct Progress: Decodable { let status: String }
+    struct Fuel: Decodable { let transaction: String; let request: String }
+
+    private static var base: URL {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-api-base"), index + 1 < arguments.count, let url = URL(string: arguments[index + 1] + "/api/market-snapshot") { return url }
+        #endif
+        return URL(string: "https://web-lovat-nine-49.vercel.app/api/market-snapshot")!
+    }
+
+    private static func call<Body: Decodable>(_ view: String, query: [URLQueryItem] = [], post: [String: Any]? = nil) async throws -> Body {
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "view", value: view)] + query
+        var request = URLRequest(url: components.url!, timeoutInterval: 40)
+        if let post {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: post)
+        }
+        guard let (data, response) = try? await URLSession.shared.data(for: request), let status = (response as? HTTPURLResponse)?.statusCode else {
+            throw Failure(sentence: "Desk couldn't be reached. Check the connection and try again.", reason: nil)
+        }
+        guard status == 200 else {
+            let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
+            throw Failure(sentence: refusal?.error ?? "Bets couldn't be reached right now.", reason: refusal?.reason)
+        }
+        return try JSONDecoder().decode(Body.self, from: data)
+    }
+
+    static func overview(owner: String) async throws -> BetsOverview {
+        try await call("bets", query: [.init(name: "owner", value: owner)])
+    }
+
+    static func order(owner: String, event: String, market: String, side: Int, usd: Double) async throws -> BetOrder {
+        try await call("bet-order", post: ["owner": owner, "event": event, "market": market, "side": side, "usd": usd])
+    }
+
+    static func claim(owner: String, position: String) async throws -> String {
+        let built: Claim = try await call("bet-claim", post: ["owner": owner, "position": position])
+        return built.transaction
+    }
+
+    static func send(_ signed: Data) async throws {
+        let _: Sent = try await call("bet-send", post: ["transaction": signed.base64EncodedString()])
+    }
+
+    static func status(order: String) async throws -> String {
+        let progress: Progress = try await call("bet-status", query: [.init(name: "order", value: order)])
+        return progress.status
+    }
+
+    static func fuel(owner: String) async throws -> Fuel {
+        try await call("bet-fuel", post: ["owner": owner])
+    }
+
+    static func sendFuel(_ signed: Data, request: String) async throws {
+        let _: Sent = try await call("bet-fuel-send", post: ["transaction": signed.base64EncodedString(), "request": request])
+    }
+}
+
+/// The person's predictions balance: dollars held for betting, the bets open against them,
+/// and the three things that move money: adding funds, placing a bet and collecting one.
+///
+/// The balance lives on Solana under a key derived from the passkey. Only its address is kept
+/// here; the key exists for the length of one Face ID and signs only what `SolanaTransaction`
+/// lets through.
+@MainActor @Observable
+final class PredictionsAccount {
+    static let shared = PredictionsAccount()
+
+    private(set) var owner: String?
+    private(set) var overview: BetsOverview?
+    private var wallet: String?
+
+    var isOn: Bool { owner != nil }
+    var dollars: Double { overview?.balance.dollars ?? 0 }
+    var bets: [Bet] { overview?.bets ?? [] }
+
+    private static func key(_ wallet: String) -> String { "desk.predictions.owner." + wallet.lowercased() }
+
+    func bind(wallet: String?) {
+        guard wallet?.lowercased() != self.wallet?.lowercased() else { return }
+        self.wallet = wallet
+        owner = wallet.flatMap { UserDefaults.standard.string(forKey: Self.key($0)) }
+        overview = nil
+        #if DEBUG
+        // Another balance, to look at: nothing can be signed for it.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-predictions-owner"), index + 1 < arguments.count { owner = arguments[index + 1] }
+        #endif
+    }
+
+    func refresh() async {
+        guard let owner else { return }
+        if let fresh = try? await BetsAPI.overview(owner: owner), owner == self.owner { overview = fresh }
+    }
+
+    /// One Face ID, to learn the address the balance lives at. Nothing is signed.
+    func turnOn(model: AppModel) async throws {
+        guard let wallet else { return }
+        let address = try await model.withSolana { $0.address }
+        UserDefaults.standard.set(address, forKey: Self.key(wallet))
+        owner = address
+        await refresh()
+    }
+
+    /// The first bet's one-off: a swap of a little of the balance into SOL, which the market
+    /// maker pays the fee for. Returns once the balance can bet.
+    func fuel(model: AppModel) async throws {
+        guard let owner else { return }
+        let quote = try await BetsAPI.fuel(owner: owner)
+        let transaction = try Self.read(quote.transaction)
+        let signed = try await model.withSolana { try transaction.signed(by: $0, allowing: SolanaPrograms.quotedSwap) }
+        try await BetsAPI.sendFuel(signed, request: quote.request)
+        for _ in 0..<12 {
+            await refresh()
+            if overview?.balance.fuelled == true { return }
+            try? await Task.sleep(for: .milliseconds(1_500))
+        }
+        throw BetsAPI.Failure(sentence: "Setting up is taking longer than usual. Try the bet again in a moment.", reason: "slow")
+    }
+
+    func review(event: String, market: String, side: Int, usd: Double) async throws -> BetOrder {
+        guard let owner else { throw BetsAPI.Failure(sentence: "Turn on predictions first.", reason: "off") }
+        return try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd)
+    }
+
+    /// Signs and sends a reviewed bet, then follows it until Jupiter fills it or gives up.
+    /// Returns the final status: "filled", "failed", or the last one seen.
+    func place(_ bet: BetOrder, model: AppModel, progress: @MainActor (String) -> Void) async throws -> String {
+        let transaction = try Self.read(bet.transaction)
+        let signed = try await model.withSolana { try transaction.signed(by: $0, allowing: SolanaPrograms.prediction) }
+        progress("Placing your bet…")
+        try await BetsAPI.send(signed)
+        var last = "created"
+        if let id = bet.order.id {
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(1_500))
+                if let status = try? await BetsAPI.status(order: id) { last = status }
+                if last == "filled" || last == "failed" { break }
+                progress("Waiting for the fill…")
+            }
+        }
+        await refresh()
+        return last
+    }
+
+    func collect(_ bet: Bet, model: AppModel) async throws {
+        guard let owner else { return }
+        let transaction = try Self.read(try await BetsAPI.claim(owner: owner, position: bet.id))
+        let signed = try await model.withSolana { try transaction.signed(by: $0, allowing: SolanaPrograms.prediction) }
+        try await BetsAPI.send(signed)
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            await refresh()
+            if !bets.contains(where: { $0.id == bet.id }) { return }
+        }
+    }
+
+    /// Moves AUSD from the wallet into the balance: an any-chain send to the balance's own
+    /// address, with Desk paying the gas. Returns once it has arrived.
+    func add(_ amount: Money, model: AppModel, progress: @MainActor (String) -> Void) async throws {
+        guard let owner, let wallet = model.address else { return }
+        progress("Checking the route…")
+        let prepared = try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: ""))
+        guard prepared.amountRaw == String(amount.raw), prepared.recipient == owner, prepared.chainId == AnyChainSend.solana else {
+            throw BetsAPI.Failure(sentence: "The route didn't match what was asked. Nothing was signed.", reason: "mismatch")
+        }
+        let checked = try AnyChainSend(
+            wallet: wallet, amountRaw: String(amount.raw), destinationChainID: AnyChainSend.solana, recipient: owner,
+            calls: prepared.calls.map { (to: $0.to, data: $0.data) }, nonce: prepared.intent.nonce, deadline: prepared.intent.deadline,
+            callsHash: prepared.intent.callsHash, destination: prepared.intent.destination,
+            send: prepared.typedData.send, permit: prepared.typedData.permit)
+        progress("Confirm with Face ID")
+        let signed = try await model.signAnyChainSend(checked)
+        progress("Sending…")
+        try await AnyChainSendAPI.submit(id: prepared.id, signature: signed.signature, permit: signed.permit)
+        let before = dollars
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard let status = try? await AnyChainSendAPI.status(id: prepared.id) else { continue }
+            if status.status == "failed" || status.status == "refunded" {
+                throw BetsAPI.Failure(sentence: "The money couldn't be moved. Your AUSD is back in your wallet.", reason: status.reason)
+            }
+            if status.status == "filled" { break }
+            progress("On its way…")
+        }
+        await model.refreshBalances()
+        // The far side can lag the send's own status by a moment.
+        for _ in 0..<6 {
+            await refresh()
+            if dollars > before { return }
+            try? await Task.sleep(for: .milliseconds(1_500))
+        }
+    }
+
+    private static func read(_ base64: String) throws -> SolanaTransaction {
+        guard let bytes = Data(base64Encoded: base64) else { throw SolanaTransaction.Failure.malformed }
+        return try SolanaTransaction(bytes)
+    }
+}
+
+extension PredictionsAccount {
+    /// What to tell the person when a bet, a top-up or a collect didn't go through.
+    static func sentence(for error: Error) -> String? {
+        switch error {
+        case PasskeyFailure.cancelledByUser: return nil
+        case let failure as BetsAPI.Failure: return failure.sentence
+        case let failure as AnyChainSendAPI.Failure: return failure.sentence
+        case SolanaTransaction.Failure.programNotAllowed, SolanaTransaction.Failure.notAddressedToWallet, SolanaTransaction.Failure.malformed:
+            return "This didn't check out, so nothing was signed. Update Desk and try again."
+        case is AnyChainSend.Failure: return "This top-up didn't check out. Nothing was signed."
+        default: return "That didn't go through. Nothing was spent."
+        }
+    }
+}

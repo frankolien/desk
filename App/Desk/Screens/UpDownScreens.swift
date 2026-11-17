@@ -23,6 +23,8 @@ enum UpDownWindow: String, CaseIterable, Identifiable {
 struct UpDownRound: Decodable, Equatable {
     struct Side: Decodable, Equatable { let label: String; let price: Double; let token: String }
     let id: String
+    /// The market a bet names. Missing from an API that can't take bets yet.
+    let market: String?
     let symbol: String
     let window: String
     let start: Double
@@ -177,9 +179,15 @@ final class UpDownModel {
 // MARK: - Screen
 
 struct UpDownScreen: View {
+    let app: AppModel
     @State private var model = UpDownModel()
     @State private var pick: UpDownRound.Side?
     @State private var showsRules = false
+    @State private var showsTopUp = false
+    @State private var collecting: String?
+    @State private var collectProblem: String?
+
+    private var account: PredictionsAccount { .shared }
 
     @Environment(\.duoPosture) private var duoPosture
 
@@ -213,6 +221,19 @@ struct UpDownScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .preferredColorScheme(.dark)
         .task { await model.run() }
+        .task {
+            account.bind(wallet: app.address?.checksummed)
+            // Open bets settle and become collectable while the screen is up.
+            while !Task.isCancelled {
+                await account.refresh()
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+        .sheet(isPresented: $showsTopUp) {
+            PredictionsTopUpSheet(app: app)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         #if DEBUG
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-updown-ticket") else { return }
@@ -227,8 +248,7 @@ struct UpDownScreen: View {
                 // Matched by token: the odds refresh every few seconds, and the sheet should
                 // follow the side's live price rather than the one it was opened with.
                 let isUp = picked.token == round.up.token || (picked.token != round.down.token && picked.label == round.up.label)
-                UpDownTicketSheet(round: round, side: isUp ? round.up : round.down, isUp: isUp)
-                    .presentationDetents(duoPosture == .single ? [.medium, .large] : [.large])
+                UpDownTicketSheet(app: app, round: round, side: isUp ? round.up : round.down, isUp: isUp, startsHalf: duoPosture == .single)
                     .presentationDragIndicator(.visible)
             }
         }
@@ -416,12 +436,49 @@ struct UpDownScreen: View {
     }
 
     private var yourBets: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Your bets").font(.headline)
-            ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
-                                   description: Text("Betting in AUSD opens soon."))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Your bets").font(.headline)
+                Spacer()
+                if account.isOn {
+                    Button { showsTopUp = true } label: {
+                        Label(String(format: "%.2f AUSD", account.dollars), systemImage: "plus.circle.fill")
+                            .monospacedDigit()
+                    }
+                    .deskSecondaryButton()
+                    .controlSize(.small)
+                }
+            }
+            if account.bets.isEmpty {
+                ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
+                                       description: Text("Pick Up or Down to place one."))
+            } else {
+                ForEach(account.bets) { bet in
+                    BetRow(bet: bet, busy: collecting == bet.id) { collect(bet) }
+                }
+            }
+            if let collectProblem {
+                Label(collectProblem, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(DeskColor.fall.color)
+            }
         }
         .padding(.top, 6)
+    }
+
+    private func collect(_ bet: Bet) {
+        guard collecting == nil else { return }
+        collecting = bet.id
+        collectProblem = nil
+        Task {
+            do {
+                try await account.collect(bet, model: app)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                collectProblem = PredictionsAccount.sentence(for: error)
+            }
+            collecting = nil
+        }
     }
 
     private func chartPoints(_ round: UpDownRound) -> [ChainlinkFeed.Point] {
@@ -521,68 +578,6 @@ struct UpDownChart: View {
                 ProgressView().tint(.white)
             }
         }
-    }
-}
-
-/// A stake on one side, priced in AUSD. Placing it waits on trading.
-struct UpDownTicketSheet: View {
-    let round: UpDownRound
-    let side: UpDownRound.Side
-    let isUp: Bool
-    @State private var stake: Double = 10
-    @Environment(\.dismiss) private var dismiss
-
-    private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
-    private var payout: Double { side.price > 0 ? stake / side.price : 0 }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent {
-                        Text(UpDownScreen.cents(side.price)).monospacedDigit()
-                    } label: {
-                        Label {
-                            Text("\(round.symbol) \(isUp ? "Up" : "Down")").foregroundStyle(tint)
-                            Text(UpDownScreen.span(round))
-                        } icon: {
-                            MarketTokenLogo(symbol: round.symbol, size: 30)
-                        }
-                    }
-                }
-                Section("Stake") {
-                    Picker("Stake", selection: $stake) {
-                        ForEach([5.0, 10, 25, 100], id: \.self) { Text("\(Int($0)) AUSD").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-                Section {
-                    LabeledContent("Pays if \(isUp ? "Up" : "Down") wins", value: String(format: "%.2f AUSD", payout))
-                    LabeledContent("Profit", value: String(format: "+%.2f AUSD", max(0, payout - stake)))
-                } footer: {
-                    Text("Settles on Chainlink's \(round.symbol) price, averaged over the window's last minute. Before fees, at the price right now.")
-                }
-            }
-            .monospacedDigit()
-            .navigationTitle("Your bet")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Button {} label: {
-                    Text("Betting opens soon").frame(maxWidth: .infinity)
-                }
-                .deskProminentButton(tint: tint)
-                .controlSize(.large)
-                .disabled(true)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
-            }
-        }
-        .preferredColorScheme(.dark)
     }
 }
 

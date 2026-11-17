@@ -113,7 +113,7 @@ struct MarketScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event) }
-            .navigationDestination(isPresented: $showsUpDown) { UpDownScreen() }
+            .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
             .task { await predictions.load(.trending) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }

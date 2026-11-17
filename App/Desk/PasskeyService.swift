@@ -30,6 +30,12 @@ struct TradingKeys: Sendable {
     func key(at index: UInt32) throws -> TradingKey {
         try PasskeyAccounts.deriveTradingKey(prfOutput: try source.bytes(), index: index)
     }
+
+    /// The key the predictions balance lives under. It moves money, so like the wallet key it
+    /// only exists inside this scope.
+    func solanaKey() throws -> SolanaKey {
+        try PasskeyAccounts.deriveSolanaKey(prfOutput: try source.bytes())
+    }
 }
 
 final class PRFSource: @unchecked Sendable {
