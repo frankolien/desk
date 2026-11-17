@@ -7,6 +7,8 @@ import Testing
 /// The vectors are Desk's first three Solana transactions as they landed on mainnet: a bet on
 /// Jupiter's prediction market, the claim of its payout, and the swap that bought the wallet its
 /// first SOL. The signers and programs beside each are what Solana's own RPC reports for it.
+/// The fourth, "cash", never landed: it is Relay's deposit as Desk's API compiles it (a legacy
+/// message, unsigned), which Solana simulated successfully.
 @Suite("Solana transactions")
 struct SolanaTransactionTests {
     struct Vector: Decodable {
@@ -43,7 +45,7 @@ struct SolanaTransactionTests {
         return tx
     }
 
-    @Test("reads the signers, programs and id Solana reports", arguments: ["bet", "claim", "fuel"])
+    @Test("reads the signers, programs and id Solana reports", arguments: ["bet", "claim", "fuel", "cash"])
     func reads(name: String) throws {
         let vector = try #require(vectors[name])
         let tx = try SolanaTransaction(try bytes(name))
@@ -72,6 +74,18 @@ struct SolanaTransactionTests {
         for name in ["bet", "claim"] {
             let tx = try SolanaTransaction(try addressedToTestKey(name))
             #expect(throws: Never.self) { try tx.signed(by: key, allowing: SolanaPrograms.prediction) }
+        }
+    }
+
+    @Test("a cash-out's deposit passes the cash-out list and no other")
+    func cashOutPasses() throws {
+        let tx = try SolanaTransaction(try addressedToTestKey("cash"))
+        #expect(tx.programs == [SolanaPrograms.relayDeposit])
+        let signed = try tx.signed(by: key, allowing: SolanaPrograms.cashOut)
+        let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: key.publicKey)
+        #expect(publicKey.isValidSignature(signed.subdata(in: 1..<65), for: tx.message))
+        #expect(throws: SolanaTransaction.Failure.programNotAllowed(SolanaPrograms.relayDeposit)) {
+            try tx.signed(by: key, allowing: SolanaPrograms.prediction)
         }
     }
 

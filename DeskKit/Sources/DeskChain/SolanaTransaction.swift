@@ -130,4 +130,8 @@ public enum SolanaPrograms {
     public static let prediction: Set<String> = [computeBudget, associatedToken, jupiterSwap, jupiterPrediction]
     /// A swap filled by a market maker who also pays the network fee.
     public static let quotedSwap: Set<String> = [computeBudget, jupiterQuote]
+    /// Relay's deposit program: USDC handed over here is paid out as AUSD on Monad.
+    public static let relayDeposit = "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2"
+    /// Cashing out: winnings swapped to USDC through Jupiter, then Relay's deposit.
+    public static let cashOut: Set<String> = [computeBudget, jupiterSwap, jupiterQuote, relayDeposit]
 }
