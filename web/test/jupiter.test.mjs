@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { buildOrder, jupiterEvent, positions, resolveSide, sidesOf } from "../api/_jupiter.mjs";
+import { buildClaim, buildOrder, jupiterEvent, positions, resolveSide, sidesOf } from "../api/_jupiter.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const binary = { marketId: "POLY-7043499", title: "↑ 67,500", status: "open", pricing: { buyYesPriceUsd: 650000, sellYesPriceUsd: 640000, buyNoPriceUsd: 360000, sellNoPriceUsd: 350000 } };
@@ -60,4 +60,19 @@ test("positions come back in dollars", async () => {
   const out = await positions({ fetchImpl: answering(200, { data: [row] }), owner: OWNER });
   assert.deepEqual(out.body.positions, [{ id: "pos", marketId: "POLY-7087575-0", isYes: true, title: "Bitcoin Up or Down", side: "Up", shares: 16, cost: 4.8, value: 5.6, pnl: 0.8, payout: 16, claimable: false, claimed: false }]);
   assert.equal((await positions({ fetchImpl: answering(200, {}), owner: "nope" })).status, 400);
+  const filled = await positions({ fetchImpl: answering(200, { data: [{ ...row, contracts: "5", contractsDecimal: "5.03" }] }), owner: OWNER });
+  assert.equal(filled.body.positions[0].shares, 5.03);
+});
+
+test("a settled position's payout comes back as a transaction to sign", async () => {
+  const POSITION = "9vTuDjSCKnb3DJHZzVELaaYQsQNJYrUiPZbhmiJzC8qf";
+  let asked;
+  const fetchImpl = async (url, init) => { asked = { url, init }; return { ok: true, status: 200, json: async () => ({ transaction: "AQAB", txMeta: { lastValidBlockHeight: 42 }, position: { payoutAmountUsd: "5030000" } }) }; };
+  const out = await buildClaim({ fetchImpl, owner: OWNER, positionId: POSITION });
+  assert.equal(asked.url, `https://api.jup.ag/prediction/v1/positions/${POSITION}/claim`);
+  assert.deepEqual([asked.init.method, JSON.parse(asked.init.body)], ["POST", { ownerPubkey: OWNER }]);
+  assert.deepEqual(out.body, { transaction: "AQAB", lastValidBlockHeight: 42, payout: 5.03 });
+  const early = await buildClaim({ fetchImpl: answering(400, { message: "Position is not claimable" }), owner: OWNER, positionId: POSITION });
+  assert.deepEqual([early.status, early.body.error], [502, "Position is not claimable"]);
+  assert.equal((await buildClaim({ fetchImpl, owner: OWNER, positionId: "nope" })).status, 400);
 });

@@ -6,6 +6,7 @@
 //   node tools/solana-bet.mjs bet up 5 --yes       buy $5 of Up in the current 15-minute window
 //   node tools/solana-bet.mjs bet down 5 --window 5m --yes
 //   node tools/solana-bet.mjs fuel 3 --yes         turn $3 of USDC into SOL for fees, holding no SOL
+//   node tools/solana-bet.mjs claim --yes          collect the payout of every settled winning bet
 //
 // The wallet is ~/.desk-spike/solana-test-wallet.json ({ address, pkcs8 }), made outside the
 // repo and holding small test funds only. Without --yes the order is built and inspected but
@@ -15,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { USDC, buildOrder, jupiterEvent, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
+import { JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
 import { solanaRpc } from "../web/api/_solana.mjs";
 import { ed25519Signer, inspectTransaction, signTransaction, transactionId } from "../web/api/_solana-tx.mjs";
 
@@ -34,8 +35,9 @@ const WINDOWS = { "5m": 300, "15m": 900 };
 async function balances() {
   const lamports = (await rpc("getBalance", [wallet.address])).value;
   const accounts = await rpc("getTokenAccountsByOwner", [wallet.address, { mint: USDC }, { encoding: "jsonParsed" }]);
-  const usdc = accounts.value.reduce((sum, a) => sum + Number(a.account.data.parsed.info.tokenAmount.uiAmount ?? 0), 0);
-  return { sol: lamports / 1e9, usdc };
+  const total = (list) => list.value.reduce((sum, a) => sum + Number(a.account.data.parsed.info.tokenAmount.uiAmount ?? 0), 0);
+  const paid = await rpc("getTokenAccountsByOwner", [wallet.address, { mint: JUPUSD }, { encoding: "jsonParsed" }]);
+  return { sol: lamports / 1e9, usdc: total(accounts), jupusd: total(paid) };
 }
 
 async function currentWindow(window) {
@@ -56,7 +58,7 @@ const price = (side) => (side?.buy == null ? "—" : `${Math.round(side.buy * 10
 async function status() {
   const held = await balances();
   console.log(`wallet   ${wallet.address}`);
-  console.log(`holds    ${held.usdc.toFixed(2)} USDC · ${held.sol.toFixed(4)} SOL`);
+  console.log(`holds    ${held.usdc.toFixed(2)} USDC · ${held.jupusd.toFixed(2)} JupUSD · ${held.sol.toFixed(4)} SOL`);
   const window = await currentWindow(option("--window", "15m"));
   console.log(`window   ${window.title} · ${window.end - Math.floor(Date.now() / 1000)} s left`);
   console.log(`prices   Up ${price(window.up)} · Down ${price(window.down)}`);
@@ -151,5 +153,42 @@ async function fuel() {
   console.log(`now      ${after.usdc.toFixed(2)} USDC · ${after.sol.toFixed(5)} SOL (was ${before.usdc.toFixed(2)} · ${before.sol.toFixed(5)})`);
 }
 
-const run = args[0] === "bet" ? bet : args[0] === "fuel" ? fuel : status;
+// Collects every settled, winning position's payout back into the wallet as USDC.
+async function claim() {
+  const mine = await positions({ owner: wallet.address });
+  const ready = (mine.body.positions ?? []).filter((p) => p.claimable && !p.claimed);
+  if (!ready.length) { console.log("claim    nothing to collect yet"); return; }
+  for (const p of ready) {
+    await sleep(2200);
+    const began = Date.now();
+    const built = await buildClaim({ owner: wallet.address, positionId: p.id });
+    if (built.status !== 200) throw new Error(`Jupiter wouldn't build it: ${built.body.error}`);
+    const unsigned = Buffer.from(built.body.transaction, "base64");
+    const seen = inspectTransaction(unsigned);
+    console.log(`claim    ${p.title} · ${p.side} · pays $${built.body.payout}`);
+    console.log(`tx       ${unsigned.length} bytes · fee payer ${seen.feePayer === wallet.address ? "this wallet" : seen.feePayer} · signers ${seen.signers.length}`);
+    if (!flag("--yes")) { console.log("stopped  not signed or sent (add --yes to collect)"); continue; }
+
+    const before = await balances();
+    const signed = signTransaction(unsigned, wallet);
+    const sent = Date.now();
+    const signature = await rpc("sendTransaction", [signed.toString("base64"), { encoding: "base64", skipPreflight: true, maxRetries: 5 }]);
+    console.log(`sent     ${signature}`);
+    let landed = false;
+    for (let i = 0; i < 30 && !landed; i += 1) {
+      await sleep(2000);
+      const found = (await rpc("getSignatureStatuses", [[signature]])).value[0];
+      if (found?.err) throw new Error(`the transaction failed on chain: ${JSON.stringify(found.err)}`);
+      landed = found?.confirmationStatus === "confirmed" || found?.confirmationStatus === "finalized";
+    }
+    if (!landed) throw new Error("the transaction never landed");
+    console.log(`landed   ${seconds(sent)} after sending`);
+    // The payout is JupUSD. The position's deposit comes back later, when a keeper closes it.
+    const after = await balances();
+    console.log(`received ${(after.jupusd - before.jupusd).toFixed(4)} JupUSD · ${(after.sol - before.sol).toFixed(6)} SOL · ${seconds(began)} in all`);
+    console.log(`now      ${after.usdc.toFixed(2)} USDC · ${after.jupusd.toFixed(2)} JupUSD · ${after.sol.toFixed(5)} SOL`);
+  }
+}
+
+const run = { bet, fuel, claim }[args[0]] ?? status;
 run().catch((error) => { console.error(`failed   ${error.message}`); process.exit(1); });

@@ -11,6 +11,9 @@
 
 export const JUPITER = "https://api.jup.ag/prediction/v1";
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/// Jupiter's own dollar. Markets are held in it: an order swaps the deposit into JupUSD on the
+/// way in, and a payout arrives as JupUSD, not as the mint that was deposited.
+export const JUPUSD = "JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD";
 /// Jupiter refuses a smaller order when it builds one.
 export const MIN_USD = 5;
 
@@ -112,6 +115,22 @@ export async function orderStatus({ fetchImpl = fetch, orderId, apiKey }) {
   return ok ? json : null;
 }
 
+/// A transaction that collects a settled position's payout, for the owner to sign.
+export async function buildClaim({ fetchImpl = fetch, owner, positionId, apiKey }) {
+  if (!solanaAddress(owner) || !solanaAddress(positionId)) return { status: 400, body: { error: "A position and its owner are required.", reason: "invalid" } };
+  let out;
+  try {
+    out = await call(fetchImpl, `/positions/${positionId}/claim`, { method: "POST", apiKey, body: { ownerPubkey: owner } });
+  } catch {
+    return { status: 502, body: { error: "Jupiter could not be reached.", reason: "unreachable" } };
+  }
+  if (!out.ok || !out.json?.transaction) return { status: 502, body: { error: out.json?.message || "This payout can't be collected yet.", reason: "unavailable" } };
+  return {
+    status: 200,
+    body: { transaction: out.json.transaction, lastValidBlockHeight: out.json.txMeta?.lastValidBlockHeight ?? null, payout: micro(out.json.position?.payoutAmountUsd) },
+  };
+}
+
 /// What a wallet holds, as the app shows it.
 export function summarizePosition(position) {
   return {
@@ -120,7 +139,8 @@ export function summarizePosition(position) {
     isYes: Boolean(position?.isYes),
     title: String(position?.eventMetadata?.title ?? ""),
     side: String(position?.marketMetadata?.title ?? ""),
-    shares: Number(position?.contracts ?? 0),
+    // `contracts` is whole shares; a fill can leave a fraction more.
+    shares: Number(position?.contractsDecimal ?? position?.contracts ?? 0),
     cost: micro(position?.totalCostUsd),
     value: micro(position?.valueUsd),
     pnl: micro(position?.pnlUsd),
