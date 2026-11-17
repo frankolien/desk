@@ -10,6 +10,8 @@
 /// fill the order afterwards. Amounts are micro-dollars (1,000,000 = $1) and USDC on Solana.
 
 export const JUPITER = "https://api.jup.ag/prediction/v1";
+export const ULTRA = "https://api.jup.ag/ultra/v1";
+export const SOL = "So11111111111111111111111111111111111111112";
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 /// Jupiter's own dollar. Markets are held in it: an order swaps the deposit into JupUSD on the
 /// way in, and a payout arrives as JupUSD, not as the mint that was deposited.
@@ -22,11 +24,11 @@ const solanaAddress = (value) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(val
 
 export const jupiterEventId = (polymarketEventId) => `POLY-${polymarketEventId}`;
 
-async function call(fetchImpl, path, { method = "GET", body, apiKey = process.env.JUPITER_API_KEY, timeoutMs = 10_000 } = {}) {
+async function call(fetchImpl, path, { base = JUPITER, method = "GET", body, apiKey = process.env.JUPITER_API_KEY, timeoutMs = 10_000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(`${JUPITER}${path}`, {
+    const response = await fetchImpl(`${base}${path}`, {
       method, signal: controller.signal,
       headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}), ...(apiKey ? { "x-api-key": apiKey } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -75,14 +77,14 @@ const REASONS = {
 };
 
 /// A transaction that buys `usd` of one side, for the owner to sign. Nothing moves until they do.
-export async function buildOrder({ fetchImpl = fetch, owner, marketId, isYes = true, usd, apiKey }) {
+export async function buildOrder({ fetchImpl = fetch, owner, marketId, isYes = true, usd, mint = USDC, apiKey }) {
   if (!solanaAddress(owner)) return { status: 400, body: { error: "A Solana address is required.", reason: "invalid" } };
   if (!/^POLY-\d+(-[01])?$|^BISON-[1-9A-HJ-NP-Za-km-z]+-(UP|DOWN)$/.test(String(marketId ?? ""))) return { status: 400, body: { error: "That market can't be traded.", reason: "invalid" } };
   const amount = Math.round(Number(usd) * 1_000_000);
   if (!Number.isFinite(amount) || amount < MIN_USD * 1_000_000) return { status: 400, body: { error: `The smallest order is $${MIN_USD}.`, reason: "minimum" } };
   let out;
   try {
-    out = await call(fetchImpl, "/orders", { method: "POST", apiKey, body: { ownerPubkey: owner, marketId, isYes, isBuy: true, depositAmount: String(amount), depositMint: USDC } });
+    out = await call(fetchImpl, "/orders", { method: "POST", apiKey, body: { ownerPubkey: owner, marketId, isYes, isBuy: true, depositAmount: String(amount), depositMint: mint === JUPUSD ? JUPUSD : USDC } });
   } catch {
     return { status: 502, body: { error: "Jupiter could not be reached.", reason: "unreachable" } };
   }
@@ -158,5 +160,49 @@ export async function positions({ fetchImpl = fetch, owner, apiKey }) {
     return { status: 200, body: { positions: (Array.isArray(json?.data) ? json.data : []).map(summarizePosition) } };
   } catch {
     return { status: 502, body: { error: "Positions could not be read right now.", reason: "unreachable" } };
+  }
+}
+
+/// Sends a signed order or claim through Jupiter, which lands it and tells its keepers.
+export async function sendSigned({ fetchImpl = fetch, transaction, apiKey }) {
+  if (typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction)) return { status: 400, body: { error: "A signed transaction is required.", reason: "invalid" } };
+  try {
+    const { ok, json } = await call(fetchImpl, "/execute", { method: "POST", apiKey, timeoutMs: 30_000, body: { signedTransaction: transaction } });
+    const signature = json?.signature ?? json?.txSignature ?? json?.txid ?? null;
+    if (!ok || !signature) return { status: 502, body: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } };
+    return { status: 200, body: { signature: String(signature) } };
+  } catch {
+    // Unknown, not failed: the transaction may have landed before the connection dropped.
+    return { status: 504, body: { error: "This is taking longer than usual. Check your bets before trying again.", reason: "unknown" } };
+  }
+}
+
+/// What a wallet holds on Solana that matters to betting: both dollars and the SOL that pays fees.
+export async function holdings({ fetchImpl = fetch, owner, apiKey }) {
+  if (!solanaAddress(owner)) return null;
+  const { ok, json } = await call(fetchImpl, `/holdings/${owner}`, { base: ULTRA, apiKey });
+  if (!ok || !json) return null;
+  const held = (mint) => (Array.isArray(json.tokens?.[mint]) ? json.tokens[mint] : []).reduce((sum, account) => sum + (Number(account?.uiAmount) || 0), 0);
+  return { sol: Number(json.uiAmount) || 0, usdc: held(USDC), jupusd: held(JUPUSD) };
+}
+
+/// A swap for the owner to sign, quoted by Jupiter Ultra. `gasless` is whether someone else
+/// pays the network fee, which is the only kind a wallet with no SOL can make.
+export async function swapQuote({ fetchImpl = fetch, owner, from, to, amount, apiKey }) {
+  if (!solanaAddress(owner) || !solanaAddress(from) || !solanaAddress(to) || !(Number.isSafeInteger(amount) && amount > 0)) return null;
+  const query = new URLSearchParams({ inputMint: from, outputMint: to, amount: String(amount), taker: owner });
+  const { ok, json } = await call(fetchImpl, `/order?${query}`, { base: ULTRA, apiKey });
+  if (!ok || !json?.transaction || !json?.requestId) return null;
+  return { transaction: json.transaction, request: String(json.requestId), out: Number(json.outAmount) || 0, gasless: json.gasless === true };
+}
+
+export async function swapSend({ fetchImpl = fetch, transaction, request, apiKey }) {
+  if (typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction) || !/^[0-9a-f-]{20,64}$/i.test(String(request ?? ""))) return { status: 400, body: { error: "A signed swap is required.", reason: "invalid" } };
+  try {
+    const { ok, json } = await call(fetchImpl, "/execute", { base: ULTRA, method: "POST", apiKey, timeoutMs: 30_000, body: { signedTransaction: transaction, requestId: request } });
+    if (!ok || json?.status !== "Success" || !json?.signature) return { status: 502, body: { error: "The swap didn't go through. Nothing was spent.", reason: "rejected" } };
+    return { status: 200, body: { signature: String(json.signature) } };
+  } catch {
+    return { status: 504, body: { error: "This is taking longer than usual. Check your balance before trying again.", reason: "unknown" } };
   }
 }
