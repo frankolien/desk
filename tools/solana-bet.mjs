@@ -8,6 +8,7 @@
 //   node tools/solana-bet.mjs bet up 5 --jupiter --yes   the same, sent through Jupiter as the phone does
 //   node tools/solana-bet.mjs fuel 3 --yes       turn $3 of USDC into SOL for fees, holding no SOL
 //   node tools/solana-bet.mjs claim --yes          collect the payout of every settled winning bet
+//   node tools/solana-bet.mjs cash 0x… --yes       the whole balance back to AUSD in that Desk wallet
 //
 // The wallet is ~/.desk-spike/solana-test-wallet.json ({ address, pkcs8 }), made outside the
 // repo and holding small test funds only. Without --yes the order is built and inspected but
@@ -17,7 +18,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { JUPITER, JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderState, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
+import { cashOut, cashSend, cashStatus } from "../web/api/_bets.mjs";
+import { JUPITER, JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderState, orderStatus, positions, resolveSide, swapSend } from "../web/api/_jupiter.mjs";
 import { solanaRpc } from "../web/api/_solana.mjs";
 import { ed25519Signer, inspectTransaction, signTransaction, transactionId } from "../web/api/_solana-tx.mjs";
 
@@ -200,5 +202,42 @@ async function claim() {
   }
 }
 
-const run = { bet, fuel, claim }[args[0]] ?? status;
+// The whole balance back to AUSD in a Desk wallet on Monad, through the routes the phone
+// uses: a swap of any winnings into USDC, then Relay's deposit.
+async function cash() {
+  const to = args[1];
+  if (!/^0x[a-fA-F0-9]{40}$/.test(to ?? "")) throw new Error("cash takes the Desk wallet to pay: cash 0x…");
+  const began = Date.now();
+  for (let step = 0; step < 3; step += 1) {
+    const next = await cashOut({ owner: wallet.address, to });
+    if (next.status !== 200) { console.log(`${step ? "done" : "refused"}     ${next.body.error} (${next.body.reason})`); return; }
+    const unsigned = Buffer.from(next.body.transaction, "base64");
+    const seen = inspectTransaction(unsigned);
+    console.log(`${next.body.step.padEnd(8)} ${unsigned.length} bytes · programs ${[...new Set(seen.programs)].join(" ")}`);
+    if (next.body.step === "move") console.log(`moving   ${next.body.sends} USDC, about ${next.body.arrives} AUSD arrives at ${to}`);
+    if (!flag("--yes")) { console.log("stopped  not signed or sent (add --yes to cash out)"); return; }
+    const signed = signTransaction(unsigned, wallet).toString("base64");
+    const sent = Date.now();
+    if (next.body.step === "swap") {
+      const done = await swapSend({ transaction: signed, request: next.body.request });
+      console.log(`swapped  ${done.status} ${done.body.signature ?? done.body.error} in ${seconds(sent)}`);
+      if (done.status !== 200) return;
+      await sleep(4000);
+      continue;
+    }
+    const done = await cashSend({ transaction: signed });
+    console.log(`sent     ${done.status} ${done.body.signature ?? done.body.error}`);
+    if (done.status !== 200) return;
+    let last = "";
+    for (let i = 0; i < 40 && last !== "filled" && last !== "failed"; i += 1) {
+      await sleep(1500);
+      const state = (await cashStatus({ id: next.body.id })).body.status;
+      if (state !== last) { console.log(`relay    ${state} at ${seconds(sent)}`); last = state; }
+    }
+    console.log(`total    ${seconds(began)} · request ${next.body.id}`);
+    return;
+  }
+}
+
+const run = { bet, fuel, claim, cash }[args[0]] ?? status;
 run().catch((error) => { console.error(`failed   ${error.message}`); process.exit(1); });
