@@ -204,6 +204,7 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
   return {
     coin, symbol: UPDOWN_COINS[coin], window,
     id: String(current.id),
+    market: String(market.id),
     title: String(current.title ?? "").trim(),
     image: image(current.image) ?? image(current.icon),
     start, end: start + seconds,

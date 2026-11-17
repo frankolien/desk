@@ -107,6 +107,7 @@ test("an up/down window reads its market, the price to beat and how earlier wind
   assert.equal(round.start, start);
   assert.equal(round.end, start + 300);
   assert.equal(round.priceToBeat, 64728.15);
+  assert.equal(typeof round.market, "string", "the market a bet names");
   assert.deepEqual([round.up.label, round.up.price, round.down.label, round.down.price], ["Up", 0.94, "Down", 0.06], "the book's middle; the last trade when the spread is wide");
   assert.deepEqual(round.past, ["down", "up"], "oldest first; one still settling is left out");
   assert.ok(seen[0].includes(`slug=btc-updown-5m-${start}`) && seen[0].includes(`slug=btc-updown-5m-${start - 1800}`));

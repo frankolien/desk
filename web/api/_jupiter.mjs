@@ -102,7 +102,7 @@ export async function buildOrder({ fetchImpl = fetch, owner, marketId, isYes = t
       order: {
         id: order.orderPubkey ?? null,
         position: order.positionPubkey ?? null,
-        shares: order.contracts != null ? Number(order.contracts) : null,
+        shares: order.contractsDecimal != null ? Number(order.contractsDecimal) : order.contracts != null ? Number(order.contracts) : null,
         cost: micro(order.orderCostUsd),
         fee: micro(order.estimatedTotalFeeUsd),
       },
