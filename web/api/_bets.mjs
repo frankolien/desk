@@ -7,14 +7,14 @@
 ///   POST view=bet-order              { owner, event, market, side, usd } → a bet to sign
 ///   POST view=bet-claim              { owner, position } → a payout to sign
 ///   POST view=bet-send               { transaction } → sent
-///   GET  view=bet-status&order=      how far along a bet's fill is
+///   GET  view=bet-status&order=      pending, filled or failed
 ///   POST view=bet-fuel               { owner } → a swap that buys the wallet its SOL, to sign
 ///   POST view=bet-fuel-send          { transaction, request } → sent
 ///
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
-import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
+import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
 
 /// A bet needs about 0.0075 SOL free while it is open (deposits that come back) and a first
@@ -113,7 +113,7 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
     else if (view === "bet-fuel-send") out = await swapSend({ fetchImpl, transaction: body.transaction, request: body.request });
     else if (view === "bet-status") {
       const state = await orderStatus({ fetchImpl, orderId: req.query.order });
-      out = state ? { status: 200, body: { status: String(state.status ?? state.data?.status ?? "unknown") } } : refusal(404, "That bet wasn't found.", "missing");
+      out = state ? { status: 200, body: { status: orderState(state) } } : refusal(404, "That bet wasn't found.", "missing");
     } else out = refusal(404, "Not found.", "missing");
     return res.status(out.status).json(out.body);
   } catch {

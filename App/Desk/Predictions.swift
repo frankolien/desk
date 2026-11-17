@@ -35,6 +35,8 @@ struct BetsOverview: Decodable, Equatable {
 struct BetOrder: Decodable, Equatable {
     struct Order: Decodable, Equatable {
         let id: String?
+        /// Where the bet's shares end up; a second bet on the same side adds to it.
+        let position: String?
         let shares: Double?
         let cost: Double?
         let fee: Double?
@@ -181,13 +183,14 @@ final class PredictionsAccount {
     }
 
     /// Signs and sends a reviewed bet, then follows it until Jupiter fills it or gives up.
-    /// Returns the final status: "filled", "failed", or the last one seen.
+    /// Returns "filled" (as much as the book offered; the rest comes back), "failed" (the
+    /// whole stake came back) or "pending" if neither was seen in time.
     func place(_ bet: BetOrder, model: AppModel, progress: @MainActor (String) -> Void) async throws -> String {
         let transaction = try Self.read(bet.transaction)
         let signed = try await model.withSolana { try transaction.signed(by: $0, allowing: SolanaPrograms.prediction) }
         progress("Placing your bet…")
         try await BetsAPI.send(signed)
-        var last = "created"
+        var last = "pending"
         if let id = bet.order.id {
             for _ in 0..<20 {
                 try? await Task.sleep(for: .milliseconds(1_500))

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { buildClaim, buildOrder, jupiterEvent, positions, resolveSide, sidesOf } from "../api/_jupiter.mjs";
+import { buildClaim, buildOrder, jupiterEvent, orderState, positions, resolveSide, sidesOf } from "../api/_jupiter.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const binary = { marketId: "POLY-7043499", title: "↑ 67,500", status: "open", pricing: { buyYesPriceUsd: 650000, sellYesPriceUsd: 640000, buyNoPriceUsd: 360000, sellNoPriceUsd: 350000 } };
@@ -75,4 +75,14 @@ test("a settled position's payout comes back as a transaction to sign", async ()
   const early = await buildClaim({ fetchImpl: answering(400, { message: "Position is not claimable" }), owner: OWNER, positionId: POSITION });
   assert.deepEqual([early.status, early.body.error], [502, "Position is not claimable"]);
   assert.equal((await buildClaim({ fetchImpl, owner: OWNER, positionId: "nope" })).status, 400);
+});
+
+test("an order is done once it is filled, failed or closed, however much of it filled", () => {
+  assert.equal(orderState({ status: "created", latestEventType: "order_created" }), "pending");
+  assert.equal(orderState({ status: "partially_filled", latestEventType: "order_filled" }), "pending");
+  assert.equal(orderState({ status: "partially_filled", latestEventType: "order_closed" }), "filled", "the keeper closed it: the rest came back");
+  assert.equal(orderState({ status: "filled", latestEventType: "order_closed" }), "filled");
+  assert.equal(orderState({ status: "created", latestEventType: "order_closed" }), "failed", "closed with nothing filled");
+  assert.equal(orderState({ status: "failed" }), "failed");
+  assert.equal(orderState(null), "pending");
 });

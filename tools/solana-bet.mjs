@@ -17,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { JUPITER, JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
+import { JUPITER, JUPUSD, USDC, buildClaim, buildOrder, jupiterEvent, orderState, orderStatus, positions, resolveSide } from "../web/api/_jupiter.mjs";
 import { solanaRpc } from "../web/api/_solana.mjs";
 import { ed25519Signer, inspectTransaction, signTransaction, transactionId } from "../web/api/_solana-tx.mjs";
 
@@ -122,7 +122,7 @@ async function bet() {
     const state = await orderStatus({ orderId: built.body.order.id });
     const text = state?.status ?? state?.data?.status ?? "unknown";
     if (text !== last) { console.log(`order    ${text} at ${seconds(sent)}`); last = text; }
-    if (text === "filled" || text === "failed") break;
+    if (orderState(state) !== "pending") break;
   }
 
   const after = await balances();

@@ -110,7 +110,18 @@ export async function buildOrder({ fetchImpl = fetch, owner, marketId, isYes = t
   };
 }
 
-/// How far along an order is: created, partiallyfilled, filled or failed.
+/// Where an order has ended up, in the three states the app acts on. Jupiter's keeper fills
+/// what the book offers and then closes the order, returning what it couldn't spend, so an
+/// order that closed part-filled is as filled as it will ever be. One that closed with
+/// nothing filled gave the whole stake back.
+export function orderState(state) {
+  const status = String(state?.status ?? "").toLowerCase().replace(/_/g, "");
+  if (status === "filled" || status === "failed") return status;
+  if (state?.latestEventType !== "order_closed") return "pending";
+  return status === "partiallyfilled" ? "filled" : "failed";
+}
+
+/// Jupiter's own record of an order: its status, its latest event and its history.
 export async function orderStatus({ fetchImpl = fetch, orderId, apiKey }) {
   if (!solanaAddress(orderId)) return null;
   const { ok, json } = await call(fetchImpl, `/orders/status/${orderId}`, { apiKey });
@@ -169,7 +180,7 @@ export async function sendSigned({ fetchImpl = fetch, transaction, apiKey }) {
   try {
     const { ok, json } = await call(fetchImpl, "/execute", { method: "POST", apiKey, timeoutMs: 30_000, body: { signedTransaction: transaction } });
     const signature = json?.signature ?? json?.txSignature ?? json?.txid ?? null;
-    if (!ok || !signature) return { status: 502, body: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } };
+    if (!ok || !signature || (json.status && json.status !== "Success")) return { status: 502, body: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } };
     return { status: 200, body: { signature: String(signature) } };
   } catch {
     // Unknown, not failed: the transaction may have landed before the connection dropped.

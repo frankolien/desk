@@ -133,7 +133,7 @@ struct UpDownTicketSheet: View {
             Section {
                 Label {
                     Text(filled ? "Bet placed" : "Bet sent")
-                    Text(filled ? String(format: "%.2f shares of %@", bet.order.shares ?? 0, name) : "It's taking longer than usual to fill. It will show under Your bets.")
+                    Text(filled ? String(format: "You hold %.2f shares of %@", held(bet), name) : "It's taking longer than usual to fill. It will show under Your bets.")
                 } icon: {
                     Image(systemName: filled ? "checkmark.circle.fill" : "clock.fill").foregroundStyle(tint)
                 }
@@ -149,6 +149,12 @@ struct UpDownTicketSheet: View {
                 }
             }
         }
+    }
+
+    /// What the bet actually bought: a thin book can fill fewer shares than were quoted, and
+    /// the unspent part of the stake comes back to the balance.
+    private func held(_ bet: BetOrder) -> Double {
+        account.bets.first { $0.id == bet.order.position }?.shares ?? bet.order.shares ?? 0
     }
 
     @ViewBuilder private func action(left: TimeInterval) -> some View {
