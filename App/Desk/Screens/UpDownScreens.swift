@@ -184,6 +184,7 @@ struct UpDownScreen: View {
     @State private var pick: UpDownRound.Side?
     @State private var showsRules = false
     @State private var showsTopUp = false
+    @State private var showsCashOut = false
     @State private var collecting: String?
     @State private var collectProblem: String?
 
@@ -234,6 +235,16 @@ struct UpDownScreen: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showsCashOut) {
+            PredictionsCashOutSheet(app: app)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-updown-cashout") { showsCashOut = true }
+        }
+        #endif
         #if DEBUG
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-updown-ticket") else { return }
@@ -441,8 +452,12 @@ struct UpDownScreen: View {
                 Text("Your bets").font(.headline)
                 Spacer()
                 if account.isOn {
-                    Button { showsTopUp = true } label: {
-                        Label(String(format: "%.2f AUSD", account.dollars), systemImage: "plus.circle.fill")
+                    Menu {
+                        Button("Add funds", systemImage: "plus.circle") { showsTopUp = true }
+                        Button("Cash out", systemImage: "arrow.down.to.line.circle") { showsCashOut = true }
+                            .disabled(account.dollars < 1)
+                    } label: {
+                        Label(String(format: "%.2f AUSD", account.dollars), systemImage: "chevron.up.chevron.down")
                             .monospacedDigit()
                     }
                     .deskSecondaryButton()

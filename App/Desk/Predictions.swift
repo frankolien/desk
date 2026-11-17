@@ -50,7 +50,15 @@ struct BetOrder: Decodable, Equatable {
 /// The bets routes on Desk's API. Each money-moving one hands back a transaction to sign;
 /// nothing is sent until the signed bytes come back through `send`.
 enum BetsAPI {
-    struct Failure: Error { let sentence: String; let reason: String? }
+    struct Failure: Error, Sendable { let sentence: String; let reason: String? }
+    /// The next transaction of a cash-out: "swap" (winnings into USDC) or "move" (to the wallet).
+    struct CashStep: Decodable, Sendable {
+        let step: String
+        let transaction: String
+        let request: String?
+        let id: String?
+        let arrives: Double?
+    }
     private struct Refusal: Decodable { let error: String?; let reason: String? }
     private struct Claim: Decodable { let transaction: String }
     private struct Sent: Decodable { let signature: String }
@@ -110,6 +118,20 @@ enum BetsAPI {
         try await call("bet-fuel", post: ["owner": owner])
     }
 
+    static func cash(owner: String, to: String) async throws -> CashStep {
+        try await call("bet-cash", post: ["owner": owner, "to": to])
+    }
+
+    static func sendCash(_ signed: Data) async throws {
+        let _: Sent = try await call("bet-cash-send", post: ["transaction": signed.base64EncodedString()])
+    }
+
+    static func cashStatus(id: String) async throws -> String {
+        let progress: Progress = try await call("bet-cash-status", query: [.init(name: "id", value: id)])
+        return progress.status
+    }
+
+    /// Sends any swap Jupiter quoted: the first bet's SOL, or a cash-out's winnings.
     static func sendFuel(_ signed: Data, request: String) async throws {
         let _: Sent = try await call("bet-fuel-send", post: ["transaction": signed.base64EncodedString(), "request": request])
     }
@@ -252,7 +274,49 @@ final class PredictionsAccount {
         }
     }
 
-    private static func read(_ base64: String) throws -> SolanaTransaction {
+    /// Moves the whole balance back to AUSD in the wallet, and returns what arrives. One Face
+    /// ID covers both steps: winnings are swapped to USDC, then Relay pays AUSD out on Monad.
+    /// Open bets stay where they are.
+    func cashOut(model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
+        guard let owner, let wallet = model.address else { return nil }
+        let to = wallet.checksummed
+        let moved: (id: String, arrives: Double?) = try await model.withSolana { key in
+            var swapped = false
+            for _ in 0..<12 {
+                let next = try await BetsAPI.cash(owner: owner, to: to)
+                if next.step == "swap", swapped {
+                    // The swap has landed but the balance read hasn't caught up: never sign it twice.
+                    try await Task.sleep(for: .milliseconds(1_500))
+                    continue
+                }
+                let signed = try Self.read(next.transaction).signed(by: key, allowing: SolanaPrograms.cashOut)
+                if next.step == "swap", let request = next.request {
+                    await progress("Converting your winnings…")
+                    try await BetsAPI.sendFuel(signed, request: request)
+                    swapped = true
+                    continue
+                }
+                guard next.step == "move", let id = next.id else { break }
+                await progress("Sending to your wallet…")
+                try await BetsAPI.sendCash(signed)
+                return (id, next.arrives)
+            }
+            throw BetsAPI.Failure(sentence: "Cashing out didn't finish. Check your balance and try again.", reason: "stuck")
+        }
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard let status = try? await BetsAPI.cashStatus(id: moved.id) else { continue }
+            if status == "failed" {
+                throw BetsAPI.Failure(sentence: "The transfer was returned to your predictions balance. Nothing was lost.", reason: "refunded")
+            }
+            if status == "filled" { break }
+        }
+        await model.refreshBalances()
+        await refresh()
+        return moved.arrives
+    }
+
+    nonisolated private static func read(_ base64: String) throws -> SolanaTransaction {
         guard let bytes = Data(base64Encoded: base64) else { throw SolanaTransaction.Failure.malformed }
         return try SolanaTransaction(bytes)
     }

@@ -349,3 +349,78 @@ struct PredictionsTopUpSheet: View {
         }
     }
 }
+
+/// Moves the whole predictions balance back to AUSD in the wallet.
+struct PredictionsCashOutSheet: View {
+    let app: AppModel
+    @State private var progress: String?
+    @State private var problem: String?
+    @State private var arrived: Double?
+    @State private var finished = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var account: PredictionsAccount { .shared }
+    private var openBets: Int { account.bets.count }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Predictions balance", value: String(format: "%.2f AUSD", account.dollars))
+                    if finished {
+                        Label {
+                            Text(arrived.map { String(format: "%.2f AUSD is in your wallet", $0) } ?? "Sent to your wallet")
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskColor.rise.color)
+                        }
+                    }
+                } footer: {
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
+                    } else if !finished {
+                        Text("All of it goes back to your wallet as AUSD, in a few seconds. About 0.3% is lost to the conversion on the way."
+                             + (openBets > 0 ? " Your \(openBets == 1 ? "open bet stays" : "\(openBets) open bets stay") in place." : ""))
+                    }
+                }
+            }
+            .monospacedDigit()
+            .navigationTitle("Cash out")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(finished ? "Close" : "Cancel") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: finished ? { dismiss() } : cashOut) {
+                    HStack(spacing: 8) {
+                        if progress != nil { ProgressView().controlSize(.small) }
+                        Text(progress ?? (finished ? "Done" : String(format: "Cash out %.2f AUSD", account.dollars)))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .deskProminentButton()
+                .controlSize(.large)
+                .disabled(progress != nil || (!finished && account.dollars < 1))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(progress != nil)
+        .task { await account.refresh() }
+    }
+
+    private func cashOut() {
+        progress = "Confirm with Face ID"
+        problem = nil
+        Task {
+            do {
+                arrived = try await account.cashOut(model: app) { progress = $0 }
+                finished = true
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+            progress = nil
+        }
+    }
+}
