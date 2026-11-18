@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { displayPrice, eventOf, handlePredictions, history, listEvents, outcomeOf, settledSide, upDown } from "../api/_predictions.mjs";
+import { displayPrice, eventOf, handlePredictions, history, listEvents, outcomeOf, settledSide, soonest, upDown } from "../api/_predictions.mjs";
 
 const market = (over = {}) => ({
   id: "1", question: "Will Barcelona win?", groupItemTitle: "Barcelona", outcomes: '["Yes", "No"]', outcomePrices: '["0.235", "0.765"]',
@@ -52,6 +52,31 @@ test("a category reads its Polymarket tag, and an unknown one falls back to tren
   assert.equal(culture.events.length, 1);
   assert.equal((await listEvents({ fetchImpl, category: "nonsense" })).category, "trending");
   assert.equal(asked[1].searchParams.get("tag_slug"), null);
+});
+
+test("live and soon: games being played first, then what ends soonest, no price windows or far-off events", async () => {
+  const now = Date.parse("2026-11-18T20:00:00Z");
+  const rows = [
+    event({ id: "far", endDate: "2027-05-30T00:00:00Z" }),
+    event({ id: "tonight", endDate: "2026-11-19T01:00:00Z" }),
+    event({ id: "window", slug: "btc-updown-5m-1795032600", endDate: "2026-11-18T20:05:00Z" }),
+    event({ id: "quiet-live", live: true, volume24hr: 50_000, endDate: "2026-11-18T19:00:00Z" }),
+    event({ id: "busy-live", live: true, volume24hr: 900_000, endDate: "2026-11-18T19:30:00Z" }),
+    event({ id: "over", live: true, ended: true, endDate: "2026-11-18T17:00:00Z" }),
+    event({ id: "next", endDate: "2026-11-18T21:00:00Z" }),
+    event({ id: "past", endDate: "2026-11-01T00:00:00Z" }),
+  ];
+  assert.deepEqual(soonest(rows, now).map((e) => e.id), ["busy-live", "quiet-live", "next", "tonight"]);
+  assert.equal(soonest(rows, now)[0].live, true);
+
+  const asked = [];
+  const fetchImpl = async (url, init) => { asked.push({ url: new URL(url), init }); return new Response(JSON.stringify(rows)); };
+  const out = await listEvents({ fetchImpl, category: "soon", limit: 3, now });
+  assert.equal(out.category, "soon");
+  assert.equal(asked[0].url.searchParams.get("order"), "volume24hr");
+  assert.equal(asked[0].url.searchParams.get("tag_slug"), null);
+  assert.equal(asked[0].init.headers["accept-encoding"], "gzip", "Gamma serves big pages gzipped only");
+  assert.deepEqual(out.events.map((e) => e.id), ["busy-live", "quiet-live", "next"]);
 });
 
 test("history takes four tokens at most and only numbers, and keeps points inside the range", async () => {

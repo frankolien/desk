@@ -26,15 +26,17 @@ struct PredictionEvent: Decodable, Identifiable, Hashable {
     let count: Int
     let outcomes: [Outcome]
     var rules: String?
+    /// Being played right now (a game in progress).
+    var live: Bool?
 
     var imageURL: URL? { image.flatMap(URL.init(string:)) }
     var ends: Date? { endsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
 }
 
 enum PredictionCategory: String, CaseIterable, Identifiable {
-    case trending = "Trending", sports = "Sports", crypto = "Crypto", politics = "Politics", tech = "Tech"
+    case trending = "Trending", soon = "Live & soon", sports = "Sports", crypto = "Crypto", politics = "Politics", tech = "Tech"
     case finance = "Finance", culture = "Culture", esports = "Esports", weather = "Weather"
-    var id: String { rawValue.lowercased() }
+    var id: String { self == .soon ? "soon" : rawValue.lowercased() }
 }
 
 enum PredictionRange: String, CaseIterable, Identifiable {
@@ -56,9 +58,18 @@ enum PredictionFormat {
         return String(format: "$%.0f", value)
     }
 
-    static func ends(_ date: Date?) -> String? {
+    static func ends(_ date: Date?, now: Date = .now) -> String? {
         guard let date else { return nil }
-        return (date < .now ? "Ended " : "Ends ") + date.formatted(.dateTime.day().month(.abbreviated).year())
+        if date < now { return "Ended " + date.formatted(.dateTime.day().month(.abbreviated).year()) }
+        let left = date.timeIntervalSince(now)
+        if left < 3_600 { return "Ends in \(max(1, Int(left / 60))) min" }
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) { return "Ends " + date.formatted(date: .omitted, time: .shortened) }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "Ends tomorrow " + date.formatted(date: .omitted, time: .shortened)
+        }
+        if left < 6 * 86_400 { return "Ends " + date.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+        return "Ends " + date.formatted(.dateTime.day().month(.abbreviated).year())
     }
 }
 
@@ -245,7 +256,13 @@ struct PredictionEventCard: View {
                 }
                 Text("\(PredictionFormat.volume(event.volume)) Vol")
                 Spacer(minLength: 4)
-                if let ends = PredictionFormat.ends(event.ends) { Text(ends) }
+                if event.live == true {
+                    Label("Live", systemImage: "circle.fill")
+                        .labelStyle(PredictionLiveLabel())
+                        .foregroundStyle(DeskColor.fall.color)
+                } else if let ends = PredictionFormat.ends(event.ends) {
+                    Text(ends)
+                }
             }
             .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(DeskColor.nightMuted.color)
@@ -254,6 +271,16 @@ struct PredictionEventCard: View {
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 0.5))
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+/// A small dot before the word, for a game being played now.
+struct PredictionLiveLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.font(.system(size: 6))
+            configuration.title.font(.system(size: 12, weight: .bold, design: .rounded))
+        }
     }
 }
 

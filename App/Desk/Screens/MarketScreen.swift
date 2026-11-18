@@ -149,6 +149,7 @@ struct MarketScreen: View {
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("-explore-predictions") { shelf = .predictions }
+                if arguments.contains("-predictions-soon") { predictionCategory = .soon }
                 if arguments.contains("-open-updown") { showsUpDown = true }
                 guard arguments.contains("-open-prediction") else { return }
                 while predictions.lists[.trending] == nil { try? await Task.sleep(for: .milliseconds(300)) }

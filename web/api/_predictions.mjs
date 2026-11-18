@@ -13,6 +13,7 @@ const SITE = "https://polymarket.com";
 /// Desk's categories and the Polymarket tag each reads. Trending is every tag.
 export const CATEGORIES = [
   { id: "trending", name: "Trending", tag: null },
+  { id: "soon", name: "Live & soon", tag: null, soon: true },
   { id: "sports", name: "Sports", tag: "sports" },
   { id: "crypto", name: "Crypto", tag: "crypto" },
   { id: "politics", name: "Politics", tag: "politics" },
@@ -82,6 +83,7 @@ export function eventOf(event, { limit = 3 } = {}) {
     volume: number(event.volume) ?? 0,
     volume24h: number(event.volume24hr) ?? 0,
     endsAt: Date.parse(event.endDate ?? "") || null,
+    live: event.live === true && event.ended !== true,
     count: outcomes.length,
     // A lone Yes/No question has nothing to label its one answer with but the question itself.
     outcomes: outcomes.slice(0, limit).map((o) => (single ? { ...o, label: "" } : o)),
@@ -92,7 +94,7 @@ async function read(fetchImpl, url, timeoutMs = 8_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(url, { signal: controller.signal, headers: { accept: "application/json" } });
+    const response = await fetchImpl(url, { signal: controller.signal, headers: { accept: "application/json", "accept-encoding": "gzip" } });
     if (!response.ok) throw new Error(`polymarket ${response.status}`);
     return await response.json();
   } finally {
@@ -100,13 +102,35 @@ async function read(fetchImpl, url, timeoutMs = 8_000) {
   }
 }
 
-export async function listEvents({ fetchImpl = fetch, category = "trending", limit = 20 } = {}) {
+/// Back-to-back price windows are their own page, and a week out isn't soon.
+const SOON_DAYS = 7;
+const WINDOW_SLUG = /-updown-\d+m-\d+$/;
+
+/// What can be bet on and settled shortly: games being played now first, then the most traded
+/// events in order of how soon they end. Out of the day's most traded, so nothing is a ghost town.
+export function soonest(rows, now = Date.now()) {
+  const until = now + SOON_DAYS * 86_400_000;
+  return rows
+    .filter((row) => !WINDOW_SLUG.test(String(row?.slug ?? "")))
+    .map((row) => eventOf(row))
+    .filter((e) => e && (e.live || (e.endsAt != null && e.endsAt > now && e.endsAt <= until)))
+    .sort((a, b) => Number(b.live) - Number(a.live) || (a.live ? b.volume24h - a.volume24h : a.endsAt - b.endsAt));
+}
+
+export async function listEvents({ fetchImpl = fetch, category = "trending", limit = 20, now = Date.now() } = {}) {
   const chosen = BY_ID.get(category) ?? BY_ID.get("trending");
+  const categories = CATEGORIES.map(({ id, name }) => ({ id, name }));
+  if (chosen.soon) {
+    // Pages over 50 are served gzipped only.
+    const query = new URLSearchParams({ active: "true", closed: "false", archived: "false", order: "volume24hr", ascending: "false", limit: "150" });
+    const rows = await read(fetchImpl, `${GAMMA}/events?${query}`);
+    return { category: chosen.id, categories, events: soonest(Array.isArray(rows) ? rows : [], now).slice(0, limit) };
+  }
   const query = new URLSearchParams({ active: "true", closed: "false", archived: "false", order: "volume24hr", ascending: "false", limit: String(Math.min(40, limit) + 10) });
   if (chosen.tag) query.set("tag_slug", chosen.tag);
   const rows = await read(fetchImpl, `${GAMMA}/events?${query}`);
   const events = (Array.isArray(rows) ? rows : []).map((row) => eventOf(row)).filter(Boolean).slice(0, limit);
-  return { category: chosen.id, categories: CATEGORIES.map(({ id, name }) => ({ id, name })), events };
+  return { category: chosen.id, categories, events };
 }
 
 export async function eventDetail({ fetchImpl = fetch, id }) {
