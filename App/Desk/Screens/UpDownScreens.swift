@@ -187,6 +187,10 @@ struct UpDownScreen: View {
     @State private var showsRules = false
     @State private var showsTopUp = false
     @State private var showsCashOut = false
+    /// A win the person just made, celebrated once over the page.
+    @State private var celebrating: Double?
+    /// A short line at the top once money lands back in the balance.
+    @State private var landed: String?
     @State private var collecting: String?
     @State private var collectProblem: String?
 
@@ -236,6 +240,27 @@ struct UpDownScreen: View {
         .navigationTitle("Up or Down")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .overlay { if let celebrating { winMoment(celebrating) } }
+        .overlay(alignment: .top) {
+            if let landed {
+                Label(landed, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .deskGlass(in: Capsule())
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .onChange(of: account.winnings) { old, new in
+            guard new > old + 0.009 else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            withAnimation(.spring(duration: 0.5, bounce: 0.4)) { celebrating = new }
+            Task {
+                try? await Task.sleep(for: .seconds(2.6))
+                withAnimation(.easeOut) { celebrating = nil }
+            }
+        }
         .preferredColorScheme(.dark)
         .task { await model.run() }
         .task {
@@ -261,6 +286,10 @@ struct UpDownScreen: View {
         .task {
             if ProcessInfo.processInfo.arguments.contains("-updown-cashout") { showsCashOut = true }
             if ProcessInfo.processInfo.arguments.contains("-updown-topup") { showsTopUp = true }
+            if ProcessInfo.processInfo.arguments.contains("-updown-celebrate") {
+                try? await Task.sleep(for: .seconds(1))
+                withAnimation(.spring(duration: 0.5, bounce: 0.4)) { celebrating = 10.34 }
+            }
         }
         #endif
         #if DEBUG
@@ -579,6 +608,45 @@ struct UpDownScreen: View {
         }
     }
 
+    private func winMoment(_ amount: Double) -> some View {
+        ZStack {
+            Rectangle().fill(.ultraThickMaterial).overlay(Color.black.opacity(0.45)).ignoresSafeArea()
+                .onTapGesture { withAnimation { celebrating = nil } }
+            VStack(spacing: 16) {
+                ZStack {
+                    ForEach(0..<10, id: \.self) { index in
+                        Image(systemName: ["sparkle", "star.fill", "circle.fill"][index % 3])
+                            .font(.system(size: index % 3 == 2 ? 8 : 16))
+                            .foregroundStyle([Color.yellow, DeskColor.rise.color, .orange][index % 3])
+                            .offset(x: cos(Double(index) * .pi / 5) * 90, y: sin(Double(index) * .pi / 5) * 90)
+                            .symbolEffect(.bounce, options: .repeat(2), value: amount)
+                    }
+                    Image(systemName: "trophy.fill")
+                        .font(.system(size: 76))
+                        .foregroundStyle(.yellow.gradient)
+                        .symbolEffect(.bounce, value: amount)
+                }
+                .frame(height: 200)
+                Text("You won").font(.title2.weight(.semibold)).foregroundStyle(.secondary)
+                AmountText(String(format: "%.2f", amount), size: 56)
+                Text("It's in your balance. Bet again, or collect it to your wallet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(32)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+        }
+    }
+
+    private func announce(_ text: String) {
+        withAnimation(.snappy) { landed = text }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.easeOut) { landed = nil }
+        }
+    }
+
     private var winnings: Double {
         account.bets.filter { $0.claimable && !$0.claimed }.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
     }
@@ -649,8 +717,9 @@ struct UpDownScreen: View {
         collectProblem = nil
         Task {
             do {
-                _ = try await account.cashOut(bet, model: app) { collecting = $0 }
+                let arrived = try await account.cashOut(bet, model: app) { collecting = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                announce(String(format: "%.2f AUSD added to your balance", arrived ?? bet.value ?? 0))
             } catch {
                 collectProblem = PredictionsAccount.sentence(for: error)
             }
@@ -664,8 +733,10 @@ struct UpDownScreen: View {
         collectProblem = nil
         Task {
             do {
-                _ = try await account.collectAll(model: app) { collecting = $0 }
+                let won = winnings
+                let arrived = try await account.collectAll(model: app) { collecting = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                announce(String(format: "%.2f AUSD added to your balance", arrived ?? won))
             } catch {
                 collectProblem = PredictionsAccount.sentence(for: error)
             }
