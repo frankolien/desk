@@ -100,8 +100,11 @@ test("prepare refuses what cannot be sent: below a dollar, to itself, to a chain
   assert.equal((await prepare({ store, fetchImpl: relayFetch(), nonces, user: wallet.address, to: FRIEND, amount: "0.5" })).body.reason, "amount-too-low");
   assert.equal((await prepare({ store, fetchImpl: relayFetch(), nonces, user: wallet.address, to: wallet.address, amount: "5" })).body.reason, "self");
   assert.equal((await prepare({ store, fetchImpl: relayFetch(), nonces, user: wallet.address, to: FRIEND, chainId: 56, amount: "5" })).body.reason, "unsupported-destination");
-  const lossy = await prepare({ store, fetchImpl: relayFetch((user) => ({ ...relayQuote(user), details: { ...relayQuote(user).details, totalImpact: { percent: "-2.4" } } })), nonces, user: wallet.address, to: SOL, amount: "20" });
-  assert.equal(lossy.body.reason, "impact");
+  const lossy = await prepare({ store, fetchImpl: relayFetch((user) => ({ ...relayQuote(user), details: { ...relayQuote(user).details, currencyOut: { amount: "19500000", amountFormatted: "19.5", currency: { symbol: "USDC" } } } })), nonces, user: wallet.address, to: SOL, amount: "20" });
+  assert.equal(lossy.body.reason, "impact", "2.5% fewer dollars arrive");
+  // Relay's impact figure swung to 2.4% while 0.38% was actually lost; the dollars decide.
+  const jumpy = await prepare({ store, fetchImpl: relayFetch((user) => ({ ...relayQuote(user), details: { ...relayQuote(user).details, totalImpact: { percent: "-2.4" } } })), nonces, user: wallet.address, to: SOL, amount: "20" });
+  assert.equal(jumpy.status, 200);
   const odd = await prepare({ store, fetchImpl: relayFetch((user) => { const q = relayQuote(user); q.steps[1].items[0].data.to = FRIEND; return q; }), nonces, user: wallet.address, to: SOL, amount: "20" });
   assert.equal(odd.body.reason, "unsupported-route");
   const none = await prepare({ store, fetchImpl: relayFetch(() => ({ errorCode: "NO_SWAP_ROUTES_FOUND" })), nonces, user: wallet.address, to: SOL, amount: "20" });

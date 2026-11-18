@@ -175,6 +175,19 @@ export async function relayRoute({ fetchImpl, contract, destination, amount, ref
   };
 }
 
+const DOLLARS = new Set(["USDC", "USDT", "AUSD"]);
+
+/// What a route loses, in percent. Dollars in and dollars out are compared by amount: Relay's
+/// own impact figure prices AUSD from a feed that swings (2.4% quoted where 0.38% was delivered),
+/// and refusing on it stopped sends that were fine. Anything else keeps Relay's figure.
+export function lossPercent(route, raw, symbol) {
+  const out = Number(route.out?.formatted);
+  if (DOLLARS.has(String(symbol).toUpperCase()) && Number.isFinite(out) && out > 0) {
+    return Math.max(0, (1 - out / (Number(raw) / 1e6)) * 100);
+  }
+  return Math.max(0, -Number(route.impact ?? 0));
+}
+
 const randomId = () => toHex(crypto.getRandomValues(new Uint8Array(16)));
 
 /// What the app shows and signs for one send. Stored for a few minutes under its id so the
@@ -204,7 +217,7 @@ export async function prepare({ store, fetchImpl, nonces, user, to, chainId, amo
     route = best.route;
     destination.symbol = best.choice.symbol;
     destination.currency = best.choice.currency;
-    if (route.impact < -MAX_IMPACT_PERCENT) return { status: 422, body: { error: `This route would lose ${Math.abs(route.impact).toFixed(1)}% on the way. Try a different amount or chain.`, reason: "impact" } };
+    if (lossPercent(route, raw, destination.symbol) > MAX_IMPACT_PERCENT) return { status: 422, body: { error: `This route would lose ${lossPercent(route, raw, destination.symbol).toFixed(1)}% on the way. Try a different amount or chain.`, reason: "impact" } };
     calls = route.calls;
   }
   const problem = checkCalls(calls, { destination, amount: raw });
