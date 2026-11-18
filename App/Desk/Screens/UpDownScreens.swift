@@ -142,7 +142,9 @@ final class UpDownModel {
     /// The price the window has to beat: Polymarket's, or the feed's first price in the window.
     var priceToBeat: Double? {
         guard let round else { return nil }
-        return round.priceToBeat ?? feed.price(at: round.startDate)
+        // Polymarket publishes the opening price a few seconds into a round, as 0 until then.
+        let published = round.priceToBeat.flatMap { $0 > 0 ? $0 : nil }
+        return published ?? feed.price(at: round.startDate).flatMap { $0 > 0 ? $0 : nil }
     }
 
     func restart() {
@@ -204,10 +206,11 @@ struct UpDownScreen: View {
                     if winnings > 0 { wonCard }
                     if let round = model.round {
                         header(round)
-                        facts(round)
+                        position(in: round)
+                        priceBoard(round)
                         UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
                             .frame(height: 230)
-                        prediction(round)
+                        pastResults(round)
                         yourBets
                     } else {
                         waiting
@@ -216,11 +219,23 @@ struct UpDownScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
             }
+            // Up and Down stay in reach however far the page scrolls, as the round runs.
+            .safeAreaInset(edge: .bottom) {
+                if let round = model.round {
+                    HStack(spacing: 10) {
+                        UpDownSideButton(side: round.up, isUp: true) { pick = $0 }
+                        UpDownSideButton(side: round.down, isUp: false) { pick = $0 }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
         .navigationTitle("Up or Down")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .preferredColorScheme(.dark)
         .task { await model.run() }
         .task {
@@ -228,7 +243,8 @@ struct UpDownScreen: View {
             // Open bets settle and become collectable while the screen is up.
             while !Task.isCancelled {
                 await account.refresh()
-                try? await Task.sleep(for: .seconds(20))
+                // A running bet's value moves with every tick of the round, so it's read often.
+                try? await Task.sleep(for: .seconds(account.running > 0 ? 3 : 20))
             }
         }
         .sheet(isPresented: $showsTopUp) {
@@ -427,6 +443,120 @@ struct UpDownScreen: View {
             }
         }
         .font(.system(size: 15, weight: .semibold, design: .rounded))
+    }
+
+    /// The two numbers that decide the round, side by side and large: where it started and where
+    /// it is now, with the gap between them.
+    private func priceBoard(_ round: UpDownRound) -> some View {
+        let beat = model.priceToBeat
+        let now = model.feed.latest?.price
+        let gap = beat.flatMap { b in now.map { $0 - b } }
+        let ahead = (gap ?? 0) >= 0
+        return HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Price to beat").font(.subheadline).foregroundStyle(.secondary)
+                AmountText(beat.map { Self.usd($0) } ?? "—", size: 28, colour: DeskColor.nightMuted)
+            }
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Now").foregroundStyle(.secondary)
+                    if let gap, let beat, beat > 0 {
+                        Text("\(ahead ? "+" : "−")\(Self.usd(abs(gap), scale: beat))")
+                            .foregroundStyle(ahead ? DeskColor.rise.color : DeskColor.fall.color)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                AmountText(now.map { Self.usd($0) } ?? "—", size: 28, colour: ahead ? DeskColor.rise : DeskColor.fall)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: now)
+            }
+        }
+    }
+
+    private static func isSample(_ bet: Bet) -> Bool {
+        #if DEBUG
+        return bet.id == "open" && ProcessInfo.processInfo.arguments.contains("-updown-won")
+        #else
+        return false
+        #endif
+    }
+
+    private func pastResults(_ round: UpDownRound) -> some View {
+        LabeledContent {
+            HStack(spacing: 7) {
+                ForEach(Array(round.past.enumerated()), id: \.offset) { _, result in
+                    Image(systemName: result == "up" ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(result == "up" ? DeskColor.rise.color : DeskColor.fall.color)
+                }
+                if round.past.isEmpty { Text("—") }
+            }
+        } label: {
+            Text("Last rounds")
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.secondary)
+    }
+
+    /// The person's bet in the round on screen, with what it's worth this second and a way to
+    /// take that money now, before the round decides.
+    @ViewBuilder private func position(in round: UpDownRound) -> some View {
+        let mine = account.bets.filter { bet in
+            !bet.claimable && !bet.claimed && (round.market.map { bet.marketId.hasPrefix("POLY-\($0)-") } ?? false || Self.isSample(bet))
+        }
+        ForEach(mine) { bet in
+            let value = bet.value ?? 0
+            let pnl = bet.pnl ?? 0
+            let isUp = bet.marketId.hasSuffix("-0")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label {
+                        Text("Your \(bet.side) bet")
+                    } icon: {
+                        Image(systemName: isUp ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                            .foregroundStyle(isUp ? DeskColor.rise.color : DeskColor.fall.color)
+                    }
+                    .font(.headline)
+                    Spacer()
+                    Text(String(format: "%.2f shares", bet.shares))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(String(format: "Worth %.2f AUSD", value))
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                    Spacer()
+                    Text(String(format: "%+.2f", pnl))
+                        .font(.headline.monospacedDigit())
+                        .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                        .contentTransition(.numericText())
+                }
+                .animation(.snappy, value: value)
+                Button {
+                    cashOut(bet)
+                } label: {
+                    HStack(spacing: 8) {
+                        if let collecting { ProgressView().controlSize(.small); Text(collecting) }
+                        else { Text(String(format: "Cash out %.2f AUSD now", value)) }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .deskProminentButton(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
+                .controlSize(.large)
+                .disabled(collecting != nil || value < 1)
+                if let collectProblem {
+                    Label(collectProblem, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(DeskColor.fall.color)
+                }
+            }
+            .padding(16)
+            .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
     }
 
     private func factRow<Value: View>(_ title: String, @ViewBuilder value: () -> Value) -> some View {
