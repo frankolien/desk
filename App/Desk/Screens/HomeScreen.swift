@@ -211,7 +211,7 @@ struct HomeScreen: View {
                 .padding(.bottom, 116)
             }
             .refreshable {
-                await model.refreshBalances(); await market.refreshNow()
+                await model.refreshBalances(); await market.refreshNow(); await PredictionsAccount.shared.refresh()
                 if Showcase.spotTrading { await spot.refresh() }
             }
         }
@@ -289,6 +289,7 @@ struct HomeScreen: View {
         }
         #endif
         .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
+        .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
         .task(id: model.address) {
             if let address = model.address { await IdentityDirectory.shared.resolve([address.checksummed]) }
         }

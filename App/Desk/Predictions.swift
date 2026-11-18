@@ -158,6 +158,12 @@ final class PredictionsAccount {
     var isOn: Bool { owner != nil }
     var dollars: Double { overview?.balance.dollars ?? 0 }
     var bets: [Bet] { overview?.bets ?? [] }
+    /// Won and waiting to be claimed. Claimed by the next bet or cash-out, in the same Face ID.
+    var winnings: Double { bets.filter { $0.claimable && !$0.claimed }.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) } }
+    /// Bets still running, at what they'd sell for now.
+    var running: Double { bets.filter { !$0.claimable && !$0.claimed }.reduce(0) { $0 + ($1.value ?? 0) } }
+    /// The predictions side as part of the one balance.
+    var total: Double { dollars + winnings + running }
 
     private static func key(_ wallet: String) -> String { "desk.predictions.owner." + wallet.lowercased() }
 
@@ -171,6 +177,15 @@ final class PredictionsAccount {
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-predictions-owner"), index + 1 < arguments.count { owner = arguments[index + 1] }
         #endif
+    }
+
+    /// Keeps the predictions side in the one balance while a screen that shows it is open.
+    func keepFresh(wallet: String?) async {
+        bind(wallet: wallet)
+        while !Task.isCancelled {
+            await refresh()
+            try? await Task.sleep(for: .seconds(30))
+        }
     }
 
     func refresh() async {
@@ -262,7 +277,7 @@ final class PredictionsAccount {
 
     /// What a bet of `usd` takes from the wallet first: what the predictions side is short of,
     /// including a first bet's one-off.
-    func shortfall(for usd: Double) -> Double { max(0, usd + setUp - dollars) }
+    func shortfall(for usd: Double) -> Double { max(0, usd + setUp - dollars - winnings) }
 
     private func adopt(_ address: String) async {
         if owner != address {
@@ -282,6 +297,8 @@ final class PredictionsAccount {
         let order: BetOrder = try await model.withWalletAndSolana { [self] walletKey, solana in
             let owner = solana.address
             await self.adopt(owner)
+            // Winnings are spent like any other money: claimed here, inside the same Face ID.
+            try await self.claimWins(owner: owner, key: solana, progress: progress)
 
             let short = await self.shortfall(for: usd)
             if short > 0 {
@@ -485,21 +502,8 @@ final class PredictionsAccount {
     func collectAll(model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
         guard let owner, let wallet = model.address else { return nil }
         let to = wallet.checksummed
-        let winners = bets.filter { $0.claimable && !$0.claimed }
         let moved = try await model.withSolana { [self] key in
-            if !winners.isEmpty {
-                await progress(winners.count == 1 ? "Collecting your win…" : "Collecting \(winners.count) wins…")
-                for bet in winners {
-                    let signed = try Self.read(try await BetsAPI.claim(owner: owner, position: bet.id)).signed(by: key, allowing: SolanaPrograms.prediction)
-                    try await BetsAPI.send(signed)
-                }
-                let ids = Set(winners.map(\.id))
-                for _ in 0..<12 {
-                    try? await Task.sleep(for: .milliseconds(1_500))
-                    await self.refresh()
-                    if await !self.bets.contains(where: { ids.contains($0.id) }) { break }
-                }
-            }
+            try await self.claimWins(owner: owner, key: key, progress: progress)
             return try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress)
         }
         await progress("Arriving in your wallet…")
@@ -507,6 +511,23 @@ final class PredictionsAccount {
         await model.refreshBalances()
         await refresh()
         return moved.arrives
+    }
+
+    /// Claims every winning bet with the key already open and waits for the payouts to land.
+    func claimWins(owner: String, key: SolanaKey, progress: @escaping @MainActor @Sendable (String) -> Void) async throws {
+        let winners = bets.filter { $0.claimable && !$0.claimed }
+        guard !winners.isEmpty else { return }
+        progress(winners.count == 1 ? "Collecting your win…" : "Collecting \(winners.count) wins…")
+        for bet in winners {
+            let signed = try Self.read(try await BetsAPI.claim(owner: owner, position: bet.id)).signed(by: key, allowing: SolanaPrograms.prediction)
+            try await BetsAPI.send(signed)
+        }
+        let ids = Set(winners.map(\.id))
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(1_200))
+            await refresh()
+            if !bets.contains(where: { ids.contains($0.id) }) { return }
+        }
     }
 
     /// The cash-out's transactions, signed and sent one by one: a swap of any winnings into USDC,

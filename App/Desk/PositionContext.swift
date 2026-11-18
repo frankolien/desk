@@ -43,9 +43,13 @@ struct PositionContext: Identifiable {
     /// Everything the wallet holds through Desk: AUSD free to trade, AUSD in the wallet, the open
     /// positions at their current value, and tokens bought here (in dollars). Opening a trade
     /// moves money into a position; it doesn't take it out of this figure.
+    /// Everything the person has, as one figure: wallet, trading, open perps, tokens and the
+    /// predictions side (cash, winnings not yet collected, and running bets at their value).
+    /// Trading that can't be read counts as nothing rather than hiding the whole figure.
     @MainActor static func worth(model: AppModel, market: MarketModel, tokensUSD: Double = 0) -> Money? {
-        guard let free = model.collateral.value else { return nil }
-        let tokens = Money(raw: Int64((tokensUSD * 1_000_000).rounded())) ?? .zero
-        return free + (model.walletAUSD.value ?? .zero) + openValue(model: model, market: market) + tokens
+        guard model.collateral.value != nil || model.walletAUSD.value != nil else { return nil }
+        let dollars = { (value: Double) in Money(raw: Int64((value * 1_000_000).rounded())) ?? .zero }
+        return (model.collateral.value ?? .zero) + (model.walletAUSD.value ?? .zero) + openValue(model: model, market: market)
+            + dollars(tokensUSD) + dollars(PredictionsAccount.shared.total)
     }
 }

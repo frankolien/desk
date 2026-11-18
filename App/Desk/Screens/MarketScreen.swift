@@ -115,6 +115,7 @@ struct MarketScreen: View {
             .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event) }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
             .task { await predictions.load(.trending) }
+            .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
             .task { if Showcase.spotTrading { await discovery.run() } }

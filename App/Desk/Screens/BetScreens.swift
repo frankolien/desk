@@ -38,7 +38,7 @@ struct UpDownTicketSheet: View {
     private var estimate: Double { side.price > 0 ? stake / side.price : 0 }
     private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
     /// Everything the bet can draw on: the wallet and what's already on the predictions side.
-    private var balance: Double { inWallet + account.dollars }
+    private var balance: Double { inWallet + account.dollars + account.winnings }
     private var short: Double { account.shortfall(for: stake) }
     /// Relay keeps a few cents of whatever crosses.
     private var affordable: Bool { short <= 0 || inWallet >= short * 1.005 + 0.02 }

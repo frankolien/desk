@@ -466,11 +466,13 @@ struct UpDownScreen: View {
                         .monospacedDigit()
                 }
             }
-            if account.bets.isEmpty {
+            // A lost bet is worth nothing and needs nothing from anyone, so it isn't listed.
+            let shown = account.bets.filter { $0.claimable || ($0.value ?? 0) >= 0.01 }
+            if shown.isEmpty {
                 ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
                                        description: Text("Pick Up or Down to place one."))
             } else {
-                ForEach(account.bets) { bet in
+                ForEach(shown) { bet in
                     BetRow(bet: bet, busy: collecting != nil, collect: { collectAll() }, cashOut: { cashOut(bet) })
                 }
             }
