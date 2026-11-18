@@ -13,6 +13,15 @@ struct AddFundsSheet: View {
     @State private var usdc: (raw: Int128, decimals: Int)?
     @State private var addresses = DepositAddresses()
     @State private var path: [DepositNetwork] = []
+    /// Each screen's own height, so the sheet is as tall as what's on it and no taller.
+    @State private var heights: [String: CGFloat] = [:]
+    @State private var appeared = false
+
+    private var page: String { path.last?.rawValue ?? "root" }
+    private var fitted: PresentationDetent {
+        let cap = UIScreen.main.bounds.height - 60
+        return .height(min(cap, max(260, heights[page] ?? cap)))
+    }
 
     private var wallet: Money { model.walletAUSD.value ?? .zero }
     private var mainnet: Bool { model.network.holdsRealFunds }
@@ -23,18 +32,18 @@ struct AddFundsSheet: View {
                 Section {
                     if mainnet {
                         NavigationLink(value: DepositNetwork.choose) {
-                            way("Crypto", detail: "USDC, USDT, ETH or SOL from any wallet or exchange", symbol: "qrcode")
+                            way("Crypto", detail: "USDC, USDT, ETH or SOL from any wallet or exchange", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
                         }
-                        way("Card or Apple Pay", detail: "Coming soon", symbol: "creditcard")
+                        way("Card or Apple Pay", detail: "Coming soon", icon: DepositIcon(symbol: "creditcard.fill", color: .gray, bounce: appeared))
                             .foregroundStyle(.secondary)
                     } else {
                         NavigationLink(value: DepositNetwork.monad) {
-                            way("Receive test AUSD", detail: "Send test AUSD to this wallet", symbol: "qrcode")
+                            way("Receive test AUSD", detail: "Send test AUSD to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
                         }
                     }
                     if model.network.hasFaucet {
                         Button { Task { await model.fundWallet() } } label: {
-                            way(model.isWorking ? "Sending test funds…" : "Get test AUSD", detail: "Free test funds from the faucet", symbol: "sparkles")
+                            way(model.isWorking ? "Sending test funds…" : "Get test AUSD", detail: "Free test funds from the faucet", icon: DepositIcon(symbol: "sparkles", color: .orange, bounce: appeared))
                         }
                         .disabled(model.isWorking)
                     }
@@ -45,12 +54,12 @@ struct AddFundsSheet: View {
                     Section {
                         if let spare = model.swappableMON {
                             Button { showsSwap = true } label: {
-                                way("Convert MON", detail: "\(spare.display(fractionDigits: 2)) MON in your wallet", symbol: "arrow.triangle.2.circlepath")
+                                way("Convert MON", detail: "\(spare.display(fractionDigits: 2)) MON in your wallet", icon: DepositIcon(symbol: "arrow.triangle.2.circlepath", color: .purple, bounce: appeared))
                             }
                         }
                         if mainnet, let usdc, usdc.raw > 0 {
                             Button { showsUSDC = true } label: {
-                                way("Convert USDC", detail: "\(USDCSwapModel.readable(usdc.raw, decimals: usdc.decimals)) USDC in your wallet", symbol: "dollarsign.arrow.circlepath")
+                                way("Convert USDC", detail: "\(USDCSwapModel.readable(usdc.raw, decimals: usdc.decimals)) USDC in your wallet", icon: DepositIcon(symbol: "dollarsign.arrow.circlepath", color: .blue, bounce: appeared))
                             }
                         }
                     } header: {
@@ -59,11 +68,14 @@ struct AddFundsSheet: View {
                         Text("Turns into AUSD in a few seconds.")
                     }
                 }
-                Section {
-                    statusLines
+                if hasStatus {
+                    Section {
+                        statusLines
+                    }
+                    .listRowBackground(Color.clear)
                 }
-                .listRowBackground(Color.clear)
             }
+            .fitsSheet("root", into: $heights)
             .navigationTitle("Add funds")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -82,16 +94,21 @@ struct AddFundsSheet: View {
             }
             .navigationDestination(for: DepositNetwork.self) { network in
                 if network == .choose {
-                    DepositNetworkList()
+                    DepositNetworkList(heights: $heights)
                 } else {
-                    DepositAddressView(model: model, network: network, addresses: addresses)
+                    DepositAddressView(model: model, network: network, addresses: addresses, heights: $heights)
                 }
             }
         }
         .preferredColorScheme(.dark)
-        .presentationDetents([.large])
+        .presentationDetents([fitted])
+        .animation(.snappy, value: heights[page])
         .presentationDragIndicator(.visible)
         .task { await model.refreshBalances() }
+        .task {
+            try? await Task.sleep(for: .milliseconds(250))
+            appeared = true
+        }
         .onDisappear { model.clearDeposit() }
         .onChange(of: model.hasTradingAccount) { _, ready in
             guard ready else { return }
@@ -118,21 +135,30 @@ struct AddFundsSheet: View {
             if arguments.contains("-open-deposit") { path = [.choose] }
             if let index = arguments.firstIndex(of: "-open-deposit-network"), index + 1 < arguments.count,
                let network = DepositNetwork(rawValue: arguments[index + 1]) {
-                try? await Task.sleep(for: .milliseconds(600))
-                path = [.choose, network]
+                path = [.choose]
+                try? await Task.sleep(for: .milliseconds(900))
+                path.append(network)
             }
         }
         #endif
     }
 
-    private func way(_ title: String, detail: String, symbol: String) -> some View {
+    private func way(_ title: String, detail: String, icon: DepositIcon) -> some View {
         Label {
             Text(title)
             Text(detail)
         } icon: {
-            Image(systemName: symbol)
+            icon
         }
         .padding(.vertical, 4)
+    }
+
+    private var hasStatus: Bool {
+        if model.openingProblem != nil || model.fundingProblem != nil || model.fundingStatus != nil || model.openingStep != nil { return true }
+        switch model.deposit {
+        case .failed, .sent: return true
+        default: return false
+        }
     }
 
     @ViewBuilder private var statusLines: some View {
@@ -259,10 +285,76 @@ enum DepositNetwork: String, Hashable, CaseIterable {
         }
     }
 
-    var icon: URL? { URL(string: "https://assets.relay.link/icons/\(chainID)/light.png") }
+    /// CoinGecko's artwork for each network: sharper than the explorers', and the same set the
+    /// app's coin logos come from.
+    var icon: URL? {
+        let path = switch self {
+        case .solana: "5/large/solana.png"
+        case .ethereum: "279/large/ethereum.png"
+        case .base: "131/large/base.png"
+        case .arbitrum: "33/large/AO_logomark.png"
+        case .optimism: "41/large/optimism.png"
+        case .polygon: "15/large/polygon_pos.png"
+        case .bnb: "1/large/bnb_smart_chain.png"
+        case .monad: "22182/large/monad.png"
+        case .choose: ""
+        }
+        return URL(string: "https://coin-images.coingecko.com/asset_platforms/images/" + path)
+    }
+}
+
+/// A network as an app-icon tile, so a square mark (Base's) and round ones (everyone else's)
+/// sit together.
+struct ChainTile: View {
+    let network: DepositNetwork
+    var size: CGFloat = 32
+
+    var body: some View {
+        RemoteImage(url: network.icon) {
+            Text(network.name.prefix(1)).font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+        }
+        .scaledToFit()
+        .padding(size * 0.12)
+        .frame(width: size, height: size)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(.white.opacity(0.1)))
+        .accessibilityLabel(network.name)
+    }
+}
+
+/// A way to add money, as a coloured tile whose symbol bounces once when the sheet opens.
+struct DepositIcon: View {
+    let symbol: String
+    let color: Color
+    var bounce = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.white)
+            .symbolEffect(.bounce, value: bounce)
+            .frame(width: 32, height: 32)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+extension View {
+    /// Reports how tall this screen's scrolling content is, bars and insets included, so the
+    /// sheet holding it can be exactly that tall.
+    func fitsSheet(_ key: String, into heights: Binding<[String: CGFloat]>) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
+            // The bottom inset is capped at the home indicator's: a list pads its end on its own.
+            geometry.contentSize.height + geometry.contentInsets.top + min(geometry.contentInsets.bottom, 40)
+        } action: { _, height in
+            heights.wrappedValue[key] = ceil(height)
+        }
+    }
 }
 
 private struct DepositNetworkList: View {
+    @Binding var heights: [String: CGFloat]
+    @State private var appeared = false
+
     var body: some View {
         List {
             Section {
@@ -274,7 +366,10 @@ private struct DepositNetworkList: View {
                             Label {
                                 Text(network.name)
                             } icon: {
-                                MarketTokenLogo(symbol: network.name, size: 28, remoteURL: network.icon)
+                                ChainTile(network: network, size: 32)
+                                    .scaleEffect(appeared ? 1 : 0.6)
+                                    .opacity(appeared ? 1 : 0)
+                                    .animation(.spring(duration: 0.45, bounce: 0.4).delay(0.04 * Double(DepositNetwork.listed.firstIndex(of: network) ?? 0)), value: appeared)
                             }
                         }
                     }
@@ -283,8 +378,10 @@ private struct DepositNetworkList: View {
                 Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
             }
         }
+        .fitsSheet(DepositNetwork.choose.rawValue, into: $heights)
         .navigationTitle("Choose a network")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { appeared = true }
     }
 }
 
@@ -298,6 +395,7 @@ private struct DepositAddressView: View {
     let model: AppModel
     let network: DepositNetwork
     let addresses: DepositAddresses
+    @Binding var heights: [String: CGFloat]
     @State private var problem: String?
     @State private var deposits: [DepositAPI.Deposit] = []
     @State private var copied = false
@@ -321,11 +419,7 @@ private struct DepositAddressView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Label {
-                    Text("Deposit on \(network.name)").font(.headline)
-                } icon: {
-                    MarketTokenLogo(symbol: network.name, size: 28, remoteURL: network.icon)
-                }
+                ChainTile(network: network, size: 56)
                 Text(instructions)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -366,7 +460,8 @@ private struct DepositAddressView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
-        .navigationTitle(network.name)
+        .fitsSheet(network.rawValue, into: $heights)
+        .navigationTitle("Deposit on \(network.name)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await follow() }
     }
