@@ -5,6 +5,7 @@
 ///
 ///   GET  view=bets&owner=            the predictions balance and every open bet
 ///   POST view=bet-order              { owner, event, market, side, usd } → a bet to sign
+///   POST view=bet-sell               { owner, position } → selling an open bet now, to sign
 ///   POST view=bet-claim              { owner, position } → a payout to sign
 ///   POST view=bet-send               { transaction } → sent
 ///   GET  view=bet-status&order=      pending, filled or failed
@@ -17,7 +18,7 @@
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
-import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
+import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, buildSell, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
 import { predictionsTopUpKey } from "./_send.mjs";
 import { solanaRpc } from "./_solana.mjs";
 import crypto from "node:crypto";
@@ -27,9 +28,11 @@ import { ed25519 } from "@noble/curves/ed25519";
 import { base58, compileTransaction, ed25519Signer, fromBase58, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
 import { redisStore } from "./_store.mjs";
 
-/// A bet needs about 0.0075 SOL free while it is open (deposits that come back) and a first
-/// bet another 0.0015 for the wallet's JupUSD account. Below this the wallet is fuelled first.
-export const MIN_SOL = 0.012;
+/// What one more bet needs free: about 0.0042 SOL of order deposits that come back seconds after
+/// the fill, 0.0017 held by the position until it's claimed, and fees. A side's first bet also
+/// opens its JupUSD account (0.0015), which the sponsor's 0.012 covers. Below this the side is
+/// fuelled first. (0.012 was too strict: a side left at 0.0088 after one bet read as unset.)
+export const MIN_SOL = 0.0065;
 /// What one fuelling spends, in dollars: about 0.02 SOL.
 export const FUEL_USD = 1.5;
 
@@ -175,6 +178,14 @@ export async function order({ fetchImpl = fetch, owner, event, market, side, usd
   return { status: 200, body: { ...built.body, side: picked.label, price: picked.buy } };
 }
 
+/// Cashing a bet out before its round ends: the whole position sold at the market.
+export async function sell({ fetchImpl = fetch, owner, position }) {
+  const built = await buildSell({ fetchImpl, owner, positionId: position });
+  if (built.status !== 200) return built;
+  if (!addressedTo(built.body.transaction, owner)) return refusal(502, "This bet can't be cashed out right now.", "unavailable");
+  return built;
+}
+
 export async function claim({ fetchImpl = fetch, owner, position }) {
   const built = await buildClaim({ fetchImpl, owner, positionId: position });
   if (built.status !== 200) return built;
@@ -274,7 +285,7 @@ export async function cashStatus({ fetchImpl = fetch, id }) {
   return { status: 200, body: { status: status === "success" ? "filled" : status === "failure" || status === "refund" ? "failed" : "pending" } };
 }
 
-const POSTS = new Set(["bet-order", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
+const POSTS = new Set(["bet-order", "bet-sell", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
 
 /// The `bets` and `bet-*` views, served by the market-snapshot function.
 export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
@@ -287,6 +298,7 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
     let out;
     if (view === "bets") out = await overview({ fetchImpl, owner: req.query.owner });
     else if (view === "bet-order") out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd });
+    else if (view === "bet-sell") out = await sell({ fetchImpl, owner: body.owner, position: body.position });
     else if (view === "bet-claim") out = await claim({ fetchImpl, owner: body.owner, position: body.position });
     else if (view === "bet-send") out = await sendSigned({ fetchImpl, transaction: body.transaction });
     else if (view === "bet-fuel") out = await fuel({ fetchImpl, owner: body.owner });

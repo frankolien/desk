@@ -84,7 +84,7 @@ test("a bet is refused before Jupiter builds anything when it can't go through",
   };
   assert.deepEqual(await refused(jupiter({ usdc: 20 }), { side: 2 }), [400, "invalid"]);
   assert.deepEqual(await refused(jupiter({ usdc: 20 }), { usd: 4.99 }), [400, "minimum"]);
-  assert.deepEqual(await refused(jupiter({ usdc: 20, sol: 0.011 })), [409, "fuel"]);
+  assert.deepEqual(await refused(jupiter({ usdc: 20, sol: 0.006 })), [409, "fuel"]);
   assert.deepEqual(await refused(jupiter({ usdc: 3, jupusd: 3 })), [402, "funds"]);
   assert.deepEqual(await refused(jupiter({ usdc: 20, markets: [] })), [404, "unlisted"]);
   assert.deepEqual(await refused(jupiter({ usdc: 20, markets: [{ ...up, status: "closed" }, down] })), [409, "closed"]);
@@ -104,7 +104,7 @@ test("fuelling swaps a fixed amount into SOL, and only when someone else pays th
   assert.deepEqual([asked.get("inputMint"), asked.get("amount"), asked.get("taker")], [USDC, "1500000", OWNER]);
 
   const reason = async (world) => (await fuel({ fetchImpl: world.fetchImpl, owner: OWNER })).body.reason;
-  assert.equal(await reason(jupiter({ sol: 0.02, usdc: 20 })), "fuelled");
+  assert.equal(await reason(jupiter({ sol: 0.0065, usdc: 20 })), "fuelled");
   assert.equal(await reason(jupiter({ sol: 0, usdc: 1 })), "funds");
   const quoted = { requestId: "01a1e980-6bac-7758-ace3-6c7f72c88057", outAmount: "20458419" };
   assert.equal(await reason(jupiter({ sol: 0, usdc: 20, quote: { ...quoted, transaction: transaction(MAKER, OWNER), gasless: false } })), "unavailable");

@@ -128,6 +128,24 @@ export async function orderStatus({ fetchImpl = fetch, orderId, apiKey }) {
   return ok ? json : null;
 }
 
+/// A transaction that sells a whole open position at the market, for the owner to sign. Like a
+/// buy it is filled afterwards by Jupiter's keepers, and the proceeds land as JupUSD.
+export async function buildSell({ fetchImpl = fetch, owner, positionId, apiKey }) {
+  if (!solanaAddress(owner) || !solanaAddress(positionId)) return { status: 400, body: { error: "A position and its owner are required.", reason: "invalid" } };
+  let out;
+  try {
+    out = await call(fetchImpl, `/positions/${positionId}`, { method: "DELETE", apiKey, body: { ownerPubkey: owner } });
+  } catch {
+    return { status: 502, body: { error: "Jupiter could not be reached.", reason: "unreachable" } };
+  }
+  if (!out.ok || !out.json?.transaction) return { status: 502, body: { error: out.json?.message || "This bet can't be cashed out right now.", reason: "unavailable" } };
+  const order = out.json.order ?? {};
+  return {
+    status: 200,
+    body: { transaction: out.json.transaction, lastValidBlockHeight: out.json.txMeta?.lastValidBlockHeight ?? null, order: { id: order.orderPubkey ?? null, position: order.positionPubkey ?? positionId } },
+  };
+}
+
 /// A transaction that collects a settled position's payout, for the owner to sign.
 export async function buildClaim({ fetchImpl = fetch, owner, positionId, apiKey }) {
   if (!solanaAddress(owner) || !solanaAddress(positionId)) return { status: 400, body: { error: "A position and its owner are required.", reason: "invalid" } };
