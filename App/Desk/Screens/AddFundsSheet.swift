@@ -224,8 +224,7 @@ struct AddFundsSheet: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .deskProminentButton()
-        .controlSize(.large)
+        .deskGlassAction()
         .disabled(!enabled)
     }
 }

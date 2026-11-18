@@ -153,6 +153,12 @@ extension View {
         }
     }
 
+    /// An action as Liquid Glass with the colour in its label, the way the perps Long and Short
+    /// buttons are drawn: the glass is the button, the tint says what it does.
+    func deskGlassAction(tint: Color = DeskColor.action.color, height: CGFloat = 52, cornerRadius: CGFloat? = nil) -> some View {
+        buttonStyle(DeskGlassActionStyle(tint: tint, height: height, cornerRadius: cornerRadius))
+    }
+
     @ViewBuilder
     func deskSecondaryButton() -> some View {
         if #available(iOS 26.0, *) {
@@ -295,4 +301,41 @@ enum TopPresenter {
 
 extension View {
     func fittedSheet() -> some View { modifier(FittedSheet()) }
+}
+
+struct DeskGlassActionStyle: ButtonStyle {
+    let tint: Color
+    let height: CGFloat
+    let cornerRadius: CGFloat?
+
+    func makeBody(configuration: Configuration) -> some View {
+        DeskGlassActionBody(configuration: configuration, tint: tint, height: height, cornerRadius: cornerRadius)
+    }
+}
+
+private struct DeskGlassActionBody: View {
+    let configuration: ButtonStyleConfiguration
+    let tint: Color
+    let height: CGFloat
+    let cornerRadius: CGFloat?
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let label = configuration.label
+            .font(.system(size: 17, weight: .bold, design: .rounded))
+            .foregroundStyle(isEnabled ? tint : Color.white.opacity(0.4))
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: height)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+        if let cornerRadius {
+            label
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .deskGlass(interactive: true, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            label
+                .contentShape(Capsule())
+                .deskGlass(interactive: true, in: Capsule())
+        }
+    }
 }

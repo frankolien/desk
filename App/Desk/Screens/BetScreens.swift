@@ -28,7 +28,7 @@ struct UpDownTicketSheet: View {
     /// A bet takes a few seconds to land, and one that tops up first longer, so the last
     /// stretch of a round is closed to new ones.
     static let closingSeconds: TimeInterval = 25
-    static let presets: [Double] = [5, 10, 25, 50]
+    static let presets: [Double] = [5, 10, 25, 100]
 
     private var account: PredictionsAccount { .shared }
     private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
@@ -45,17 +45,24 @@ struct UpDownTicketSheet: View {
     private var isPlaced: Bool { if case .placed = phase { true } else { false } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            top
-            if case .placed(let bet, let filled) = phase {
-                placed(bet, filled: filled)
-            } else {
-                entry
+        NavigationStack {
+            VStack(spacing: 14) {
+                if case .placed(let bet, let filled) = phase {
+                    placed(bet, filled: filled)
+                } else {
+                    entry
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .navigationTitle("Your bet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isPlaced ? "Done" : "Cancel") { dismiss() }.disabled(isBusy)
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
@@ -72,63 +79,73 @@ struct UpDownTicketSheet: View {
         }
     }
 
-    private var top: some View {
-        HStack(spacing: 12) {
-            MarketTokenLogo(symbol: round.symbol, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(name) · \(round.symbol) \(round.startDate.formatted(date: .omitted, time: .shortened))–\(round.endDate.formatted(date: .omitted, time: .shortened))")
-                    .font(.headline)
-                    .lineLimit(1)
-                Text("Odds \(UpDownScreen.cents(side.price))")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(tint)
-                    .contentTransition(.numericText())
-            }
-            Spacer(minLength: 8)
-            Button(isPlaced ? "Done" : "Close", systemImage: "xmark") { dismiss() }
-                .labelStyle(.iconOnly)
-                .deskSecondaryButton()
-                .disabled(isBusy)
-        }
+    /// The sheet's rows, drawn like an inset grouped list so they sit with the keypad.
+    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var preset: Binding<Double?> {
+        Binding(
+            get: { Self.presets.contains(stake) ? stake : nil },
+            set: { if let value = $0 { amount = String(Int(value)) } }
+        )
     }
 
     @ViewBuilder private var entry: some View {
-        Spacer(minLength: 12)
-        VStack(spacing: 6) {
-            AmountText(amount.isEmpty ? "0" : amount, size: 64)
-                .contentTransition(.numericText())
-                .animation(.snappy, value: amount)
-            Text(String(format: "To win %.2f AUSD", toWin))
-                .font(.title3.weight(.semibold).monospacedDigit())
-                .foregroundStyle(stake > 0 ? tint : .secondary)
-                .contentTransition(.numericText())
-                .animation(.snappy, value: toWin)
-        }
-        Spacer(minLength: 12)
-        HStack(spacing: 8) {
-            ForEach(Self.presets, id: \.self) { preset in
-                Button { amount = String(Int(preset)) } label: {
-                    Text("\(Int(preset))").frame(maxWidth: .infinity)
+        row {
+            LabeledContent {
+                Text(UpDownScreen.cents(side.price)).monospacedDigit().contentTransition(.numericText())
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(round.symbol) \(name)").font(.headline).foregroundStyle(tint)
+                        Text(UpDownScreen.span(round)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    MarketTokenLogo(symbol: round.symbol, size: 34)
                 }
-                .deskSecondaryButton()
-                .controlSize(.large)
-                .disabled(isBusy)
             }
         }
-        LabeledContent {
-            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
-        } label: {
-            Text("Your balance")
+        VStack(spacing: 8) {
+            HStack {
+                Text("Stake").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Text(String(format: "Balance %.2f AUSD", balance))
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+            Picker("Stake", selection: preset) {
+                ForEach(Self.presets, id: \.self) { Text("\(Int($0)) AUSD").tag(Optional($0)) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(isBusy)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .padding(.vertical, 14)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            AmountText(amount.isEmpty ? "0" : amount, size: 52)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: amount)
+            Text("AUSD").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        row {
+            LabeledContent("Pays if \(name) wins") {
+                Text(String(format: "about %.2f AUSD", toWin))
+                    .monospacedDigit()
+                    .foregroundStyle(stake > 0 ? tint : .secondary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: toWin)
+            }
+        }
         problemLine
         TimelineView(.periodic(from: .now, by: 1)) { context in
             action(left: round.endDate.timeIntervalSince(context.date))
         }
-        AmountKeypad(text: $amount, keyHeight: 52)
-            .padding(.top, 12)
+        AmountKeypad(text: $amount, keyHeight: 48, spacing: 4)
             .disabled(isBusy)
     }
 
@@ -166,8 +183,7 @@ struct UpDownTicketSheet: View {
                 .multilineTextAlignment(.center)
             Spacer()
             Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
-                .deskProminentButton(tint: tint)
-                .controlSize(.large)
+                .deskGlassAction(tint: tint)
         }
     }
 
@@ -184,8 +200,7 @@ struct UpDownTicketSheet: View {
             Button {} label: {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text) }.frame(maxWidth: .infinity)
             }
-            .deskProminentButton(tint: tint)
-            .controlSize(.large)
+            .deskGlassAction(tint: tint)
             .disabled(true)
         case .placed:
             EmptyView()
@@ -204,8 +219,7 @@ struct UpDownTicketSheet: View {
 
     private func primary(_ title: String, disabled: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { Text(title).frame(maxWidth: .infinity) }
-            .deskProminentButton(tint: tint)
-            .controlSize(.large)
+            .deskGlassAction(tint: tint)
             .disabled(disabled)
     }
 
@@ -245,7 +259,8 @@ struct BetRow: View {
                 Button(action: collect) {
                     if busy { ProgressView().controlSize(.small) } else { Text(String(format: "Collect %.2f", bet.payout ?? bet.value ?? 0)) }
                 }
-                .deskProminentButton(tint: DeskColor.rise.color)
+                .deskSecondaryButton()
+                .foregroundStyle(DeskColor.rise.color)
                 .controlSize(.small)
                 .disabled(busy)
             } else if let cashOut, (bet.value ?? 0) >= 1 {
@@ -360,8 +375,7 @@ struct PredictionsTopUpSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .deskProminentButton()
-                .controlSize(.large)
+                .deskGlassAction()
                 .disabled(progress != nil || tooMuch || lacksGas || !account.isOn)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
@@ -482,8 +496,7 @@ struct PredictionsCashOutSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .deskProminentButton()
-                .controlSize(.large)
+                .deskGlassAction()
                 .disabled(progress != nil || (!finished && account.dollars < 1))
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)

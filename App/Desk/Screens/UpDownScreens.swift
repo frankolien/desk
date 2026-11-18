@@ -573,8 +573,7 @@ struct UpDownScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .deskProminentButton(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
-                .controlSize(.large)
+                .deskGlassAction(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
                 .disabled(collecting != nil || value < 1)
                 if let collectProblem {
                     Label(collectProblem, systemImage: "exclamationmark.circle.fill")
@@ -703,8 +702,7 @@ struct UpDownScreen: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .deskProminentButton(tint: DeskColor.rise.color)
-            .controlSize(.large)
+            .deskGlassAction(tint: DeskColor.rise.color)
             .disabled(collecting != nil)
         }
         .padding(16)
@@ -928,8 +926,7 @@ struct UpDownSideButton: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .deskProminentButton(tint: tint)
-        .buttonBorderShape(tall ? .roundedRectangle(radius: 26) : .capsule)
+        .deskGlassAction(tint: tint, height: tall ? 96 : 52, cornerRadius: tall ? 26 : nil)
         .controlSize(.large)
     }
 }
