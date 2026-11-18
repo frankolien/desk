@@ -134,4 +134,7 @@ public enum SolanaPrograms {
     public static let relayDeposit = "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2"
     /// Cashing out: winnings swapped to USDC through Jupiter, then Relay's deposit.
     public static let cashOut: Set<String> = [computeBudget, jupiterSwap, jupiterQuote, relayDeposit]
+    /// Jupiter Perps: opening and closing a position (a request its keeper then fills).
+    public static let jupiterPerps = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"
+    public static let perps: Set<String> = [computeBudget, jupiterPerps]
 }
