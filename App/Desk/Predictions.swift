@@ -43,7 +43,7 @@ struct BetOrder: Decodable, Equatable {
     }
     let transaction: String
     let order: Order
-    let side: String
+    let side: String?
     let price: Double?
 }
 
@@ -98,6 +98,10 @@ enum BetsAPI {
 
     static func order(owner: String, event: String, market: String, side: Int, usd: Double) async throws -> BetOrder {
         try await call("bet-order", post: ["owner": owner, "event": event, "market": market, "side": side, "usd": usd])
+    }
+
+    static func sell(owner: String, position: String) async throws -> BetOrder {
+        try await call("bet-sell", post: ["owner": owner, "position": position])
     }
 
     static func claim(owner: String, position: String) async throws -> String {
@@ -249,6 +253,8 @@ final class PredictionsAccount {
 
     /// Relay's cut is a few cents whatever the size, so less than this loses more than Desk allows.
     nonisolated static let minimumTopUp = 5.0
+    /// What a top-up carries beyond the bet, when the wallet has it.
+    nonisolated static let float = 20.0
     /// A first bet's one-off, before the balance has said what it is.
     static let setUpGuess = 1.5
 
@@ -281,7 +287,10 @@ final class PredictionsAccount {
             if short > 0 {
                 // A little over, so Relay's cut still leaves enough, and never under the size
                 // Relay prices fairly; capped at what the wallet holds.
-                let wanted = max(short * 1.01 + 0.05, Self.minimumTopUp)
+                // Up to a float's worth more, so the next few bets skip the transfer and place in
+                // seconds. It still counts in the one balance and comes back with any cash-out.
+                let float = min(Self.float, (Double(inWallet.raw) / 1_000_000) - short * 1.01 - 0.05)
+                let wanted = max(short * 1.01 + 0.05 + max(0, float), Self.minimumTopUp)
                 let covering = short * 1.005 + 0.02
                 let amount: Money
                 if let ask = Money(text: String(format: "%.2f", (wanted * 100).rounded(.up) / 100)), ask <= inWallet {
@@ -325,18 +334,55 @@ final class PredictionsAccount {
             try await BetsAPI.send(signed)
             return order
         }
-        progress("Waiting for the fill…")
+        // Jupiter's execute answers once the bet has landed; the fill follows in a few seconds
+        // and is followed in the background (`settle`), so nobody watches a spinner for it.
+        await model.refreshBalances()
+        return (order, "pending")
+    }
+
+    /// Follows a placed bet until Jupiter fills it or gives the stake back, then refreshes.
+    func settle(_ order: BetOrder) async -> String {
         var status = "pending"
         if let id = order.order.id {
             for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(1_500))
+                try? await Task.sleep(for: .milliseconds(1_200))
                 if let seen = try? await BetsAPI.status(order: id) { status = seen }
                 if status != "pending" { break }
             }
         }
         await refresh()
+        return status
+    }
+
+    /// Sells an open bet at the market and sends what it fetched, with anything else on the
+    /// predictions side, back to the wallet as AUSD, under one Face ID. Returns what arrived.
+    func cashOut(_ bet: Bet, model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
+        guard let owner, let wallet = model.address else { return nil }
+        let to = wallet.checksummed
+        let moved = try await model.withSolana { [self] key in
+            await progress("Selling your bet…")
+            let sale = try await BetsAPI.sell(owner: owner, position: bet.id)
+            let signed = try Self.read(sale.transaction).signed(by: key, allowing: SolanaPrograms.prediction)
+            try await BetsAPI.send(signed)
+            var status = "pending"
+            if let id = sale.order.id {
+                for _ in 0..<25 {
+                    try? await Task.sleep(for: .milliseconds(1_200))
+                    if let seen = try? await BetsAPI.status(order: id) { status = seen }
+                    if status != "pending" { break }
+                }
+            }
+            if status == "failed" {
+                throw BetsAPI.Failure(sentence: "Nobody was buying at that moment, so the bet is still yours. Try again in a few seconds.", reason: "unfilled")
+            }
+            await self.refresh()
+            return try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress)
+        }
+        await progress("Arriving in your wallet…")
+        try await Self.followCash(moved.id)
         await model.refreshBalances()
-        return (order, status)
+        await refresh()
+        return moved.arrives
     }
 
     /// AUSD from the wallet to the predictions side: an any-chain send Desk pays the gas for,

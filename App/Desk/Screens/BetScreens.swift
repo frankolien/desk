@@ -114,10 +114,12 @@ struct UpDownTicketSheet: View {
         case .placed(let bet, let filled):
             Section {
                 Label {
-                    Text(filled ? "Bet placed" : "Bet sent")
-                    Text(filled ? String(format: "You hold %.2f shares of %@", held(bet), name) : "It's taking longer than usual to fill. It will show under Your bets.")
+                    Text("Bet placed")
+                    Text(filled
+                         ? String(format: "You hold %.2f shares of %@", held(bet), name)
+                         : String(format: "%@ at about %@ · filling…", name, UpDownScreen.cents(bet.price ?? side.price)))
                 } icon: {
-                    Image(systemName: filled ? "checkmark.circle.fill" : "clock.fill").foregroundStyle(tint)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
                         .symbolEffect(.bounce, value: filled)
                 }
                 if filled {
@@ -184,12 +186,14 @@ struct UpDownTicketSheet: View {
         Task {
             do {
                 let placed = try await account.bet(event: round.id, market: market, side: isUp ? 0 : 1, usd: stake, model: app) { phase = .working($0) }
-                if placed.status == "failed" {
-                    phase = .failed("Jupiter couldn't fill this bet. Your stake is back in your balance.")
-                    return
-                }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                phase = .placed(placed.order, filled: placed.status == "filled")
+                phase = .placed(placed.order, filled: false)
+                let settled = await account.settle(placed.order)
+                if settled == "failed" {
+                    phase = .failed("Jupiter couldn't fill this bet. Your stake is back in your balance.")
+                } else if case .placed = phase {
+                    phase = .placed(placed.order, filled: settled == "filled")
+                }
             } catch {
                 phase = PredictionsAccount.sentence(for: error).map(Phase.failed) ?? .idle
             }
@@ -202,6 +206,8 @@ struct BetRow: View {
     let bet: Bet
     let busy: Bool
     let collect: () -> Void
+    /// Sells a bet that's still running; nil where that isn't offered.
+    var cashOut: (() -> Void)? = nil
 
     var body: some View {
         LabeledContent {
@@ -210,6 +216,22 @@ struct BetRow: View {
                     if busy { ProgressView().controlSize(.small) } else { Text(String(format: "Collect %.2f", bet.payout ?? bet.value ?? 0)) }
                 }
                 .deskProminentButton(tint: DeskColor.rise.color)
+                .controlSize(.small)
+                .disabled(busy)
+            } else if let cashOut, (bet.value ?? 0) >= 1 {
+                Button(action: cashOut) {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        VStack(spacing: 1) {
+                            Text(String(format: "Cash out %.2f", bet.value ?? 0))
+                            if let pnl = bet.pnl {
+                                Text(String(format: "%+.2f", pnl)).font(.caption2)
+                            }
+                        }
+                    }
+                }
+                .deskSecondaryButton()
                 .controlSize(.small)
                 .disabled(busy)
             } else {

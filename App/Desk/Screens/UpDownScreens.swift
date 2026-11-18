@@ -471,7 +471,7 @@ struct UpDownScreen: View {
                                        description: Text("Pick Up or Down to place one."))
             } else {
                 ForEach(account.bets) { bet in
-                    BetRow(bet: bet, busy: collecting != nil) { collectAll() }
+                    BetRow(bet: bet, busy: collecting != nil, collect: { collectAll() }, cashOut: { cashOut(bet) })
                 }
             }
             if let collectProblem {
@@ -509,6 +509,21 @@ struct UpDownScreen: View {
         }
         .padding(16)
         .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func cashOut(_ bet: Bet) {
+        guard collecting == nil else { return }
+        collecting = "Confirm with Face ID"
+        collectProblem = nil
+        Task {
+            do {
+                _ = try await account.cashOut(bet, model: app) { collecting = $0 }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                collectProblem = PredictionsAccount.sentence(for: error)
+            }
+            collecting = nil
+        }
     }
 
     private func collectAll() {
