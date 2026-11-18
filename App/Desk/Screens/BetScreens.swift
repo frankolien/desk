@@ -20,6 +20,8 @@ struct BetTicket {
     let second: Side
     /// When new bets stop: a round's end. An event's market closes on its own schedule.
     var closes: Date?
+    /// The venue's taker fee rate (Polymarket's crypto windows charge one; most events don't).
+    var feeRate = 0.0
     /// Where a placed bet can be cashed out from, said once it's placed.
     var after = "You can cash it out from Your bets any time before it settles."
 }
@@ -51,9 +53,8 @@ struct BetTicketSheet: View {
     /// stretch of a round is closed to new ones.
     static let closingSeconds: TimeInterval = 25
     static let minimum = 5.0
-    /// Jupiter's fee has run 1.2 to 2.6 cents a share across Desk's real bets. This is the
-    /// estimate shown before a bet; the fill reports the real one.
-    static let feePerShare = 0.023
+    /// Jupiter's builder fee on every buy and sell.
+    static let jupiterFee = 0.02
 
     private var account: PredictionsAccount { .shared }
     private var isFirst: Bool { switched ?? first }
@@ -61,8 +62,11 @@ struct BetTicketSheet: View {
     private var tint: Color { isFirst ? DeskColor.rise.color : DeskColor.fall.color }
     private var name: String { picked.label }
     private var stake: Double { Double(amount) ?? 0 }
-    private var shares: Double { picked.price > 0 ? stake / (picked.price + Self.feePerShare) : 0 }
-    private var fees: Double { shares * Self.feePerShare }
+    /// What one share costs with fees: Jupiter's 2% and the venue's taker fee, rate x p(1-p).
+    /// An estimate; the fill reports the real one.
+    private var perShare: Double { picked.price * (1 + Self.jupiterFee) + ticket.feeRate * picked.price * (1 - picked.price) }
+    private var shares: Double { picked.price > 0 ? stake / perShare : 0 }
+    private var fees: Double { max(0, stake - shares * picked.price) }
     private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
     /// Everything the bet can draw on: the wallet, the predictions side and uncollected wins.
     private var balance: Double { inWallet + account.dollars + account.winnings }

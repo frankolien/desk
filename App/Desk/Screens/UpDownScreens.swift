@@ -855,10 +855,16 @@ private extension View {
 }
 
 extension BetTicket {
+    /// Polymarket's taker fee rate on the 5- and 15-minute crypto windows; it drops on 20 Nov 2026.
+    static func cryptoFeeRate(now: Date = .now) -> Double {
+        now >= Date(timeIntervalSince1970: 1_795_219_140) ? 0.05 : 0.07
+    }
+
     init(round: UpDownRound) {
         self.init(event: round.id, market: round.market, title: "\(round.symbol) Up or Down \(round.window)",
                   subtitle: UpDownScreen.span(round), logo: .coin(round.symbol),
                   first: .init(label: "Up", price: round.up.price), second: .init(label: "Down", price: round.down.price),
-                  closes: round.endDate, after: "You can cash it out from the round page any time before it ends.")
+                  closes: round.endDate, feeRate: Self.cryptoFeeRate(),
+                  after: "You can cash it out from the round page any time before it ends.")
     }
 }
