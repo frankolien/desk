@@ -201,6 +201,7 @@ struct UpDownScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     pickers
+                    if winnings > 0 { wonCard }
                     if let round = model.round {
                         header(round)
                         facts(round)
@@ -316,6 +317,7 @@ struct UpDownScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 pickers
+                if winnings > 0 { wonCard }
                 if let round = model.round {
                     if duoPosture == .seated { facts(round) }
                     HStack(spacing: 12) {
@@ -447,22 +449,21 @@ struct UpDownScreen: View {
         }
     }
 
+    private var winnings: Double {
+        account.bets.filter { $0.claimable && !$0.claimed }.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
+    }
+
     private var yourBets: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Your bets").font(.headline)
                 Spacer()
-                if account.isOn {
-                    Menu {
-                        Button("Add funds", systemImage: "plus.circle") { showsTopUp = true }
-                        Button("Cash out", systemImage: "arrow.down.to.line.circle") { showsCashOut = true }
-                            .disabled(account.dollars < 1)
-                    } label: {
-                        Label(String(format: "%.2f AUSD", account.dollars), systemImage: "chevron.up.chevron.down")
-                            .monospacedDigit()
-                    }
-                    .deskSecondaryButton()
-                    .controlSize(.small)
+                // Leftover from a top-up waits here for the next bet; it can go back any time.
+                if winnings == 0, account.dollars >= 1 {
+                    Button(String(format: "%.2f AUSD to wallet", account.dollars), systemImage: "arrow.down.to.line") { showsCashOut = true }
+                        .deskSecondaryButton()
+                        .controlSize(.small)
+                        .monospacedDigit()
                 }
             }
             if account.bets.isEmpty {
@@ -470,7 +471,7 @@ struct UpDownScreen: View {
                                        description: Text("Pick Up or Down to place one."))
             } else {
                 ForEach(account.bets) { bet in
-                    BetRow(bet: bet, busy: collecting == bet.id) { collect(bet) }
+                    BetRow(bet: bet, busy: collecting != nil) { collectAll() }
                 }
             }
             if let collectProblem {
@@ -482,13 +483,41 @@ struct UpDownScreen: View {
         .padding(.top, 6)
     }
 
-    private func collect(_ bet: Bet) {
+    /// A win, said plainly, with one button that puts it back in the balance.
+    private var wonCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label {
+                Text(String(format: "You won %.2f AUSD", winnings))
+                    .font(.title3.weight(.bold))
+                    .monospacedDigit()
+            } icon: {
+                Image(systemName: "trophy.fill")
+                    .foregroundStyle(.yellow)
+                    .symbolEffect(.bounce, value: winnings)
+            }
+            Button {
+                collectAll()
+            } label: {
+                HStack(spacing: 8) {
+                    if let collecting { ProgressView().controlSize(.small); Text(collecting) } else { Text("Collect to your balance") }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .deskProminentButton(tint: DeskColor.rise.color)
+            .controlSize(.large)
+            .disabled(collecting != nil)
+        }
+        .padding(16)
+        .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func collectAll() {
         guard collecting == nil else { return }
-        collecting = bet.id
+        collecting = "Confirm with Face ID"
         collectProblem = nil
         Task {
             do {
-                try await account.collect(bet, model: app)
+                _ = try await account.collectAll(model: app) { collecting = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 collectProblem = PredictionsAccount.sentence(for: error)

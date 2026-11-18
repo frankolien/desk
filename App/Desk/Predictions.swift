@@ -170,6 +170,16 @@ final class PredictionsAccount {
     }
 
     func refresh() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-updown-won") {
+            owner = owner ?? "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re"
+            overview = BetsOverview(balance: .init(dollars: 9.85, fuelled: true, canFuel: true), minimum: 5, fuel: 1.5, bets: [
+                Bet(id: "won", marketId: "POLY-1-0", title: "Bitcoin Up or Down - 7:45AM-8:00AM ET", side: "Up", shares: 9.85, cost: 4.73, value: 9.85, pnl: 5.12, payout: 9.85, claimable: true, claimed: false),
+                Bet(id: "open", marketId: "POLY-2-1", title: "Bitcoin Up or Down - 8:00AM-8:15AM ET", side: "Down", shares: 12.4, cost: 5, value: 6.2, pnl: 1.2, payout: nil, claimable: false, claimed: false),
+            ])
+            return
+        }
+        #endif
         guard let owner else { return }
         if let fresh = try? await BetsAPI.overview(owner: owner), owner == self.owner { overview = fresh }
     }
@@ -416,40 +426,79 @@ final class PredictionsAccount {
     func cashOut(model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
         guard let owner, let wallet = model.address else { return nil }
         let to = wallet.checksummed
-        let moved: (id: String, arrives: Double?) = try await model.withSolana { key in
-            var swapped = false
-            for _ in 0..<12 {
-                let next = try await BetsAPI.cash(owner: owner, to: to)
-                if next.step == "swap", swapped {
-                    // The swap has landed but the balance read hasn't caught up: never sign it twice.
-                    try await Task.sleep(for: .milliseconds(1_500))
-                    continue
-                }
-                let signed = try Self.read(next.transaction).signed(by: key, allowing: SolanaPrograms.cashOut)
-                if next.step == "swap", let request = next.request {
-                    await progress("Converting your winnings…")
-                    try await BetsAPI.sendFuel(signed, request: request)
-                    swapped = true
-                    continue
-                }
-                guard next.step == "move", let id = next.id else { break }
-                await progress("Sending to your wallet…")
-                try await BetsAPI.sendCash(signed)
-                return (id, next.arrives)
-            }
-            throw BetsAPI.Failure(sentence: "Cashing out didn't finish. Check your balance and try again.", reason: "stuck")
-        }
-        for _ in 0..<40 {
-            try? await Task.sleep(for: .milliseconds(1_500))
-            guard let status = try? await BetsAPI.cashStatus(id: moved.id) else { continue }
-            if status == "failed" {
-                throw BetsAPI.Failure(sentence: "The transfer was returned to your predictions balance. Nothing was lost.", reason: "refunded")
-            }
-            if status == "filled" { break }
-        }
+        let moved = try await model.withSolana { key in try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress) }
+        try await Self.followCash(moved.id)
         await model.refreshBalances()
         await refresh()
         return moved.arrives
+    }
+
+    /// Every win, and whatever else sits on the predictions side, back in the wallet as AUSD,
+    /// under one Face ID: each winning bet is claimed, then the side is cashed out. Bets still
+    /// running stay where they are. Returns what arrived.
+    func collectAll(model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
+        guard let owner, let wallet = model.address else { return nil }
+        let to = wallet.checksummed
+        let winners = bets.filter { $0.claimable && !$0.claimed }
+        let moved = try await model.withSolana { [self] key in
+            if !winners.isEmpty {
+                await progress(winners.count == 1 ? "Collecting your win…" : "Collecting \(winners.count) wins…")
+                for bet in winners {
+                    let signed = try Self.read(try await BetsAPI.claim(owner: owner, position: bet.id)).signed(by: key, allowing: SolanaPrograms.prediction)
+                    try await BetsAPI.send(signed)
+                }
+                let ids = Set(winners.map(\.id))
+                for _ in 0..<12 {
+                    try? await Task.sleep(for: .milliseconds(1_500))
+                    await self.refresh()
+                    if await !self.bets.contains(where: { ids.contains($0.id) }) { break }
+                }
+            }
+            return try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress)
+        }
+        await progress("Arriving in your wallet…")
+        try await Self.followCash(moved.id)
+        await model.refreshBalances()
+        await refresh()
+        return moved.arrives
+    }
+
+    /// The cash-out's transactions, signed and sent one by one: a swap of any winnings into USDC,
+    /// then Relay's deposit. Returns Relay's request once the deposit is sent.
+    nonisolated private static func cashSteps(owner: String, to: String, key: SolanaKey,
+                                              progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> (id: String, arrives: Double?) {
+        var swapped = false
+        for _ in 0..<12 {
+            let next = try await BetsAPI.cash(owner: owner, to: to)
+            if next.step == "swap", swapped {
+                // The swap has landed but the balance read hasn't caught up: never sign it twice.
+                try await Task.sleep(for: .milliseconds(1_500))
+                continue
+            }
+            let signed = try read(next.transaction).signed(by: key, allowing: SolanaPrograms.cashOut)
+            if next.step == "swap", let request = next.request {
+                await progress("Converting to AUSD…")
+                try await BetsAPI.sendFuel(signed, request: request)
+                swapped = true
+                continue
+            }
+            guard next.step == "move", let id = next.id else { break }
+            await progress("Sending to your wallet…")
+            try await BetsAPI.sendCash(signed)
+            return (id, next.arrives)
+        }
+        throw BetsAPI.Failure(sentence: "Cashing out didn't finish. Check your balance and try again.", reason: "stuck")
+    }
+
+    nonisolated private static func followCash(_ id: String) async throws {
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard let status = try? await BetsAPI.cashStatus(id: id) else { continue }
+            if status == "failed" {
+                throw BetsAPI.Failure(sentence: "The transfer was returned to your predictions side. Nothing was lost.", reason: "refunded")
+            }
+            if status == "filled" { return }
+        }
     }
 
     nonisolated private static func read(_ base64: String) throws -> SolanaTransaction {
