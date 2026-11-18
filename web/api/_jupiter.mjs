@@ -163,13 +163,23 @@ export async function buildClaim({ fetchImpl = fetch, owner, positionId, apiKey 
 }
 
 /// What a wallet holds, as the app shows it.
+/// A Yes/No market's title is the answer it asks about ("Jon Ossoff"), so its side is Yes or
+/// No and the answer travels as `outcome`; a named side's title is the side itself ("Up").
 export function summarizePosition(position) {
+  const marketId = String(position?.marketId ?? "");
+  const isYes = Boolean(position?.isYes);
+  const title = String(position?.eventMetadata?.title ?? "");
+  const marketTitle = String(position?.marketMetadata?.title ?? "");
+  const binary = /^POLY-\d+$/.test(marketId);
   return {
     id: String(position?.pubkey ?? ""),
-    marketId: String(position?.marketId ?? ""),
-    isYes: Boolean(position?.isYes),
-    title: String(position?.eventMetadata?.title ?? ""),
-    side: String(position?.marketMetadata?.title ?? ""),
+    marketId,
+    isYes,
+    title,
+    side: binary ? (isYes ? "Yes" : "No") : marketTitle,
+    outcome: binary && marketTitle !== title ? marketTitle : "",
+    event: String(position?.eventId ?? position?.eventMetadata?.eventId ?? "").replace(/^POLY-/, ""),
+    image: position?.eventMetadata?.imageUrl ? String(position.eventMetadata.imageUrl) : null,
     // `contracts` is whole shares; a fill can leave a fraction more.
     shares: Number(position?.contractsDecimal ?? position?.contracts ?? 0),
     cost: micro(position?.totalCostUsd),
