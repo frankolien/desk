@@ -38,6 +38,9 @@ struct MarketScreen: View {
     @AppStorage("desk.watchlist") private var savedIDs = ""
     @AppStorage("desk.spotWatchlist") private var savedSpotData = ""
 
+    /// Bumped by the -explore-scrolled launch flag, to bring Explore into view for screenshots.
+    @State private var jumpToExplore = 0
+
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
@@ -46,6 +49,7 @@ struct MarketScreen: View {
 
                 // Each section pads itself so the hot-markets strip can run edge to edge;
                 // a negative padding would widen the page and let it drag sideways.
+                ScrollViewReader { reader in
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 10) {
                         header.padding(.horizontal, 16)
@@ -58,7 +62,7 @@ struct MarketScreen: View {
                                 .padding(.top, 18)
                             }
                             hotPredictions.padding(.top, 22)
-                            explore.padding(.top, 26).padding(.horizontal, 16)
+                            explore.padding(.top, 26).padding(.horizontal, 16).id("explore")
                         }
                         if !Self.newsOnly {
                             liveTrades.padding(.top, 32).padding(.horizontal, 16)
@@ -87,6 +91,8 @@ struct MarketScreen: View {
                     async let spot: Void = discovery.refresh()
                     async let headlines: Void = news.load()
                     _ = await (markets, top, crowd, spot, headlines)
+                }
+                .onChange(of: jumpToExplore) { reader.scrollTo("explore", anchor: .top) }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -149,6 +155,10 @@ struct MarketScreen: View {
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("-explore-predictions") { shelf = .predictions }
+                if arguments.contains("-explore-scrolled") {
+                    try? await Task.sleep(for: .seconds(6))
+                    jumpToExplore += 1
+                }
                 if arguments.contains("-predictions-soon") { predictionCategory = .soon }
                 if arguments.contains("-open-updown") { showsUpDown = true }
                 guard arguments.contains("-open-prediction") else { return }
