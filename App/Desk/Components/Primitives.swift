@@ -133,11 +133,12 @@ struct ValueRow: View {
 
 extension View {
     @ViewBuilder
-    func deskGlass<S: Shape>(interactive: Bool = false, in shape: S) -> some View {
+    func deskGlass<S: Shape>(interactive: Bool = false, tint: Color? = nil, in shape: S) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(.regular.interactive(interactive), in: shape)
+            glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
         } else {
-            background(.ultraThinMaterial, in: shape)
+            background(tint ?? .clear, in: shape)
+                .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 0.6))
         }
     }
