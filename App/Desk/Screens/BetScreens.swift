@@ -368,56 +368,51 @@ struct UpDownTicketSheet: View {
     }
 }
 
-/// One open bet: what it is, what it's worth, and Collect once it has won.
+/// One bet as a plain row with one small glass button: while its round runs that is Cash out
+/// (sell it now, for what it's worth); once it has won, Collect.
 struct BetRow: View {
     let bet: Bet
-    let busy: Bool
+    /// What the action on this bet is doing right now, shown in place of its caption.
+    var progress: String? = nil
+    /// Another bet's action is running; this one waits.
+    var locked = false
     let collect: () -> Void
-    /// Sells a bet that's still running; nil where that isn't offered.
-    var cashOut: (() -> Void)? = nil
+    let cashOut: () -> Void
+
+    private var worth: Double { bet.claimable ? (bet.payout ?? bet.value ?? 0) : (bet.value ?? 0) }
 
     var body: some View {
         LabeledContent {
             if bet.claimable {
-                Button(action: collect) {
-                    if busy { ProgressView().controlSize(.small) } else { Text(String(format: "Collect %.2f", bet.payout ?? bet.value ?? 0)) }
-                }
-                .deskSecondaryButton()
-                .foregroundStyle(DeskColor.rise.color)
-                .controlSize(.small)
-                .disabled(busy)
-            } else if let cashOut, (bet.value ?? 0) >= 1 {
-                Button(action: cashOut) {
-                    if busy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        VStack(spacing: 1) {
-                            Text(String(format: "Cash out %.2f", bet.value ?? 0))
-                            if let pnl = bet.pnl {
-                                Text(String(format: "%+.2f", pnl)).font(.caption2)
-                            }
-                        }
-                    }
-                }
-                .deskSecondaryButton()
-                .controlSize(.small)
-                .disabled(busy)
+                pill(String(format: "Collect %.2f", worth), tint: DeskColor.rise.color, action: collect)
+            } else if worth >= 1 {
+                pill(String(format: "Cash out %.2f", worth), tint: (bet.pnl ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.action.color, action: cashOut)
             } else {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(String(format: "%.2f AUSD", bet.value ?? 0))
-                    if let pnl = bet.pnl {
-                        Text(String(format: "%+.2f", pnl))
-                            .font(.caption)
-                            .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
-                    }
-                }
+                Text(String(format: "%.2f AUSD", worth)).foregroundStyle(.secondary)
             }
         } label: {
             Text(bet.title).lineLimit(2)
-            Text(String(format: "%@ · %.2f shares", bet.side, bet.shares))
+            if let progress {
+                Text(progress)
+            } else if let pnl = bet.pnl, !bet.claimable {
+                Text(String(format: "%@ · %.2f shares · ", bet.side, bet.shares))
+                    + Text(String(format: "%+.2f", pnl)).foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+            } else {
+                Text(String(format: "%@ · %.2f shares", bet.side, bet.shares))
+            }
         }
         .monospacedDigit()
         .padding(.vertical, 6)
+    }
+
+    private func pill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if progress != nil { ProgressView().controlSize(.small) } else { Text(title).contentTransition(.numericText()) }
+        }
+        .deskSecondaryButton()
+        .foregroundStyle(tint)
+        .controlSize(.small)
+        .disabled(locked)
     }
 }
 

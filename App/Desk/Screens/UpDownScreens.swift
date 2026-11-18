@@ -192,6 +192,8 @@ struct UpDownScreen: View {
     /// A short line at the top once money lands back in the balance.
     @State private var landed: String?
     @State private var collecting: String?
+    /// The bets the action in progress is working on.
+    @State private var acting: Set<String> = []
     @State private var collectProblem: String?
 
     private var account: PredictionsAccount { .shared }
@@ -207,10 +209,8 @@ struct UpDownScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     pickers
-                    if winnings > 0 { wonCard }
                     if let round = model.round {
                         header(round)
-                        position(in: round)
                         priceBoard(round)
                         UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
                             .frame(height: 230)
@@ -223,6 +223,9 @@ struct UpDownScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
             }
+            #if DEBUG
+            .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-updown-bets") ? .bottom : .top)
+            #endif
             // Up and Down stay in reach however far the page scrolls, as the round runs.
             .safeAreaInset(edge: .bottom) {
                 if let round = model.round {
@@ -362,7 +365,6 @@ struct UpDownScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 pickers
-                if winnings > 0 { wonCard }
                 if let round = model.round {
                     if duoPosture == .seated { facts(round) }
                     HStack(spacing: 12) {
@@ -504,14 +506,6 @@ struct UpDownScreen: View {
         }
     }
 
-    private static func isSample(_ bet: Bet) -> Bool {
-        #if DEBUG
-        return bet.id == "open" && ProcessInfo.processInfo.arguments.contains("-updown-won")
-        #else
-        return false
-        #endif
-    }
-
     private func pastResults(_ round: UpDownRound) -> some View {
         LabeledContent {
             HStack(spacing: 7) {
@@ -527,58 +521,6 @@ struct UpDownScreen: View {
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.secondary)
-    }
-
-    /// The person's bet in the round on screen, with what it's worth this second and a way to
-    /// take that money now, before the round decides.
-    @ViewBuilder private func position(in round: UpDownRound) -> some View {
-        let mine = account.bets.filter { bet in
-            !bet.claimable && !bet.claimed && (round.market.map { bet.marketId.hasPrefix("POLY-\($0)-") } ?? false || Self.isSample(bet))
-        }
-        ForEach(mine) { bet in
-            let value = bet.value ?? 0
-            let pnl = bet.pnl ?? 0
-            let isUp = bet.marketId.hasSuffix("-0")
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Image(systemName: isUp ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(isUp ? DeskColor.rise.color : DeskColor.fall.color)
-                        .frame(width: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(collecting ?? String(format: "%@ · %.2f shares", bet.side, bet.shares))
-                            .font(.system(size: 13, weight: .medium, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(String(format: "%.2f AUSD", value))
-                                .font(.system(size: 19, weight: .bold, design: .rounded).monospacedDigit())
-                                .contentTransition(.numericText())
-                            Text(String(format: "%+.2f", pnl))
-                                .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
-                                .contentTransition(.numericText())
-                        }
-                        .animation(.snappy, value: value)
-                    }
-                    Spacer(minLength: 8)
-                    Button { cashOut(bet) } label: {
-                        if collecting != nil { ProgressView().controlSize(.small).tint(.white) } else { Text("Cash out") }
-                    }
-                    .deskGlassPill(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
-                    .disabled(collecting != nil || value < 1)
-                }
-                if let collectProblem {
-                    Label(collectProblem, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(DeskColor.fall.color)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .transition(.move(edge: .top).combined(with: .opacity))
-        }
     }
 
     private func factRow<Value: View>(_ title: String, @ViewBuilder value: () -> Value) -> some View {
@@ -658,13 +600,16 @@ struct UpDownScreen: View {
                 }
             }
             // A lost bet is worth nothing and needs nothing from anyone, so it isn't listed.
+            // Wins come first: they're the rows with something to do.
             let shown = account.bets.filter { $0.claimable || ($0.value ?? 0) >= 0.01 }
+                .sorted { ($0.claimable ? 0 : 1) < ($1.claimable ? 0 : 1) }
             if shown.isEmpty {
                 ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
                                        description: Text("Pick Up or Down to place one."))
             } else {
                 ForEach(shown) { bet in
-                    BetRow(bet: bet, busy: collecting != nil, collect: { collectAll() }, cashOut: { cashOut(bet) })
+                    BetRow(bet: bet, progress: acting.contains(bet.id) ? collecting : nil, locked: collecting != nil,
+                           collect: { collectAll() }, cashOut: { cashOut(bet) })
                 }
             }
             if let collectProblem {
@@ -676,36 +621,9 @@ struct UpDownScreen: View {
         .padding(.top, 6)
     }
 
-    /// A win, said plainly in one row, with a small button that puts it back in the balance.
-    private var wonCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "trophy.fill")
-                .font(.system(size: 20))
-                .foregroundStyle(.yellow)
-                .symbolEffect(.bounce, value: winnings)
-                .frame(width: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(collecting ?? "You won")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
-                Text(String(format: "%.2f AUSD", winnings))
-                    .font(.system(size: 19, weight: .bold, design: .rounded).monospacedDigit())
-            }
-            Spacer(minLength: 8)
-            Button { collectAll() } label: {
-                if collecting != nil { ProgressView().controlSize(.small).tint(DeskColor.rise.color) } else { Text("Collect") }
-            }
-            .deskGlassPill(tint: DeskColor.rise.color)
-            .disabled(collecting != nil)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
     private func cashOut(_ bet: Bet) {
         guard collecting == nil else { return }
+        acting = [bet.id]
         collecting = "Confirm with Face ID"
         collectProblem = nil
         Task {
@@ -722,6 +640,7 @@ struct UpDownScreen: View {
 
     private func collectAll() {
         guard collecting == nil else { return }
+        acting = Set(account.bets.filter { $0.claimable && !$0.claimed }.map(\.id))
         collecting = "Confirm with Face ID"
         collectProblem = nil
         Task {
