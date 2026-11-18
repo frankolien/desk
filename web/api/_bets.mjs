@@ -18,8 +18,10 @@
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
 import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
+import { predictionsTopUpKey } from "./_send.mjs";
 import { solanaRpc } from "./_solana.mjs";
-import { compileTransaction, inspectTransaction } from "./_solana-tx.mjs";
+import { compileTransaction, ed25519Signer, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
+import { redisStore } from "./_store.mjs";
 
 /// A bet needs about 0.0075 SOL free while it is open (deposits that come back) and a first
 /// bet another 0.0015 for the wallet's JupUSD account. Below this the wallet is fuelled first.
@@ -47,12 +49,55 @@ function signersOf(transaction) {
 }
 const addressedTo = (transaction, owner) => signersOf(transaction).includes(owner);
 
-export async function overview({ fetchImpl = fetch, owner }) {
+/// What Desk's sponsor sends a new predictions side: enough for a bet's refundable deposits and
+/// fees, so the person's first bet costs them only their stake.
+export const SPONSOR_LAMPORTS = 12_000_000n;
+const SYSTEM = "11111111111111111111111111111111";
+
+/// Desk's own Solana wallet, which pays new bettors' first network costs. Absent, the person
+/// pays them from their first top-up instead (bet-fuel).
+export function sponsorSigner(key = process.env.SOLANA_SPONSOR_KEY) {
+  try { return key ? ed25519Signer(key) : null; } catch { return null; }
+}
+
+/// Sends SPONSOR_LAMPORTS to a predictions side Desk just funded, once per side and once per
+/// Desk wallet that funded it. Returns whether it landed.
+export async function sponsor({ store, rpc, signer, owner, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  if (!store || !signer) return false;
+  const funder = await store.get(predictionsTopUpKey(owner)).catch(() => null);
+  if (!funder) return false;
+  if (!(await store.set(`predictions:sponsored:${owner}`, String(funder), { nx: true }))) return false;
+  if (!(await store.set(`predictions:sponsored-by:${String(funder).toLowerCase()}`, owner, { nx: true }))) return false;
+  const latest = await rpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+  const data = Buffer.alloc(12);
+  data.writeUInt32LE(2, 0);
+  data.writeBigUInt64LE(SPONSOR_LAMPORTS, 4);
+  const transfer = compileTransaction({
+    payer: signer.address, blockhash: latest.value.blockhash,
+    instructions: [{ programId: SYSTEM, data, keys: [{ pubkey: signer.address, isSigner: true, isWritable: true }, { pubkey: owner, isSigner: false, isWritable: true }] }],
+  });
+  const signature = await rpc("sendTransaction", [signTransaction(transfer, signer).toString("base64"), { encoding: "base64", preflightCommitment: "confirmed" }]);
+  for (let i = 0; i < 16; i += 1) {
+    await sleep(750);
+    const seen = (await rpc("getSignatureStatuses", [[signature]]))?.value?.[0];
+    if (seen?.err) return false;
+    if (seen?.confirmationStatus === "confirmed" || seen?.confirmationStatus === "finalized") return true;
+  }
+  return false;
+}
+
+export async function overview({ fetchImpl = fetch, owner, store = redisStore(), rpc = solanaRpc(undefined, fetchImpl), signer = sponsorSigner(), sleep }) {
   const held = await holdings({ fetchImpl, owner });
   if (!held) return refusal(502, "Your predictions balance could not be read right now.", "unavailable");
+  // The first time a side Desk funded holds a bet's worth, Desk pays its network costs, so the
+  // person is never asked for SOL or a setup charge.
+  if (signer && held.sol < MIN_SOL && held.usdc + held.jupusd >= MIN_USD) {
+    const landed = await sponsor({ store, rpc, signer, owner, ...(sleep ? { sleep } : {}) }).catch(() => false);
+    if (landed) held.sol += Number(SPONSOR_LAMPORTS) / 1e9;
+  }
   const open = await positions({ fetchImpl, owner });
   if (open.status !== 200) return open;
-  return { status: 200, body: { observedAt: Date.now(), balance: balanceOf(held), minimum: MIN_USD, fuel: FUEL_USD, bets: open.body.positions } };
+  return { status: 200, body: { observedAt: Date.now(), balance: balanceOf(held), minimum: MIN_USD, fuel: signer ? 0 : FUEL_USD, bets: open.body.positions } };
 }
 
 export async function order({ fetchImpl = fetch, owner, event, market, side, usd }) {

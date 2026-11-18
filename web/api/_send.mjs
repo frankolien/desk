@@ -38,6 +38,8 @@ export const DESTINATIONS = {
   [SOLANA]: { name: "Solana", vm: "svm", choices: [{ symbol: "USDC", currency: USDC_SOLANA }] },
 };
 
+export const predictionsTopUpKey = (owner) => `predictions:topup:${owner}`;
+
 export const K = {
   prep: (id) => `send:prep:${id}`,
   job: (id) => `send:job:${id}`,
@@ -258,6 +260,11 @@ export async function submit({ store, body, now = Date.now }) {
   const fresh = await store.set(K.job(id), JSON.stringify(job), { ex: JOB_TTL_S, nx: true });
   if (!fresh) return { status: 409, body: { error: "This send was already submitted.", reason: "duplicate" } };
   await store.del(K.prep(id)).catch(() => {});
+  // A top-up to someone's predictions side on Solana: Desk pays that side's first network costs
+  // (_bets.mjs sponsor), but only for an address Desk itself funded, and says who funded it.
+  if (prep.destination?.chainId === SOLANA && BigInt(prep.intent.amount) >= 5_000_000n) {
+    await store.set(predictionsTopUpKey(prep.destination.recipient), prep.user, { ex: 86_400 }).catch(() => {});
+  }
   await store.rpush(K.jobs, id);
   await store.lpush(K.recent(prep.user), id).catch(() => {});
   await store.ltrim(K.recent(prep.user), 0, 19).catch(() => {});

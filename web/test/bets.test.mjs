@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, order, overview } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, order, overview, sponsor } from "../api/_bets.mjs";
+import { predictionsTopUpKey } from "../api/_send.mjs";
+import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
-import { compileTransaction, fromBase58, inspectTransaction } from "../api/_solana-tx.mjs";
+import crypto from "node:crypto";
+import { compileTransaction, ed25519Signer, fromBase58, inspectTransaction } from "../api/_solana-tx.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const MAKER = "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP";
@@ -179,4 +182,57 @@ test("only a signed Relay deposit is sent on to Solana", async () => {
   assert.equal((await cashSend({ rpc: sending, transaction: transfer })).status, 400);
   assert.equal((await cashSend({ rpc: sending, transaction: "nope" })).status, 400);
   assert.equal(sent.length, 1);
+});
+
+const sponsorKey = () => ed25519Signer(crypto.generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"));
+const DESK_WALLET = "0x77555a011a5c0dbb8b2ec27302aead72c2e39651";
+function chain({ fails = false } = {}) {
+  const sent = [];
+  const rpc = async (method, params) => {
+    if (method === "getLatestBlockhash") return { value: { blockhash: BLOCKHASH } };
+    if (method === "sendTransaction") { sent.push(Buffer.from(params[0], "base64")); return "sig" + sent.length; }
+    if (method === "getSignatureStatuses") return { value: [fails ? { err: { custom: 1 } } : { confirmationStatus: "confirmed" }] };
+    throw new Error(method);
+  };
+  return { rpc, sent };
+}
+const quick = async () => {};
+
+test("Desk pays a new bettor's first SOL, once, and only for a side it funded", async () => {
+  const signer = sponsorKey();
+  const store = memoryStore();
+  const { rpc, sent } = chain();
+  assert.equal(await sponsor({ store, rpc, signer, owner: OWNER, sleep: quick }), false, "not funded through Desk");
+  assert.equal(sent.length, 0);
+
+  await store.set(predictionsTopUpKey(OWNER), DESK_WALLET);
+  assert.equal(await sponsor({ store, rpc, signer, owner: OWNER, sleep: quick }), true);
+  const seen = inspectTransaction(sent[0]);
+  assert.deepEqual([seen.signers, seen.programs, seen.signed], [[signer.address], ["11111111111111111111111111111111"], [true]]);
+  const data = seen.message.subarray(seen.message.length - 12);
+  assert.deepEqual([data.readUInt32LE(0), data.readBigUInt64LE(4)], [2, SPONSOR_LAMPORTS]);
+
+  assert.equal(await sponsor({ store, rpc, signer, owner: OWNER, sleep: quick }), false, "never twice for one side");
+  await store.set(predictionsTopUpKey(MAKER), DESK_WALLET);
+  assert.equal(await sponsor({ store, rpc, signer, owner: MAKER, sleep: quick }), false, "never twice for one Desk wallet");
+  assert.equal(sent.length, 1);
+});
+
+test("the overview sets a funded new side up itself and stops asking for a setup charge", async () => {
+  const signer = sponsorKey();
+  const store = memoryStore();
+  await store.set(predictionsTopUpKey(OWNER), DESK_WALLET);
+  const { rpc, sent } = chain();
+  const out = await overview({ fetchImpl: jupiter({ sol: 0, usdc: 6.59 }).fetchImpl, owner: OWNER, store, rpc, signer, sleep: quick });
+  assert.deepEqual([out.status, out.body.balance.fuelled, out.body.fuel, sent.length], [200, true, 0, 1]);
+
+  const unfunded = await overview({ fetchImpl: jupiter({ sol: 0, usdc: 6.59 }).fetchImpl, owner: MAKER, store, rpc, signer, sleep: quick });
+  assert.deepEqual([unfunded.body.balance.fuelled, sent.length], [false, 1]);
+  const failed = chain({ fails: true });
+  const other = memoryStore();
+  await other.set(predictionsTopUpKey(OWNER), DESK_WALLET);
+  const stuck = await overview({ fetchImpl: jupiter({ sol: 0, usdc: 6.59 }).fetchImpl, owner: OWNER, store: other, rpc: failed.rpc, signer, sleep: quick });
+  assert.equal(stuck.body.balance.fuelled, false, "a transfer that failed on chain doesn't count");
+  const unsponsored = await overview({ fetchImpl: jupiter({ sol: 0, usdc: 6.59 }).fetchImpl, owner: OWNER, store, rpc, signer: null });
+  assert.equal(unsponsored.body.fuel, FUEL_USD, "without a sponsor the person still pays it");
 });

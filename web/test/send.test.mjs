@@ -6,6 +6,7 @@ import { decodeFunctionData, hashDomain } from "viem";
 import {
   AUSD, K, MONAD, RELAY_DEPOSITORY, SEND_ABI, SEND_CONTRACT, SOLANA, USDC_SOLANA,
   amountRaw, checkCalls, createSendWorker, destinationOf, hashCalls, permitTypedData, prepare, reasonOf, sendCalldata, sendTypedData, status, submit, transferCall,
+  predictionsTopUpKey,
 } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 
@@ -126,6 +127,7 @@ test("submit takes the wallet's two signatures and queues once; a stranger's or 
   assert.equal(await store.lpop(K.jobs), prepared.body.id);
   const job = JSON.parse(await store.get(K.job(prepared.body.id)));
   assert.equal(job.status, "queued");
+  assert.equal(await store.get(predictionsTopUpKey(SOL)), wallet.address.toLowerCase(), "a Solana top-up names who funded it");
   assert.equal(job.signature, pair.signature);
   assert.equal((await submit({ store, body: { id: prepared.body.id, ...pair }, now: fixedNow })).status, 410, "the preparation is spent");
 
