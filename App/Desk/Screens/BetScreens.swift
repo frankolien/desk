@@ -12,11 +12,9 @@ struct UpDownTicketSheet: View {
     let round: UpDownRound
     let side: UpDownRound.Side
     let isUp: Bool
-    /// Half height while picking a stake; full once the bet is placed.
     var startsHalf = true
-    @State private var stake: Double = 10
+    @State private var amount = "10"
     @State private var phase: Phase = .idle
-    @State private var detent: PresentationDetent = .large
     @State private var showsFunds = false
     @Environment(\.dismiss) private var dismiss
 
@@ -27,118 +25,149 @@ struct UpDownTicketSheet: View {
         case failed(String)
     }
 
-    /// A bet takes about ten seconds to fill, and one that tops up first about thirty, so the
-    /// last stretch of a round is closed to new ones.
+    /// A bet takes a few seconds to land, and one that tops up first longer, so the last
+    /// stretch of a round is closed to new ones.
     static let closingSeconds: TimeInterval = 25
-    static let stakes: [Double] = [5, 10, 25, 100]
+    static let presets: [Double] = [5, 10, 25, 50]
 
     private var account: PredictionsAccount { .shared }
     private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
     private var name: String { isUp ? "Up" : "Down" }
-    private var estimate: Double { side.price > 0 ? stake / side.price : 0 }
+    private var stake: Double { Double(amount) ?? 0 }
+    private var toWin: Double { side.price > 0 ? stake / side.price : 0 }
     private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
-    /// Everything the bet can draw on: the wallet and what's already on the predictions side.
+    /// Everything the bet can draw on: the wallet, the predictions side and uncollected wins.
     private var balance: Double { inWallet + account.dollars + account.winnings }
     private var short: Double { account.shortfall(for: stake) }
     /// Relay keeps a few cents of whatever crosses.
     private var affordable: Bool { short <= 0 || inWallet >= short * 1.005 + 0.02 }
     private var isBusy: Bool { if case .working = phase { true } else { false } }
+    private var isPlaced: Bool { if case .placed = phase { true } else { false } }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent {
-                        Text(UpDownScreen.cents(side.price)).monospacedDigit()
-                    } label: {
-                        Label {
-                            Text("\(round.symbol) \(name)").foregroundStyle(tint)
-                            Text(UpDownScreen.span(round))
-                        } icon: {
-                            MarketTokenLogo(symbol: round.symbol, size: 30)
-                        }
-                    }
-                }
-                Section {
-                    Picker("Stake", selection: $stake) {
-                        ForEach(Self.stakes, id: \.self) { Text("\(Int($0)) AUSD").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    .disabled(isBusy)
-                } header: {
-                    HStack {
-                        Text("Stake")
-                        Spacer()
-                        Text(String(format: "Balance %.2f AUSD", balance))
-                            .font(.footnote.weight(.semibold))
-                            .textCase(nil)
-                    }
-                }
-                outcome
-            }
-            .monospacedDigit()
-            .navigationTitle("Your bet")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(isPlaced ? "Close" : "Cancel") { dismiss() } }
-            }
-            .safeAreaInset(edge: .bottom) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    action(left: round.endDate.timeIntervalSince(context.date))
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
+        VStack(spacing: 0) {
+            top
+            if case .placed(let bet, let filled) = phase {
+                placed(bet, filled: filled)
+            } else {
+                entry
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+        .foregroundStyle(.white)
         .preferredColorScheme(.dark)
-        .presentationDetents(startsHalf ? [.medium, .large] : [.large], selection: $detent)
-        .onAppear { if startsHalf { detent = .medium } }
-        .onChange(of: phase) { if isPlaced { withAnimation { detent = .large } } }
+        .presentationDetents([.large])
         .interactiveDismissDisabled(isBusy)
         .task {
             await account.refresh()
             await app.refreshBalances()
-            if balance < stake, let fits = Self.stakes.last(where: { $0 + account.setUp <= balance }) { stake = fits }
+            if balance < stake + account.setUp, let fits = Self.presets.last(where: { $0 + account.setUp <= balance }) {
+                amount = String(Int(fits))
+            }
         }
         .sheet(isPresented: $showsFunds, onDismiss: { Task { await app.refreshBalances() } }) {
             AddFundsSheet(model: app)
         }
     }
 
-    private var isPlaced: Bool { if case .placed = phase { true } else { false } }
+    private var top: some View {
+        HStack(spacing: 12) {
+            MarketTokenLogo(symbol: round.symbol, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(name) · \(round.symbol) \(round.startDate.formatted(date: .omitted, time: .shortened))–\(round.endDate.formatted(date: .omitted, time: .shortened))")
+                    .font(.headline)
+                    .lineLimit(1)
+                Text("Odds \(UpDownScreen.cents(side.price))")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(tint)
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: 8)
+            Button(isPlaced ? "Done" : "Close", systemImage: "xmark") { dismiss() }
+                .labelStyle(.iconOnly)
+                .deskSecondaryButton()
+                .disabled(isBusy)
+        }
+    }
 
-    @ViewBuilder private var outcome: some View {
-        switch phase {
-        case .placed(let bet, let filled):
-            Section {
-                Label {
-                    Text("Bet placed")
-                    Text(filled
-                         ? String(format: "You hold %.2f shares of %@", held(bet), name)
-                         : String(format: "%@ at about %@ · filling…", name, UpDownScreen.cents(bet.price ?? side.price)))
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
-                        .symbolEffect(.bounce, value: filled)
+    @ViewBuilder private var entry: some View {
+        Spacer(minLength: 12)
+        VStack(spacing: 6) {
+            AmountText(amount.isEmpty ? "0" : amount, size: 64)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: amount)
+            Text(String(format: "To win %.2f AUSD", toWin))
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .foregroundStyle(stake > 0 ? tint : .secondary)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: toWin)
+        }
+        Spacer(minLength: 12)
+        HStack(spacing: 8) {
+            ForEach(Self.presets, id: \.self) { preset in
+                Button { amount = String(Int(preset)) } label: {
+                    Text("\(Int(preset))").frame(maxWidth: .infinity)
                 }
-                if filled {
-                    LabeledContent("Pays if \(name) wins", value: String(format: "%.2f AUSD", held(bet)))
-                    LabeledContent("Fee", value: String(format: "%.2f AUSD", bet.order.fee ?? 0))
-                }
+                .deskSecondaryButton()
+                .controlSize(.large)
+                .disabled(isBusy)
             }
-        default:
-            Section {
-                LabeledContent("Pays if \(name) wins", value: String(format: "about %.2f AUSD", estimate))
-            } footer: {
-                if case .failed(let sentence) = phase {
-                    Label(sentence, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
-                } else if account.setUp > 0 {
-                    Text(String(format: "Settles on Chainlink's %@ price. Your first bet takes about 30 seconds and %.2f AUSD once, to set predictions up; after that bets fill in about 10.", round.symbol, account.setUp))
-                } else {
-                    Text("Settles on Chainlink's \(round.symbol) price, averaged over the window's last minute. Fills in about 10 seconds.")
-                }
-            }
+        }
+        LabeledContent {
+            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
+        } label: {
+            Text("Your balance")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 14)
+        problemLine
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            action(left: round.endDate.timeIntervalSince(context.date))
+        }
+        AmountKeypad(text: $amount, keyHeight: 52)
+            .padding(.top, 12)
+            .disabled(isBusy)
+    }
+
+    @ViewBuilder private var problemLine: some View {
+        if case .failed(let sentence) = phase {
+            Label(sentence, systemImage: "exclamationmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(DeskColor.fall.color)
+                .padding(.bottom, 10)
+        } else if stake > 0, stake < 5 {
+            Text("The smallest bet is 5 AUSD.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 10)
+        }
+    }
+
+    private func placed(_ bet: BetOrder, filled: Bool) -> some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 64))
+                .foregroundStyle(tint)
+                .symbolEffect(.bounce, value: filled)
+            Text("Bet placed").font(.title.bold())
+            Text(filled
+                 ? String(format: "%.2f shares of %@ · pays %.2f AUSD if %@ wins", held(bet), name, held(bet), name)
+                 : String(format: "%@ at about %@ · filling…", name, UpDownScreen.cents(bet.price ?? side.price)))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text("You can cash it out from the round page any time before it ends.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Spacer()
+            Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
+                .deskProminentButton(tint: tint)
+                .controlSize(.large)
         }
     }
 
@@ -159,16 +188,16 @@ struct UpDownTicketSheet: View {
             .controlSize(.large)
             .disabled(true)
         case .placed:
-            primary("Done") { dismiss() }
+            EmptyView()
         case .idle, .failed:
             if round.market == nil {
                 primary("Betting opens soon", disabled: true) {}
-            } else if !affordable {
+            } else if stake >= 5, !affordable {
                 primary("Add funds") { showsFunds = true }
             } else if closing {
                 primary("This round is closing", disabled: true) {}
             } else {
-                primary("Bet \(Int(stake)) AUSD on \(name)") { place() }
+                primary(stake >= 5 ? "Bet \(amount) AUSD on \(name)" : "Bet on \(name)", disabled: stake < 5) { place() }
             }
         }
     }
@@ -182,12 +211,13 @@ struct UpDownTicketSheet: View {
 
     private func place() {
         guard let market = round.market else { return }
+        let usd = stake
         phase = .working("Confirm with Face ID")
         Task {
             do {
-                let placed = try await account.bet(event: round.id, market: market, side: isUp ? 0 : 1, usd: stake, model: app) { phase = .working($0) }
+                let placed = try await account.bet(event: round.id, market: market, side: isUp ? 0 : 1, usd: usd, model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                phase = .placed(placed.order, filled: false)
+                withAnimation(.snappy) { phase = .placed(placed.order, filled: false) }
                 let settled = await account.settle(placed.order)
                 if settled == "failed" {
                     phase = .failed("Jupiter couldn't fill this bet. Your stake is back in your balance.")
