@@ -14,16 +14,20 @@ struct SolanaPerpTicketSheet: View {
     @State private var leverage: Double = 5
     @State private var phase: Phase = .idle
     @State private var showsFunds = false
+    @State private var protects = false
+    @State private var cover: Double = 5
+    @State private var protection: SolanaPerpProtection?
     @Environment(\.dismiss) private var dismiss
 
     enum Phase: Equatable {
         case idle
         case working(String)
-        case opened(Bool)
+        case opened(SolanaPerpsAccount.Opened)
         case failed(String)
     }
 
     static let choices: [Double] = [2, 5, 10, 20, 50]
+    static let covers: [Double] = [5, 10, 25]
     /// Jupiter's open fee is 0.06% of the size, and the price impact about 0.01% at these sizes.
     static let feeRate = 0.0007
 
@@ -42,11 +46,14 @@ struct SolanaPerpTicketSheet: View {
     private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
     private var balance: Double { inWallet + account.usdc }
     private var spendable: Double {
-        let onHand = account.usdc - predictions.setUp
+        let onHand = account.usdc - predictions.setUp - protectionCost
         let crossing = max(0, inWallet - 0.05) / 1.012
         return max(0, ((onHand + crossing) * 100).rounded(.down) / 100)
     }
-    private var short: Double { max(0, stake + predictions.setUp - account.usdc) }
+    /// Protection on, and worth buying at the moment.
+    private var protecting: Bool { protects && protection?.worth == true }
+    private var protectionCost: Double { protecting ? cover : 0 }
+    private var short: Double { max(0, stake + protectionCost + predictions.setUp - account.usdc) }
     private var affordable: Bool { short <= 0 || inWallet >= short * 1.005 + 0.02 }
     private var isBusy: Bool { if case .working = phase { true } else { false } }
 
@@ -54,8 +61,8 @@ struct SolanaPerpTicketSheet: View {
         VStack(spacing: 0) {
             Text("Your trade")
                 .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .padding(.top, 26)
-                .padding(.bottom, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
             if case .opened(let done) = phase {
                 opened(done)
             } else {
@@ -73,10 +80,12 @@ struct SolanaPerpTicketSheet: View {
             await predictions.refresh()
             await app.refreshBalances()
         }
+        .task(id: long) { await followProtection() }
         #if DEBUG
         .onAppear {
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "-updown-amount"), index + 1 < arguments.count { amount = arguments[index + 1] }
+            if arguments.contains("-perp-protect") { protects = true }
         }
         #endif
         .sheet(isPresented: $showsFunds, onDismiss: { Task { await app.refreshBalances() } }) {
@@ -203,10 +212,79 @@ struct SolanaPerpTicketSheet: View {
             detail("Entry", price.map { "≈ " + SolanaPerpFormat.price($0) })
             detail("Liquidation", stake > 0 ? liquidation.map { "≈ " + SolanaPerpFormat.price($0) } : nil, tint: DeskColor.fall.color)
             detail("Est. fees", stake > 0 ? String(format: "%.2f AUSD", fees) : nil)
+            Divider().overlay(Color.white.opacity(0.08))
+            protectRow
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// Protect: the other side of the coin's 15-minute Up or Down window, bought with the trade.
+    @ViewBuilder private var protectRow: some View {
+        HStack(spacing: 10) {
+            Label("Protect", systemImage: "shield.lefthalf.filled")
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+            if protecting {
+                Menu {
+                    Picker("Protection", selection: $cover.animation(.snappy(duration: 0.18))) {
+                        ForEach(Self.covers, id: \.self) { Text("$\(Int($0))").tag($0) }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("$\(Int(cover))").monospacedDigit()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+                    }
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .contentShape(Capsule())
+                }
+                .deskGlass(interactive: true, tint: tint.opacity(0.3), in: Capsule())
+                .disabled(isBusy)
+                .transition(.opacity)
+            }
+            Spacer(minLength: 4)
+            Toggle("Protect", isOn: $protects.animation(.snappy(duration: 0.2)))
+                .labelsHidden()
+                .tint(tint)
+                .disabled(isBusy || protection?.worth != true)
+        }
+        if protects || protection?.worth == false {
+            Text(protectionTerms)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.numericText())
+                .transition(.opacity)
+        }
+    }
+
+    /// What protection pays and when, in one honest sentence.
+    private var protectionTerms: String {
+        guard let protection else { return "Checking the next 15 minutes…" }
+        let end = protection.endDate.formatted(date: .omitted, time: .shortened)
+        guard protection.worth else {
+            return "Not worth buying right now: \(symbol) has already moved this window. Try again after \(end)."
+        }
+        let pays = String(format: "Pays $%.2f", cover * protection.pays)
+        let spent = "If not, the $\(Int(cover)) is spent, like insurance."
+        if protection.hasStarted, let beat = protection.priceToBeat {
+            return "\(pays) if \(symbol) ends \(end) \(long ? "below" : "above") \(SolanaPerpFormat.price(beat)). \(spent)"
+        }
+        let span = (protection.startDate..<protection.endDate).formatted(.interval.hour().minute())
+        return "\(pays) if \(symbol) \(long ? "falls" : "rises") in the \(span) window. \(spent)"
+    }
+
+    /// The window's price every 15 seconds while the sheet is open, and the next one when it ends.
+    private func followProtection() async {
+        protection = nil
+        while !Task.isCancelled {
+            if let fresh = try? await SolanaPerpsAPI.protection(market: symbol, long: long) { withAnimation(.snappy) { protection = fresh } }
+            try? await Task.sleep(for: .seconds(15))
+        }
     }
 
     private func detail(_ title: String, _ value: String?, tint: Color = .white) -> some View {
@@ -244,7 +322,7 @@ struct SolanaPerpTicketSheet: View {
             } else if !affordable {
                 primary("Add funds") { showsFunds = true }
             } else {
-                primary("\(long ? "Long" : "Short") \(symbol) \(Int(leverage))x · $\(amount)") { open() }
+                primary("\(long ? "Long" : "Short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + protect" : "")") { open() }
             }
         }
     }
@@ -255,8 +333,9 @@ struct SolanaPerpTicketSheet: View {
             .disabled(disabled)
     }
 
-    private func opened(_ done: Bool) -> some View {
-        VStack(spacing: 14) {
+    private func opened(_ result: SolanaPerpsAccount.Opened) -> some View {
+        let done = result.filled
+        return VStack(spacing: 14) {
             Spacer()
             Image(systemName: done ? "checkmark.circle.fill" : "clock.fill")
                 .font(.system(size: 64))
@@ -271,6 +350,14 @@ struct SolanaPerpTicketSheet: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if let protected = result.protected {
+                Label(protected ? protectedSentence : "The protection didn't go through. The trade is open without it.",
+                      systemImage: protected ? "shield.lefthalf.filled" : "exclamationmark.shield")
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(protected ? tint : DeskColor.fall.color)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+            }
             Spacer()
             Button { dismiss() } label: { Text("Done") }
                 .deskGlassAction(tint: tint, height: 48)
@@ -278,12 +365,20 @@ struct SolanaPerpTicketSheet: View {
         }
     }
 
+    private var protectedSentence: String {
+        guard let protection else { return "Protected" }
+        return String(format: "Protected until %@: pays $%.2f if %@ goes the other way", protection.endDate.formatted(date: .omitted, time: .shortened),
+                      cover * protection.pays, symbol)
+    }
+
     private func open() {
         let usd = stake, side = long, lev = leverage
+        let covering = protecting ? protection : nil, amount = cover
         phase = .working("Confirm with Face ID")
         Task {
             do {
-                let done = try await account.open(market: symbol, long: side, usd: usd, leverage: lev, model: app) { phase = .working($0) }
+                let done = try await account.open(market: symbol, long: side, usd: usd, leverage: lev, protection: covering, cover: amount,
+                                                  model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 withAnimation(.snappy) { phase = .opened(done) }
             } catch {
@@ -342,6 +437,7 @@ struct SolanaPerpMarketRow: View {
 /// An open position as a plain row with one small glass button: Close, for what it's worth now.
 struct SolanaPerpPositionRow: View {
     let position: SolanaPerpPosition
+    var cover: SolanaPerpCover? = nil
     var progress: String? = nil
     var locked = false
     let close: () -> Void
@@ -359,6 +455,12 @@ struct SolanaPerpPositionRow: View {
             HStack(spacing: 8) {
                 MarketTokenLogo(symbol: position.market, size: 22)
                 Text("\(position.market) \(position.isLong ? "Long" : "Short") \(Int(position.leverage.rounded()))x")
+                if let cover {
+                    Label(cover.end.formatted(date: .omitted, time: .shortened), systemImage: "shield.lefthalf.filled")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DeskColor.rise.color)
+                        .accessibilityLabel("Protected until \(cover.end.formatted(date: .omitted, time: .shortened))")
+                }
             }
             if let progress {
                 Text(progress)
@@ -398,7 +500,8 @@ struct SolanaPerpsShelf: View {
             }
             .padding(.bottom, 4)
             ForEach(account.positions) { position in
-                SolanaPerpPositionRow(position: position, progress: acting == position.id ? working : nil, locked: working != nil) { close(position) }
+                SolanaPerpPositionRow(position: position, cover: account.cover(for: position),
+                                      progress: acting == position.id ? working : nil, locked: working != nil) { close(position) }
             }
             if let said {
                 Label(said, systemImage: "checkmark.circle.fill")
