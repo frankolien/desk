@@ -160,6 +160,11 @@ extension View {
         buttonStyle(DeskGlassActionStyle(tint: tint, height: height, cornerRadius: cornerRadius))
     }
 
+    /// The same glass action at the size of a pill beside a row: as wide as its label.
+    func deskGlassPill(tint: Color = DeskColor.action.color) -> some View {
+        buttonStyle(DeskGlassActionStyle(tint: tint, height: 36, cornerRadius: nil, fills: false))
+    }
+
     @ViewBuilder
     func deskSecondaryButton() -> some View {
         if #available(iOS 26.0, *) {
@@ -308,9 +313,10 @@ struct DeskGlassActionStyle: ButtonStyle {
     let tint: Color
     let height: CGFloat
     let cornerRadius: CGFloat?
+    var fills = true
 
     func makeBody(configuration: Configuration) -> some View {
-        DeskGlassActionBody(configuration: configuration, tint: tint, height: height, cornerRadius: cornerRadius)
+        DeskGlassActionBody(configuration: configuration, tint: tint, height: height, cornerRadius: cornerRadius, fills: fills)
     }
 }
 
@@ -319,13 +325,15 @@ private struct DeskGlassActionBody: View {
     let tint: Color
     let height: CGFloat
     let cornerRadius: CGFloat?
+    let fills: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let label = configuration.label
-            .font(.system(size: 17, weight: .bold, design: .rounded))
+            .font(.system(size: fills ? 17 : 15, weight: .bold, design: .rounded))
             .foregroundStyle(isEnabled ? tint : Color.white.opacity(0.4))
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, fills ? 0 : 16)
+            .frame(maxWidth: fills ? .infinity : nil)
             .frame(minHeight: height)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
@@ -334,9 +342,11 @@ private struct DeskGlassActionBody: View {
                 .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .deskGlass(interactive: true, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         } else {
+            // A pill sits on a glass card, so its own glass carries a little of its colour to
+            // read as a button there.
             label
                 .contentShape(Capsule())
-                .deskGlass(interactive: true, in: Capsule())
+                .deskGlass(interactive: true, tint: fills || !isEnabled ? nil : tint.opacity(0.22), in: Capsule())
         }
     }
 }

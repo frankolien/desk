@@ -539,49 +539,43 @@ struct UpDownScreen: View {
             let value = bet.value ?? 0
             let pnl = bet.pnl ?? 0
             let isUp = bet.marketId.hasSuffix("-0")
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label {
-                        Text("Your \(bet.side) bet")
-                    } icon: {
-                        Image(systemName: isUp ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                            .foregroundStyle(isUp ? DeskColor.rise.color : DeskColor.fall.color)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Image(systemName: isUp ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(isUp ? DeskColor.rise.color : DeskColor.fall.color)
+                        .frame(width: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(collecting ?? String(format: "%@ · %.2f shares", bet.side, bet.shares))
+                            .font(.system(size: 13, weight: .medium, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(String(format: "%.2f AUSD", value))
+                                .font(.system(size: 19, weight: .bold, design: .rounded).monospacedDigit())
+                                .contentTransition(.numericText())
+                            Text(String(format: "%+.2f", pnl))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                                .contentTransition(.numericText())
+                        }
+                        .animation(.snappy, value: value)
                     }
-                    .font(.headline)
-                    Spacer()
-                    Text(String(format: "%.2f shares", bet.shares))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(String(format: "Worth %.2f AUSD", value))
-                        .font(.title3.weight(.bold).monospacedDigit())
-                        .contentTransition(.numericText())
-                    Spacer()
-                    Text(String(format: "%+.2f", pnl))
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
-                        .contentTransition(.numericText())
-                }
-                .animation(.snappy, value: value)
-                Button {
-                    cashOut(bet)
-                } label: {
-                    HStack(spacing: 8) {
-                        if let collecting { ProgressView().controlSize(.small); Text(collecting) }
-                        else { Text(String(format: "Cash out %.2f AUSD now", value)) }
+                    Spacer(minLength: 8)
+                    Button { cashOut(bet) } label: {
+                        if collecting != nil { ProgressView().controlSize(.small).tint(.white) } else { Text("Cash out") }
                     }
-                    .frame(maxWidth: .infinity)
+                    .deskGlassPill(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
+                    .disabled(collecting != nil || value < 1)
                 }
-                .deskGlassAction(tint: pnl >= 0 ? DeskColor.rise.color : DeskColor.action.color)
-                .disabled(collecting != nil || value < 1)
                 if let collectProblem {
                     Label(collectProblem, systemImage: "exclamationmark.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(DeskColor.fall.color)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
             .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .transition(.move(edge: .top).combined(with: .opacity))
         }
@@ -682,30 +676,31 @@ struct UpDownScreen: View {
         .padding(.top, 6)
     }
 
-    /// A win, said plainly, with one button that puts it back in the balance.
+    /// A win, said plainly in one row, with a small button that puts it back in the balance.
     private var wonCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label {
-                Text(String(format: "You won %.2f AUSD", winnings))
-                    .font(.title3.weight(.bold))
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: "trophy.fill")
-                    .foregroundStyle(.yellow)
-                    .symbolEffect(.bounce, value: winnings)
+        HStack(spacing: 12) {
+            Image(systemName: "trophy.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(.yellow)
+                .symbolEffect(.bounce, value: winnings)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(collecting ?? "You won")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                Text(String(format: "%.2f AUSD", winnings))
+                    .font(.system(size: 19, weight: .bold, design: .rounded).monospacedDigit())
             }
-            Button {
-                collectAll()
-            } label: {
-                HStack(spacing: 8) {
-                    if let collecting { ProgressView().controlSize(.small); Text(collecting) } else { Text("Collect to your balance") }
-                }
-                .frame(maxWidth: .infinity)
+            Spacer(minLength: 8)
+            Button { collectAll() } label: {
+                if collecting != nil { ProgressView().controlSize(.small).tint(DeskColor.rise.color) } else { Text("Collect") }
             }
-            .deskGlassAction(tint: DeskColor.rise.color)
+            .deskGlassPill(tint: DeskColor.rise.color)
             .disabled(collecting != nil)
         }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .deskGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
