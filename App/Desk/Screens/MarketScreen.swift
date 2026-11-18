@@ -399,6 +399,8 @@ struct MarketScreen: View {
             .scrollClipDisabled()
             switch shelf {
             case .perps:
+                SolanaPerpsShelf(app: model)
+                    .padding(.bottom, 10)
                 perpRows(market.allMarkets)
             case .tokens:
                 subChips(TokenShelves.Kind.allCases, selected: tokenShelf) { tokenShelf = $0; tokensExpanded = false }

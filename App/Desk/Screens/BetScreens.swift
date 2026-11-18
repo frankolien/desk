@@ -240,74 +240,8 @@ struct BetTicketSheet: View {
 
     // MARK: Keypad
 
-    private static let rows: [(shortcut: String, keys: [String])] = [
-        ("MAX", ["1", "2", "3"]), ("75%", ["4", "5", "6"]), ("50%", ["7", "8", "9"]), ("Clear", [".", "0", "\u{232B}"]),
-    ]
-
     private var keypad: some View {
-        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-            ForEach(Self.rows, id: \.shortcut) { row in
-                GridRow {
-                    Button { shortcut(row.shortcut) } label: {
-                        Text(row.shortcut)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(row.shortcut == "Clear" ? Color.white.opacity(0.45) : .white)
-                            .frame(width: 84, height: 44)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .deskGlass(interactive: true, in: Capsule())
-                    ForEach(row.keys, id: \.self) { key in
-                        Button { press(key) } label: {
-                            Group {
-                                if key == "\u{232B}" {
-                                    Image(systemName: "delete.backward.fill").font(.system(size: 22, weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.6))
-                                } else {
-                                    Text(key).font(.system(size: 30, weight: .bold, design: .rounded))
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(DeskPressStyle(scale: 0.9))
-                        .accessibilityLabel(key == "\u{232B}" ? "Delete" : key)
-                    }
-                }
-            }
-        }
-    }
-
-    private func press(_ key: String) {
-        if case .failed = phase { phase = .idle }
-        switch key {
-        case "\u{232B}":
-            if !amount.isEmpty { amount.removeLast() }
-        case ".":
-            if !amount.contains(".") { amount += amount.isEmpty ? "0." : "." }
-        default:
-            let decimals = amount.firstIndex(of: ".").map { amount.distance(from: amount.index(after: $0), to: amount.endIndex) } ?? 0
-            if amount == "0" { amount = key } else if decimals < 2, amount.count < 8 { amount += key }
-        }
-    }
-
-    private func shortcut(_ name: String) {
-        Haptics.selection()
-        if case .failed = phase { phase = .idle }
-        switch name {
-        case "MAX": amount = Self.text(spendable)
-        case "75%": amount = Self.text(spendable * 0.75)
-        case "50%": amount = Self.text(spendable * 0.5)
-        default: amount = ""
-        }
-    }
-
-    /// An amount as the keypad would have typed it: no trailing zeros, two decimals at most.
-    private static func text(_ value: Double) -> String {
-        let cents = (value * 100).rounded(.down) / 100
-        guard cents > 0 else { return "" }
-        return cents == cents.rounded() ? String(Int(cents)) : String(format: "%.2f", cents)
+        StakeKeypad(amount: $amount, spendable: spendable) { if case .failed = phase { phase = .idle } }
     }
 
     // MARK: Action
@@ -770,5 +704,84 @@ struct PredictionsCashOutSheet: View {
             }
             progress = nil
         }
+    }
+}
+
+/// A dollar amount typed on the sheet itself: digits, a point and delete, with MAX, 75% and
+/// 50% of what can be spent down the side, and Clear.
+struct StakeKeypad: View {
+    @Binding var amount: String
+    let spendable: Double
+    /// Any key at all, so the sheet can clear a stale failure.
+    var edited: () -> Void = {}
+
+    private static let rows: [(shortcut: String, keys: [String])] = [
+        ("MAX", ["1", "2", "3"]), ("75%", ["4", "5", "6"]), ("50%", ["7", "8", "9"]), ("Clear", [".", "0", "\u{232B}"]),
+    ]
+
+    var body: some View {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(Self.rows, id: \.shortcut) { row in
+                GridRow {
+                    Button { shortcut(row.shortcut) } label: {
+                        Text(row.shortcut)
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(row.shortcut == "Clear" ? Color.white.opacity(0.45) : .white)
+                            .frame(width: 84, height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .deskGlass(interactive: true, in: Capsule())
+                    ForEach(row.keys, id: \.self) { key in
+                        Button { press(key) } label: {
+                            Group {
+                                if key == "\u{232B}" {
+                                    Image(systemName: "delete.backward.fill").font(.system(size: 22, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.6))
+                                } else {
+                                    Text(key).font(.system(size: 30, weight: .bold, design: .rounded))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(DeskPressStyle(scale: 0.9))
+                        .accessibilityLabel(key == "\u{232B}" ? "Delete" : key)
+                    }
+                }
+            }
+        }
+    }
+
+    private func press(_ key: String) {
+        edited()
+        switch key {
+        case "\u{232B}":
+            if !amount.isEmpty { amount.removeLast() }
+        case ".":
+            if !amount.contains(".") { amount += amount.isEmpty ? "0." : "." }
+        default:
+            let decimals = amount.firstIndex(of: ".").map { amount.distance(from: amount.index(after: $0), to: amount.endIndex) } ?? 0
+            if amount == "0" { amount = key } else if decimals < 2, amount.count < 8 { amount += key }
+        }
+    }
+
+    private func shortcut(_ name: String) {
+        Haptics.selection()
+        edited()
+        switch name {
+        case "MAX": amount = Self.text(spendable)
+        case "75%": amount = Self.text(spendable * 0.75)
+        case "50%": amount = Self.text(spendable * 0.5)
+        default: amount = ""
+        }
+    }
+
+    /// An amount as the keypad would have typed it: no trailing zeros, two decimals at most.
+    static func text(_ value: Double) -> String {
+        let cents = (value * 100).rounded(.down) / 100
+        guard cents > 0 else { return "" }
+        return cents == cents.rounded() ? String(Int(cents)) : String(format: "%.2f", cents)
     }
 }

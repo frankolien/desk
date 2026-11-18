@@ -84,6 +84,8 @@ struct MarketTokenLogo: View {
     var remoteURL: URL? = nil
     /// Marks a Perpl market, the way an exchange badge sits on a coin.
     var venue = false
+    /// Marks a Jupiter Perps market on Solana instead.
+    var jupiter = false
 
     static func artworkURL(for symbol: String) -> URL? {
         let address = switch symbol.uppercased() {
@@ -94,6 +96,7 @@ struct MarketTokenLogo: View {
         case "ZEC": "https://assets.coingecko.com/coins/images/486/large/circle-zcash-color.png"
         case "VVV": "https://coin-images.coingecko.com/coins/images/54023/large/VVV_Token_Transparent.png"
         case "NEAR": "https://coin-images.coingecko.com/coins/images/10365/large/near.jpg"
+        case "JUP": "https://assets.coingecko.com/coins/images/34188/large/jup.png"
         default: ""
         }
         return URL(string: address)
@@ -115,8 +118,22 @@ struct MarketTokenLogo: View {
         .clipShape(Circle())
         .overlay(alignment: .bottomTrailing) {
             if venue, size >= 26 { PerplBadge(size: max(12, size * 0.38)).offset(x: size * 0.06, y: size * 0.06) }
+            if jupiter, size >= 26 { JupiterBadge(size: max(12, size * 0.38)).offset(x: size * 0.06, y: size * 0.06) }
         }
-        .accessibilityLabel(venue ? "\(symbol) on Perpl" : symbol)
+        .accessibilityLabel(venue ? "\(symbol) on Perpl" : jupiter ? "\(symbol) on Jupiter" : symbol)
+    }
+}
+
+/// Jupiter's mark on a dark ring, for markets traded on Solana.
+struct JupiterBadge: View {
+    let size: CGFloat
+
+    var body: some View {
+        RemoteImage(url: MarketTokenLogo.artworkURL(for: "JUP")) { Color(red: 0.086, green: 0.078, blue: 0.094) }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.black, lineWidth: max(1, size * 0.1)))
+            .accessibilityHidden(true)
     }
 }
 
