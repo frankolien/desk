@@ -16,6 +16,15 @@ struct Bet: Decodable, Identifiable, Equatable {
     let payout: Double?
     let claimable: Bool
     let claimed: Bool
+    /// The answer a Yes/No bet backs ("Jon Ossoff"); empty when the side says it all.
+    var outcome: String? = nil
+    /// Polymarket's event id and picture, for finding and showing bets per event.
+    var event: String? = nil
+    var image: String? = nil
+
+    /// The side as a person reads it: "Jon Ossoff · Yes", or just "Up".
+    var pick: String { outcome.map { $0.isEmpty ? side : "\($0) · \(side)" } ?? side }
+    var isUpDown: Bool { title.contains("Up or Down") }
 }
 
 struct BetsOverview: Decodable, Equatable {
@@ -195,6 +204,7 @@ final class PredictionsAccount {
             overview = BetsOverview(balance: .init(dollars: 9.85, fuelled: true, canFuel: true), minimum: 5, fuel: 1.5, bets: [
                 Bet(id: "won", marketId: "POLY-1-0", title: "Bitcoin Up or Down - 7:45AM-8:00AM ET", side: "Up", shares: 9.85, cost: 4.73, value: 9.85, pnl: 5.12, payout: 9.85, claimable: true, claimed: false),
                 Bet(id: "open", marketId: "POLY-2-1", title: "Bitcoin Up or Down - 8:00AM-8:15AM ET", side: "Down", shares: 12.4, cost: 5, value: 6.2, pnl: 1.2, payout: nil, claimable: false, claimed: false),
+                Bet(id: "event", marketId: "POLY-559661", title: "Democratic Presidential Nominee 2028", side: "Yes", shares: 38.2, cost: 10, value: 10.9, pnl: 0.9, payout: nil, claimable: false, claimed: false, outcome: "Jon Ossoff", event: "30829"),
             ])
             return
         }

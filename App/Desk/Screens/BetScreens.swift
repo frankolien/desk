@@ -3,17 +3,36 @@ import DeskUI
 import SwiftUI
 import UIKit
 
-/// A stake on one side of an Up or Down round, paid from the person's AUSD wherever it sits.
+/// What a bet is on: an Up or Down round, or one answer of any prediction event. Two sides,
+/// the first drawn green and the second red, priced in dollars a share.
+struct BetTicket {
+    struct Side { let label: String; let price: Double }
+    enum Logo { case coin(String), image(URL?) }
+
+    /// Polymarket's event id and market id, which is how the server finds it on Jupiter.
+    let event: String
+    /// Missing when the API can't take bets on it yet.
+    let market: String?
+    let title: String
+    let subtitle: String
+    let logo: Logo
+    let first: Side
+    let second: Side
+    /// When new bets stop: a round's end. An event's market closes on its own schedule.
+    var closes: Date?
+    /// Where a placed bet can be cashed out from, said once it's placed.
+    var after = "You can cash it out from Your bets any time before it settles."
+}
+
+/// A stake on one side of a bet, paid from the person's AUSD wherever it sits.
 ///
-/// One screen, top to bottom: the round, which side, how much (typed, or a share of the
+/// One screen, top to bottom: what it's on, which side, how much (typed, or a share of the
 /// balance), what that buys, and one button. One Face ID: if the predictions side is short the
 /// bet moves what it needs from the wallet first. Nobody adds funds to bet.
-struct UpDownTicketSheet: View {
+struct BetTicketSheet: View {
     let app: AppModel
-    let round: UpDownRound
-    let side: UpDownRound.Side
-    let isUp: Bool
-    var startsHalf = true
+    let ticket: BetTicket
+    let first: Bool
     /// The side can be switched without leaving the sheet; nil until it is.
     @State private var switched: Bool?
     @State private var amount = ""
@@ -37,10 +56,10 @@ struct UpDownTicketSheet: View {
     static let feePerShare = 0.023
 
     private var account: PredictionsAccount { .shared }
-    private var up: Bool { switched ?? isUp }
-    private var picked: UpDownRound.Side { up ? round.up : round.down }
-    private var tint: Color { up ? DeskColor.rise.color : DeskColor.fall.color }
-    private var name: String { up ? "Up" : "Down" }
+    private var isFirst: Bool { switched ?? first }
+    private var picked: BetTicket.Side { isFirst ? ticket.first : ticket.second }
+    private var tint: Color { isFirst ? DeskColor.rise.color : DeskColor.fall.color }
+    private var name: String { picked.label }
     private var stake: Double { Double(amount) ?? 0 }
     private var shares: Double { picked.price > 0 ? stake / (picked.price + Self.feePerShare) : 0 }
     private var fees: Double { shares * Self.feePerShare }
@@ -96,19 +115,24 @@ struct UpDownTicketSheet: View {
 
     @ViewBuilder private var entry: some View {
         HStack(spacing: 12) {
-            MarketTokenLogo(symbol: round.symbol, size: 44)
+            switch ticket.logo {
+            case .coin(let symbol): MarketTokenLogo(symbol: symbol, size: 44)
+            case .image(let url): PredictionImage(url: url, size: 44)
+            }
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(round.symbol) Up or Down \(round.window)")
+                Text(ticket.title)
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                Text(UpDownScreen.span(round))
+                    .lineLimit(2)
+                Text(ticket.subtitle)
                     .font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
         HStack(spacing: 8) {
-            sidePill(up: true)
-            sidePill(up: false)
+            sidePill(first: true)
+            sidePill(first: false)
         }
         .padding(.top, 20)
         Spacer(minLength: 14)
@@ -148,27 +172,33 @@ struct UpDownTicketSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 10)
         }
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            action(left: round.endDate.timeIntervalSince(context.date))
+        if let closes = ticket.closes {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                action(left: closes.timeIntervalSince(context.date))
+            }
+        } else {
+            action(left: .infinity)
         }
         keypad
             .padding(.top, 12)
             .disabled(isBusy)
     }
 
-    private func sidePill(up side: Bool) -> some View {
-        let selected = up == side
+    private func sidePill(first side: Bool) -> some View {
+        let selected = isFirst == side
         let colour = side ? DeskColor.rise.color : DeskColor.fall.color
-        let price = side ? round.up.price : round.down.price
+        let shown = side ? ticket.first : ticket.second
         return Button {
             Haptics.selection()
             withAnimation(.snappy(duration: 0.2)) { switched = side }
         } label: {
             HStack(spacing: 8) {
-                Text(side ? "Up" : "Down")
-                Text(UpDownScreen.cents(price)).monospacedDigit().contentTransition(.numericText())
+                Text(shown.label).lineLimit(1)
+                Text(UpDownScreen.cents(shown.price)).monospacedDigit().contentTransition(.numericText())
             }
             .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 10)
             .foregroundStyle(selected ? colour : Color.white.opacity(0.45))
             .frame(maxWidth: .infinity)
             .frame(height: 34)
@@ -290,8 +320,11 @@ struct UpDownTicketSheet: View {
         case .placed:
             EmptyView()
         case .idle, .failed:
-            if round.market == nil {
+            if ticket.market == nil {
                 primary("Betting opens soon", disabled: true) {}
+            } else if picked.price <= 0 || picked.price >= 1 {
+                // Priced at nothing or a full dollar: it's as good as decided, so nobody sells it.
+                primary("\(name) can't be bet on now", disabled: true) {}
             } else if stake <= 0 {
                 primary("Enter amount", disabled: true) {}
             } else if stake < Self.minimum {
@@ -328,7 +361,7 @@ struct UpDownTicketSheet: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Text("You can cash it out from the round page any time before it ends.")
+            Text(ticket.after)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -346,13 +379,13 @@ struct UpDownTicketSheet: View {
     }
 
     private func place() {
-        guard let market = round.market else { return }
+        guard let market = ticket.market else { return }
         let usd = stake
-        let side = up ? 0 : 1
+        let side = isFirst ? 0 : 1
         phase = .working("Confirm with Face ID")
         Task {
             do {
-                let placed = try await account.bet(event: round.id, market: market, side: side, usd: usd, model: app) { phase = .working($0) }
+                let placed = try await account.bet(event: ticket.event, market: market, side: side, usd: usd, model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 withAnimation(.snappy) { phase = .placed(placed.order, filled: false) }
                 let settled = await account.settle(placed.order)
@@ -395,10 +428,10 @@ struct BetRow: View {
             if let progress {
                 Text(progress)
             } else if let pnl = bet.pnl, !bet.claimable {
-                Text(String(format: "%@ · %.2f shares · ", bet.side, bet.shares))
+                Text(String(format: "%@ · %.2f shares · ", bet.pick, bet.shares))
                     + Text(String(format: "%+.2f", pnl)).foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
             } else {
-                Text(String(format: "%@ · %.2f shares", bet.side, bet.shares))
+                Text(String(format: "%@ · %.2f shares", bet.pick, bet.shares))
             }
         }
         .monospacedDigit()
@@ -413,6 +446,101 @@ struct BetRow: View {
         .foregroundStyle(tint)
         .controlSize(.small)
         .disabled(locked)
+    }
+}
+
+/// The person's bets as rows, each with its one action: Cash out while it runs, Collect once
+/// it has won. Owns the Face ID round trip for both, so every screen that lists bets acts on
+/// them the same way.
+struct YourBets: View {
+    let app: AppModel
+    /// Which bets this screen lists; all of them unless it narrows them down.
+    var including: (Bet) -> Bool = { _ in true }
+    /// What an empty list says; nil shows nothing at all.
+    var empty: String? = "Pick a side to place one."
+    /// Told once money is back in the balance; without it the list says so itself.
+    var landed: ((String) -> Void)?
+    @State private var working: String?
+    @State private var acting: Set<String> = []
+    @State private var problem: String?
+    @State private var said: String?
+
+    private var account: PredictionsAccount { .shared }
+    /// A lost bet is worth nothing and needs nothing from anyone, so it isn't listed. Wins come
+    /// first: they're the rows with something to do.
+    private var shown: [Bet] {
+        account.bets.filter { including($0) && ($0.claimable || ($0.value ?? 0) >= 0.01) }
+            .sorted { ($0.claimable ? 0 : 1) < ($1.claimable ? 0 : 1) }
+    }
+
+    var body: some View {
+        if shown.isEmpty {
+            if let empty {
+                ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis", description: Text(empty))
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { bet in
+                    BetRow(bet: bet, progress: acting.contains(bet.id) ? working : nil, locked: working != nil,
+                           collect: { collectAll() }, cashOut: { cashOut(bet) })
+                }
+                if let said {
+                    Label(said, systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DeskColor.rise.color)
+                        .transition(.opacity)
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(DeskColor.fall.color)
+                }
+            }
+        }
+    }
+
+    private func announce(_ text: String) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if let landed { return landed(text) }
+        withAnimation(.snappy) { said = text }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(.easeOut) { said = nil }
+        }
+    }
+
+    private func cashOut(_ bet: Bet) {
+        guard working == nil else { return }
+        acting = [bet.id]
+        working = "Confirm with Face ID"
+        problem = nil
+        Task {
+            do {
+                let arrived = try await account.cashOut(bet, model: app) { working = $0 }
+                announce(String(format: "%.2f AUSD added to your balance", arrived ?? bet.value ?? 0))
+            } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+            working = nil
+        }
+    }
+
+    private func collectAll() {
+        guard working == nil else { return }
+        let won = account.bets.filter { $0.claimable && !$0.claimed }
+        acting = Set(won.map(\.id))
+        working = "Confirm with Face ID"
+        problem = nil
+        Task {
+            do {
+                let total = won.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
+                let arrived = try await account.collectAll(model: app) { working = $0 }
+                announce(String(format: "%.2f AUSD added to your balance", arrived ?? total))
+            } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+            working = nil
+        }
     }
 }
 

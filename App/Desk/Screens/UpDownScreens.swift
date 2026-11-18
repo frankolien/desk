@@ -191,10 +191,6 @@ struct UpDownScreen: View {
     @State private var celebrating: Double?
     /// A short line at the top once money lands back in the balance.
     @State private var landed: String?
-    @State private var collecting: String?
-    /// The bets the action in progress is working on.
-    @State private var acting: Set<String> = []
-    @State private var collectProblem: String?
 
     private var account: PredictionsAccount { .shared }
 
@@ -309,7 +305,7 @@ struct UpDownScreen: View {
                 // Matched by token: the odds refresh every few seconds, and the sheet should
                 // follow the side's live price rather than the one it was opened with.
                 let isUp = picked.token == round.up.token || (picked.token != round.down.token && picked.label == round.up.label)
-                UpDownTicketSheet(app: app, round: round, side: isUp ? round.up : round.down, isUp: isUp, startsHalf: duoPosture == .single)
+                BetTicketSheet(app: app, ticket: BetTicket(round: round), first: isUp)
                     .presentationDragIndicator(.visible)
             }
         }
@@ -599,61 +595,9 @@ struct UpDownScreen: View {
                         .monospacedDigit()
                 }
             }
-            // A lost bet is worth nothing and needs nothing from anyone, so it isn't listed.
-            // Wins come first: they're the rows with something to do.
-            let shown = account.bets.filter { $0.claimable || ($0.value ?? 0) >= 0.01 }
-                .sorted { ($0.claimable ? 0 : 1) < ($1.claimable ? 0 : 1) }
-            if shown.isEmpty {
-                ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis",
-                                       description: Text("Pick Up or Down to place one."))
-            } else {
-                ForEach(shown) { bet in
-                    BetRow(bet: bet, progress: acting.contains(bet.id) ? collecting : nil, locked: collecting != nil,
-                           collect: { collectAll() }, cashOut: { cashOut(bet) })
-                }
-            }
-            if let collectProblem {
-                Label(collectProblem, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(DeskColor.fall.color)
-            }
+            YourBets(app: app, including: \.isUpDown, empty: "Pick Up or Down to place one.", landed: announce)
         }
         .padding(.top, 6)
-    }
-
-    private func cashOut(_ bet: Bet) {
-        guard collecting == nil else { return }
-        acting = [bet.id]
-        collecting = "Confirm with Face ID"
-        collectProblem = nil
-        Task {
-            do {
-                let arrived = try await account.cashOut(bet, model: app) { collecting = $0 }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                announce(String(format: "%.2f AUSD added to your balance", arrived ?? bet.value ?? 0))
-            } catch {
-                collectProblem = PredictionsAccount.sentence(for: error)
-            }
-            collecting = nil
-        }
-    }
-
-    private func collectAll() {
-        guard collecting == nil else { return }
-        acting = Set(account.bets.filter { $0.claimable && !$0.claimed }.map(\.id))
-        collecting = "Confirm with Face ID"
-        collectProblem = nil
-        Task {
-            do {
-                let won = winnings
-                let arrived = try await account.collectAll(model: app) { collecting = $0 }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                announce(String(format: "%.2f AUSD added to your balance", arrived ?? won))
-            } catch {
-                collectProblem = PredictionsAccount.sentence(for: error)
-            }
-            collecting = nil
-        }
     }
 
     private func chartPoints(_ round: UpDownRound) -> [ChainlinkFeed.Point] {
@@ -907,5 +851,14 @@ private extension View {
     @ViewBuilder
     func raceTileStyle(selected: Bool) -> some View {
         if selected { deskProminentButton(tint: Color.white.opacity(0.2)) } else { deskSecondaryButton() }
+    }
+}
+
+extension BetTicket {
+    init(round: UpDownRound) {
+        self.init(event: round.id, market: round.market, title: "\(round.symbol) Up or Down \(round.window)",
+                  subtitle: UpDownScreen.span(round), logo: .coin(round.symbol),
+                  first: .init(label: "Up", price: round.up.price), second: .init(label: "Down", price: round.down.price),
+                  closes: round.endDate, after: "You can cash it out from the round page any time before it ends.")
     }
 }
