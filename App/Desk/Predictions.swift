@@ -416,7 +416,7 @@ final class PredictionsAccount {
     /// checked by `AnyChainSend` and signed with the wallet key already open. Returns once
     /// Relay has delivered it.
     nonisolated private static func topUp(_ amount: Money, wallet: EthereumAddress, owner: String, key: WalletKey) async throws {
-        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: "")) }
+        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.text) }
         let prepared: AnyChainPrepared
         do {
             prepared = try await prepare()
@@ -452,7 +452,7 @@ final class PredictionsAccount {
     func add(_ amount: Money, model: AppModel, progress: @MainActor (String) -> Void) async throws {
         guard let owner, let wallet = model.address else { return }
         progress("Checking the route…")
-        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: "")) }
+        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.text) }
         let prepared: AnyChainPrepared
         do {
             prepared = try await prepare()
