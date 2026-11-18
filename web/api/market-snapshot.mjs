@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { handleBets } from "./_bets.mjs";
+import { handlePerps } from "./_jupiter-perps.mjs";
 import { filter, headlines } from "./_news.mjs";
 import { handlePredictions } from "./_predictions.mjs";
 import { redisStore } from "./_store.mjs";
@@ -50,6 +51,7 @@ async function dexCandles(identity, bar) {
 
 export default async function handler(req, res) {
   if (/^bets$|^bet-/.test(String(req.query.view))) return handleBets(req, res);
+  if (/^perps$|^perp-/.test(String(req.query.view))) return handlePerps(req, res);
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
   if (["predictions", "prediction", "prediction-history", "updown"].includes(req.query.view)) return handlePredictions(req, res);
   if (req.query.view === "news") {

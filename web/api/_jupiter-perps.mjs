@@ -1,0 +1,199 @@
+/// Perpetuals on Solana through Jupiter Perps, signed on the phone.
+///
+/// Like bets, nothing here holds a key or moves money: opening and closing hand back a
+/// transaction for the owner to sign, and a second route sends it. Collateral is the dollars on
+/// the predictions side (USDC); a long is held in the coin itself, which Jupiter swaps into
+/// inside the trade, and a close pays out in USDC.
+///
+///   GET  view=perps&owner=      the markets, and the owner's dollars and open positions
+///   POST view=perp-open         { owner, market, side, usd, leverage } → a trade to sign
+///   POST view=perp-close        { owner, position } → closing it whole, to sign
+///   POST view=perp-send         { transaction, action } → sent
+
+import { USDC, holdings } from "./_jupiter.mjs";
+import { inspectTransaction } from "./_solana-tx.mjs";
+
+export const PERPS = "https://perps-api.jup.ag/v1";
+export const PERPS_PROGRAM = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu";
+const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+
+export const MARKETS = {
+  BTC: { name: "Bitcoin", mint: "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh" },
+  ETH: { name: "Ethereum", mint: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs" },
+  SOL: { name: "Solana", mint: "So11111111111111111111111111111111111111112" },
+};
+const BY_MINT = new Map(Object.entries(MARKETS).map(([symbol, m]) => [m.mint, symbol]));
+
+/// Jupiter's floor for collateral, and Desk's ceiling on leverage (Jupiter allows 250x).
+export const MIN_COLLATERAL = 10;
+export const MAX_LEVERAGE = 50;
+
+const solanaAddress = (value) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(value ?? ""));
+const refusal = (status, error, reason) => ({ status, body: { error, reason } });
+const num = (value) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
+
+async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 10_000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(PERPS + path, {
+      method, signal: controller.signal,
+      headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, json };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/// Only the owner signs, and only Jupiter Perps (with its compute budget) runs.
+export function checkTrade(transaction, owner) {
+  try {
+    const seen = inspectTransaction(Buffer.from(transaction, "base64"));
+    return seen.signers.length === 1 && seen.signers[0] === owner && seen.feePayer === owner
+      && seen.programs.every((p) => p === PERPS_PROGRAM || p === COMPUTE_BUDGET) && seen.programs.includes(PERPS_PROGRAM);
+  } catch {
+    return false;
+  }
+}
+
+export function summarizePosition(p) {
+  return {
+    id: String(p?.positionPubkey ?? ""),
+    market: BY_MINT.get(p?.marketMint) ?? null,
+    side: p?.side === "short" ? "short" : "long",
+    size: num(p?.size) ?? 0,
+    collateral: num(p?.collateral) ?? 0,
+    leverage: num(p?.leverage) ?? 0,
+    entry: num(p?.entryPrice),
+    mark: num(p?.markPrice),
+    liquidation: num(p?.liquidationPrice),
+    pnl: num(p?.pnlAfterFeesUsd) ?? 0,
+    pnlPercent: num(p?.pnlChangePctAfterFees) ?? 0,
+    value: num(p?.value) ?? 0,
+    fees: num(p?.totalFeesUsd) ?? 0,
+    opened: num(p?.createdTime),
+  };
+}
+
+export async function markets({ fetchImpl = fetch } = {}) {
+  return Promise.all(Object.entries(MARKETS).map(async ([symbol, m]) => {
+    const { ok, json } = await call(fetchImpl, `/market-stats?mint=${m.mint}`).catch(() => ({ ok: false }));
+    return {
+      symbol, name: m.name,
+      price: ok ? num(json?.price) : null,
+      change: ok ? num(json?.priceChange24H) : null,
+      high: ok ? num(json?.priceHigh24H) : null,
+      low: ok ? num(json?.priceLow24H) : null,
+      volume: ok ? num(json?.volume) : null,
+    };
+  }));
+}
+
+export async function openPositions({ fetchImpl = fetch, owner }) {
+  const { ok, json } = await call(fetchImpl, `/positions?walletAddress=${owner}`);
+  if (!ok) return null;
+  return (Array.isArray(json?.dataList) ? json.dataList : []).map(summarizePosition).filter((p) => p.id && p.market);
+}
+
+export async function overview({ fetchImpl = fetch, owner }) {
+  const list = await markets({ fetchImpl });
+  if (!owner) return { status: 200, body: { markets: list, maxLeverage: MAX_LEVERAGE, minimum: MIN_COLLATERAL } };
+  if (!solanaAddress(owner)) return refusal(400, "A Solana address is required.", "invalid");
+  const [held, positions] = await Promise.all([holdings({ fetchImpl, owner }), openPositions({ fetchImpl, owner })]);
+  return {
+    status: 200,
+    body: { markets: list, maxLeverage: MAX_LEVERAGE, minimum: MIN_COLLATERAL, usdc: held ? Math.floor(held.usdc * 100) / 100 : null, sol: held?.sol ?? null, positions: positions ?? [] },
+  };
+}
+
+export async function open({ fetchImpl = fetch, owner, market, side, usd, leverage }) {
+  const m = MARKETS[String(market ?? "").toUpperCase()];
+  if (!solanaAddress(owner) || !m || !["long", "short"].includes(side)) return refusal(400, "A market, a side and an owner are required.", "invalid");
+  const amount = Math.floor(Number(usd) * 1e6);
+  if (!(amount >= MIN_COLLATERAL * 1e6)) return refusal(400, `The smallest trade is $${MIN_COLLATERAL}.`, "small");
+  const lev = Math.round(Number(leverage) * 10) / 10;
+  if (!(lev >= 1.1 && lev <= MAX_LEVERAGE)) return refusal(400, `Leverage runs from 1.1x to ${MAX_LEVERAGE}x.`, "leverage");
+  const { ok, json } = await call(fetchImpl, "/positions/increase", {
+    method: "POST",
+    body: {
+      walletAddress: owner, marketMint: m.mint, side, inputMint: USDC,
+      collateralMint: side === "long" ? m.mint : USDC,
+      collateralTokenDelta: String(amount), leverage: lev.toFixed(1), maxSlippageBps: "200",
+    },
+  });
+  if (!ok || !json?.serializedTxBase64) return refusal(502, json?.message || "Jupiter couldn't build this trade.", json?.code || "unavailable");
+  if (!checkTrade(json.serializedTxBase64, owner)) return refusal(502, "The trade didn't match what was asked. Nothing was signed.", "mismatch");
+  const q = json.quote ?? {};
+  return {
+    status: 200,
+    body: {
+      transaction: json.serializedTxBase64,
+      action: "increase-position",
+      position: json.positionPubkey ?? null,
+      quote: {
+        entry: num(q.entryPriceUsd), liquidation: num(q.liquidationPriceUsd), size: num(q.positionSizeUsd),
+        collateral: num(q.positionCollateralSizeUsd), leverage: num(q.leverage),
+        fee: (num(q.openFeeUsd) ?? 0) + (num(q.priceImpactFeeUsd) ?? 0),
+      },
+    },
+  };
+}
+
+export async function close({ fetchImpl = fetch, owner, position }) {
+  if (!solanaAddress(owner) || !solanaAddress(position)) return refusal(400, "A position is required.", "invalid");
+  const held = await openPositions({ fetchImpl, owner });
+  if (!held?.some((p) => p.id === position)) return refusal(404, "That position isn't open.", "missing");
+  const { ok, json } = await call(fetchImpl, "/positions/decrease", {
+    method: "POST",
+    body: { positionPubkey: position, desiredMint: USDC, entirePosition: true, collateralUsdDelta: "0", sizeUsdDelta: "0", maxSlippageBps: "200" },
+  });
+  if (!ok || !json?.serializedTxBase64) return refusal(502, json?.message || "Jupiter couldn't close this now.", json?.code || "unavailable");
+  if (!checkTrade(json.serializedTxBase64, owner)) return refusal(502, "The close didn't match what was asked. Nothing was signed.", "mismatch");
+  const q = json.quote ?? {};
+  return {
+    status: 200,
+    body: {
+      transaction: json.serializedTxBase64,
+      action: "decrease-position",
+      quote: { receive: num(q.transferAmountUsd), pnl: num(q.pnlAfterFeesUsd), fee: num(q.feeUsd) },
+    },
+  };
+}
+
+export async function send({ fetchImpl = fetch, transaction, action }) {
+  if (typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction) || !["increase-position", "decrease-position"].includes(action)) {
+    return refusal(400, "A signed trade is required.", "invalid");
+  }
+  try {
+    const { ok, json } = await call(fetchImpl, "/transaction/execute", { method: "POST", timeoutMs: 30_000, body: { action, serializedTxBase64: transaction } });
+    if (!ok || !json?.txid) return refusal(502, json?.message || "Solana didn't take this. Nothing was spent.", "rejected");
+    return { status: 200, body: { signature: String(json.txid) } };
+  } catch {
+    return refusal(504, "This is taking longer than usual. Check your positions before trying again.", "unknown");
+  }
+}
+
+const POSTS = new Set(["perp-open", "perp-close", "perp-send"]);
+
+/// The `perps` and `perp-*` views, served by the market-snapshot function.
+export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
+  const view = String(req.query.view);
+  const posts = POSTS.has(view);
+  if (posts !== (req.method === "POST")) return res.status(405).json({ error: posts ? "POST required" : "GET required" });
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    let out;
+    if (view === "perps") out = await overview({ fetchImpl, owner: req.query.owner });
+    else if (view === "perp-open") out = await open({ fetchImpl, owner: body.owner, market: body.market, side: body.side, usd: body.usd, leverage: body.leverage });
+    else if (view === "perp-close") out = await close({ fetchImpl, owner: body.owner, position: body.position });
+    else if (view === "perp-send") out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
+    else out = refusal(404, "Not found.", "missing");
+    return res.status(out.status).json(out.body);
+  } catch {
+    return res.status(502).json({ error: "Perps could not be reached right now.", reason: "unreachable" });
+  }
+}

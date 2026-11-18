@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { MARKETS, checkTrade, close, open, send, summarizePosition } from "../api/_jupiter-perps.mjs";
+
+const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
+const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+// A real 2x SOL short Jupiter built for OWNER (compute budget + Jupiter Perps, OWNER signs).
+const BUILT = "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQALENIKBvKXCWENrtr/hdTyVy9/+EmscRzA/kWzlkiy7/G1EObdGI1aPhfg4iDOdxAxpmuFY2ZvJWEXSDumEoJ/W8s/klVAAmvb7D6GuofDVMxWDNoPxZRRE3w6d+1GbhkdMIzeprp3YxDIBuAXonJs9nxTEfblaw1r25agKGtZSa16CRHykSOGqF/iU8fjPVnHuRuo1ntj2rjuhiputabxPhUDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAAWx88rxlGLvh2Dwq951zT2e4xs6MsYg6JQSLpybgUX67pe3ADAYP6MCDA0GvM9Gou7rsZ+9TRixzD8VPX6q5B4+HiRzxzQGVOuHKQA1FRxAK9DjyXy0JEiG5yA0swtN/GdZXdhGwAfyaJbyrtMbp7Vf0SzMFY4LAHqdj+hGtp/p3ugLNBOi0xCAYmuSbDivNL7Rhts2jpd/Or9L1UVEmm3G+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+FkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB9ua/SEN0feI5fKcEvmVJKTlIbnB3TjYvB8R9PbOdKRLcPbXuTVug6srx+6RVydSD8W41I8p9LhtUD2zKy6B6EDBQAFAsBcFQAFAAkDKhwAAAAAAAAGEAABBwgCAwQJCgsGDA0ODwYquFXHGGmrnDj0rzABAAAAAICWmAAAAAAAAjuWQQQAAAAAAHQg2jMAAAAAAA==";
+
+const reply = (json, status = 200) => new Response(JSON.stringify(json), { status });
+
+test("a built trade passes only when the owner alone signs and only Jupiter Perps runs", () => {
+  assert.equal(checkTrade(BUILT, OWNER), true);
+  assert.equal(checkTrade(BUILT, OTHER), false);
+  assert.equal(checkTrade("not a transaction", OWNER), false);
+});
+
+test("opening: a long is held in the coin, a short in USDC, and the limits hold", async () => {
+  const asked = [];
+  const fetchImpl = async (url, init) => { asked.push({ url, body: JSON.parse(init.body) }); return reply({ serializedTxBase64: BUILT, positionPubkey: OTHER, quote: { entryPriceUsd: "72.78", liquidationPriceUsd: "108.6", positionSizeUsd: "19.96", positionCollateralSizeUsd: "9.98", leverage: "2.0", openFeeUsd: "0.012", priceImpactFeeUsd: "0.002" } }); };
+  const short = await open({ fetchImpl, owner: OWNER, market: "sol", side: "short", usd: 10, leverage: 2 });
+  assert.equal(short.status, 200);
+  assert.equal(short.body.action, "increase-position");
+  assert.equal(short.body.quote.entry, 72.78);
+  assert.ok(Math.abs(short.body.quote.fee - 0.014) < 1e-9);
+  assert.equal(asked[0].body.collateralMint, USDC);
+  assert.equal(asked[0].body.inputMint, USDC);
+  assert.equal(asked[0].body.collateralTokenDelta, "10000000");
+  assert.equal(asked[0].body.walletAddress, OWNER);
+  await open({ fetchImpl, owner: OWNER, market: "BTC", side: "long", usd: 12.5, leverage: 3.04 });
+  assert.equal(asked[1].body.collateralMint, MARKETS.BTC.mint, "a long's collateral is the coin");
+  assert.equal(asked[1].body.leverage, "3.0");
+
+  assert.equal((await open({ fetchImpl, owner: OWNER, market: "SOL", side: "short", usd: 9, leverage: 2 })).body.reason, "small");
+  assert.equal((await open({ fetchImpl, owner: OWNER, market: "SOL", side: "short", usd: 10, leverage: 51 })).body.reason, "leverage");
+  assert.equal((await open({ fetchImpl, owner: OWNER, market: "DOGE", side: "long", usd: 10, leverage: 2 })).body.reason, "invalid");
+  assert.equal(asked.length, 2, "refusals never reach Jupiter");
+});
+
+test("a trade built for someone else is refused before anyone signs", async () => {
+  const fetchImpl = async () => reply({ serializedTxBase64: BUILT, quote: {} });
+  const out = await open({ fetchImpl, owner: OTHER, market: "SOL", side: "short", usd: 10, leverage: 2 });
+  assert.equal(out.body.reason, "mismatch");
+});
+
+test("closing only an open position of the owner's, paid out in USDC", async () => {
+  const asked = [];
+  const fetchImpl = async (url, init) => {
+    asked.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    if (String(url).includes("/positions?")) return reply({ dataList: [{ positionPubkey: OTHER, marketMint: MARKETS.SOL.mint, side: "short", size: "19.96", collateral: "9.98", leverage: "2", entryPrice: "72.78", markPrice: "70", liquidationPrice: "108.6", pnlAfterFeesUsd: "0.71", pnlChangePctAfterFees: "7.1", value: "10.69", totalFeesUsd: "0.03", createdTime: 1795030000 }] });
+    return reply({ serializedTxBase64: BUILT, quote: { transferAmountUsd: "10.69", pnlAfterFeesUsd: "0.71", feeUsd: "0.03" } });
+  };
+  const out = await close({ fetchImpl, owner: OWNER, position: OTHER });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.quote.receive, 10.69);
+  assert.equal(asked[1].body.desiredMint, USDC);
+  assert.equal(asked[1].body.entirePosition, true);
+  assert.equal((await close({ fetchImpl, owner: OWNER, position: OWNER })).body.reason, "missing");
+});
+
+test("a position reads in dollars and its market's symbol", () => {
+  const p = summarizePosition({ positionPubkey: "x", marketMint: MARKETS.ETH.mint, side: "long", size: "50", collateral: "10", leverage: "5", entryPrice: "1749.1", markPrice: "1760", liquidationPrice: "1420", pnlAfterFeesUsd: "0.25", pnlChangePctAfterFees: "2.5", value: "10.25" });
+  assert.equal(p.market, "ETH");
+  assert.equal(p.side, "long");
+  assert.equal(p.pnl, 0.25);
+  assert.equal(summarizePosition({ positionPubkey: "y", marketMint: "nope" }).market, null);
+});
+
+test("sending needs a signed trade and a known action", async () => {
+  const fetchImpl = async () => reply({ action: "increase-position", txid: "sig123" });
+  assert.equal((await send({ fetchImpl, transaction: BUILT, action: "increase-position" })).body.signature, "sig123");
+  assert.equal((await send({ fetchImpl, transaction: BUILT, action: "jlp-mint" })).status, 400);
+  assert.equal((await send({ fetchImpl: async () => reply({ message: "blockhash expired" }, 400), transaction: BUILT, action: "decrease-position" })).body.reason, "rejected");
+});
