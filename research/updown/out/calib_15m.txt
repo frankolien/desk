@@ -1,0 +1,93 @@
+/private/tmp/claude-501/-Users-hi-hackatons-desk/59bd2fa6-af08-4f3c-a8bb-a93d5762edec/scratchpad/updown-research/scripts/calib.py:14: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+  print("range", dt.datetime.utcfromtimestamp(wins[0]["T"]), "->", dt.datetime.utcfromtimestamp(wins[-1]["T"]))
+15m: windows with market data = 5748
+range 2026-09-19 19:30:00 -> 2026-11-18 19:30:00
+Up rate 0.4872999304105776
+
+=== all ===
+market          n=83501 brier=0.1545 logloss=0.4586
+model vol   15m n=83501 brier=0.1622 logloss=0.4859
+model vol   30m n=83501 brier=0.1614 logloss=0.4818
+model vol   60m n=83501 brier=0.1611 logloss=0.4803
+model vol  240m n=83501 brier=0.1619 logloss=0.4834
+model vol 1440m n=83501 brier=0.1635 logloss=0.4895
+
+=== m0-4 (tau 15-11) ===
+market          n=27574 brier=0.2184 logloss=0.6248
+model vol   15m n=27574 brier=0.2234 logloss=0.6389
+model vol   30m n=27574 brier=0.2228 logloss=0.6360
+model vol   60m n=27574 brier=0.2225 logloss=0.6352
+model vol  240m n=27574 brier=0.2231 logloss=0.6373
+model vol 1440m n=27574 brier=0.2246 logloss=0.6420
+
+=== m5-9 (tau 10-6) ===
+market          n=27931 brier=0.1641 logloss=0.4936
+model vol   15m n=27931 brier=0.1701 logloss=0.5173
+model vol   30m n=27931 brier=0.1690 logloss=0.5115
+model vol   60m n=27931 brier=0.1686 logloss=0.5098
+model vol  240m n=27931 brier=0.1696 logloss=0.5146
+model vol 1440m n=27931 brier=0.1715 logloss=0.5219
+
+=== m10-12 (tau 5-3) ===
+market          n=16691 brier=0.1067 logloss=0.3350
+model vol   15m n=16691 brier=0.1164 logloss=0.3733
+model vol   30m n=16691 brier=0.1154 logloss=0.3675
+model vol   60m n=16691 brier=0.1151 logloss=0.3650
+model vol  240m n=16691 brier=0.1162 logloss=0.3680
+model vol 1440m n=16691 brier=0.1180 logloss=0.3760
+
+=== m13-14 (tau 2-1) ===
+market          n=11305 brier=0.0454 logloss=0.1494
+model vol   15m n=11305 brier=0.0607 logloss=0.2017
+model vol   30m n=11305 brier=0.0607 logloss=0.2007
+model vol   60m n=11305 brier=0.0607 logloss=0.1997
+model vol  240m n=11305 brier=0.0612 logloss=0.2015
+model vol 1440m n=11305 brier=0.0619 logloss=0.2049
+
+reliability market (decision minutes >=1, n=77969)
+  bin          n     mean_pred  observed
+  [0.00,0.05)    8443  0.014     0.010
+  [0.05,0.15)    6316  0.097     0.090
+  [0.15,0.25)    6319  0.201     0.193
+  [0.25,0.35)    6921  0.301     0.291
+  [0.35,0.45)    7644  0.400     0.386
+  [0.45,0.55)    7774  0.500     0.480
+  [0.55,0.65)    7442  0.599     0.583
+  [0.65,0.75)    6853  0.698     0.683
+  [0.75,0.85)    5983  0.799     0.792
+  [0.85,0.95)    6007  0.902     0.915
+  [0.95,1.00)    8267  0.986     0.989
+
+reliability model vol60 (decision minutes >=1, n=77969)
+  bin          n     mean_pred  observed
+  [0.00,0.05)    8625  0.011     0.021
+  [0.05,0.15)    5536  0.099     0.107
+  [0.15,0.25)    5685  0.202     0.191
+  [0.25,0.35)    6769  0.301     0.284
+  [0.35,0.45)    8164  0.402     0.378
+  [0.45,0.55)    9269  0.501     0.476
+  [0.55,0.65)    8004  0.598     0.592
+  [0.65,0.75)    6741  0.699     0.683
+  [0.75,0.85)    5599  0.799     0.810
+  [0.85,0.95)    5201  0.900     0.897
+  [0.95,1.00)    8376  0.989     0.977
+
+reliability model vol240 (decision minutes >=1, n=77969)
+  bin          n     mean_pred  observed
+  [0.00,0.05)    8122  0.011     0.023
+  [0.05,0.15)    5283  0.099     0.099
+  [0.15,0.25)    5534  0.201     0.178
+  [0.25,0.35)    6838  0.302     0.277
+  [0.35,0.45)    8551  0.402     0.358
+  [0.45,0.55)   10082  0.500     0.480
+  [0.55,0.65)    8568  0.598     0.599
+  [0.65,0.75)    6689  0.698     0.707
+  [0.75,0.85)    5511  0.798     0.811
+  [0.85,0.95)    4943  0.900     0.915
+  [0.95,1.00)    7848  0.989     0.976
+
+Logit regression Y ~ 1 + logit(market) + logit(model vol60), per decision-minute group, one row per window
+  minute  2 n=5551  const=-0.065(0.029)  market=+0.968(0.089)  model=+0.092(0.078)
+  minute  7 n=5426  const=-0.067(0.033)  market=+0.889(0.067)  model=+0.118(0.059)
+  minute 11 n=5553  const=-0.059(0.041)  market=+1.007(0.056)  model=+0.017(0.049)
+  minute 14 n=5727  const=+0.097(0.082)  market=+1.099(0.058)  model=+0.092(0.055)

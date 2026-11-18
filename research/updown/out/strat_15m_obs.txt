@@ -1,0 +1,252 @@
+15m: 5748 windows; train 3448 (to 2026-10-25 18:15), test 2300; fee=obs slip=0.01
+
+##### EDGE: model minus break-even > h (first trigger): 1375 configs with n>=86 on train (ranked by train t-stat)
+  params=(240, 0.9, 0.15, (10,))
+    TRAIN n=  168 win=0.435 EV/$=+0.1827 CI95=[-0.0822,+0.4859] PnL=$   +30.7 maxDD=$  18.7 P(EV<=0)=0.090
+    TEST  n=  122 win=0.295 EV/$=-0.1207 CI95=[-0.4900,+0.3814] PnL=$   -14.7 maxDD=$  24.9 P(EV<=0)=0.715
+  params=(30, 1.0, 0.1, (4,))
+    TRAIN n=  248 win=0.609 EV/$=+0.0878 CI95=[-0.0802,+0.2885] PnL=$   +21.8 maxDD=$  15.2 P(EV<=0)=0.167
+    TEST  n=  211 win=0.493 EV/$=-0.1309 CI95=[-0.3031,-0.0156] PnL=$   -27.6 maxDD=$  28.4 P(EV<=0)=0.988
+  params=(30, 1.0, 0.15, (7,))
+    TRAIN n=   97 win=0.474 EV/$=+0.2097 CI95=[-0.2244,+0.7587] PnL=$   +20.3 maxDD=$   8.8 P(EV<=0)=0.209
+    TEST  n=   86 win=0.419 EV/$=-0.1706 CI95=[-0.3943,+0.0146] PnL=$   -14.7 maxDD=$  16.0 P(EV<=0)=0.966
+  fixed reference configs:
+  edge (240, 1.0, 0.0, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+    TRAIN n= 3441 win=0.445 EV/$=-0.0873 CI95=[-0.1280,-0.0485] PnL=$  -300.3 maxDD=$ 312.5 P(EV<=0)=1.000
+    TEST  n= 2296 win=0.446 EV/$=-0.0621 CI95=[-0.1051,-0.0138] PnL=$  -142.5 maxDD=$ 181.0 P(EV<=0)=0.993
+  edge (240, 1.0, 0.05, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+    TRAIN n= 3031 win=0.399 EV/$=-0.1251 CI95=[-0.1655,-0.0849] PnL=$  -379.3 maxDD=$ 390.7 P(EV<=0)=1.000
+    TEST  n= 2024 win=0.401 EV/$=-0.0212 CI95=[-0.0709,+0.0282] PnL=$   -42.8 maxDD=$ 104.9 P(EV<=0)=0.814
+  edge (240, 1.0, 0.1, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+    TRAIN n= 2013 win=0.321 EV/$=-0.2105 CI95=[-0.2794,-0.1336] PnL=$  -423.7 maxDD=$ 442.5 P(EV<=0)=1.000
+    TEST  n= 1365 win=0.333 EV/$=-0.1209 CI95=[-0.1950,-0.0470] PnL=$  -165.0 maxDD=$ 173.7 P(EV<=0)=1.000
+  edge (60, 1.0, 0.05, (14,))
+    TRAIN n=  783 win=0.138 EV/$=-0.5151 CI95=[-0.6502,-0.3753] PnL=$  -403.3 maxDD=$ 407.4 P(EV<=0)=1.000
+    TEST  n=  489 win=0.149 EV/$=-0.2276 CI95=[-0.4223,-0.0077] PnL=$  -111.3 maxDD=$ 113.6 P(EV<=0)=0.980
+  edge (240, 1.0, 0.05, (13,))
+    TRAIN n= 1019 win=0.193 EV/$=-0.3217 CI95=[-0.4809,-0.1382] PnL=$  -327.8 maxDD=$ 349.1 P(EV<=0)=1.000
+    TEST  n=  655 win=0.211 EV/$=-0.2284 CI95=[-0.3995,-0.0359] PnL=$  -149.6 maxDD=$ 187.8 P(EV<=0)=0.988
+
+##### LATE FAVORITE: buy side with mid in [lo,hi) at minute m: 175 configs with n>=86 on train (ranked by train t-stat)
+  params=(14, 0.8, 0.9)
+    TRAIN n=  210 win=0.914 EV/$=+0.0362 CI95=[-0.0092,+0.0815] PnL=$    +7.6 maxDD=$   5.1 P(EV<=0)=0.059
+    TEST  n=  114 win=0.851 EV/$=-0.0377 CI95=[-0.1120,+0.0328] PnL=$    -4.3 maxDD=$   8.2 P(EV<=0)=0.839
+  params=(14, 0.7, 0.9)
+    TRAIN n=  318 win=0.874 EV/$=+0.0327 CI95=[-0.0201,+0.0808] PnL=$   +10.4 maxDD=$   6.4 P(EV<=0)=0.103
+    TEST  n=  170 win=0.806 EV/$=-0.0525 CI95=[-0.1216,+0.0123] PnL=$    -8.9 maxDD=$  14.1 P(EV<=0)=0.948
+  params=(14, 0.55, 0.9)
+    TRAIN n=  453 win=0.812 EV/$=+0.0321 CI95=[-0.0101,+0.0730] PnL=$   +14.5 maxDD=$   7.2 P(EV<=0)=0.069
+    TEST  n=  233 win=0.742 EV/$=-0.0720 CI95=[-0.1352,-0.0059] PnL=$   -16.8 maxDD=$  22.2 P(EV<=0)=0.985
+  bands, all late minutes (train / test):
+  fav m=10 tau=5 (10, 0.5, 0.6)
+    TRAIN n=  391 win=0.581 EV/$=+0.0111 CI95=[-0.0822,+0.1034] PnL=$    +4.4 maxDD=$  16.4 P(EV<=0)=0.408
+    TEST  n=  255 win=0.518 EV/$=-0.0969 CI95=[-0.2056,+0.0167] PnL=$   -24.7 maxDD=$  27.8 P(EV<=0)=0.953
+  fav m=10 tau=5 (10, 0.6, 0.7)
+    TRAIN n=  444 win=0.658 EV/$=-0.0265 CI95=[-0.0881,+0.0402] PnL=$   -11.8 maxDD=$  18.7 P(EV<=0)=0.775
+    TEST  n=  273 win=0.615 EV/$=-0.0871 CI95=[-0.1536,-0.0233] PnL=$   -23.8 maxDD=$  25.8 P(EV<=0)=0.995
+  fav m=10 tau=5 (10, 0.7, 0.8)
+    TRAIN n=  501 win=0.739 EV/$=-0.0523 CI95=[-0.1010,-0.0023] PnL=$   -26.2 maxDD=$  26.6 P(EV<=0)=0.979
+    TEST  n=  333 win=0.787 EV/$=+0.0099 CI95=[-0.0537,+0.0716] PnL=$    +3.3 maxDD=$   9.5 P(EV<=0)=0.361
+  fav m=10 tau=5 (10, 0.8, 0.9)
+    TRAIN n=  641 win=0.846 EV/$=-0.0391 CI95=[-0.0678,-0.0098] PnL=$   -25.1 maxDD=$  26.8 P(EV<=0)=0.998
+    TEST  n=  403 win=0.841 EV/$=-0.0444 CI95=[-0.0760,-0.0115] PnL=$   -17.9 maxDD=$  20.8 P(EV<=0)=0.996
+  fav m=10 tau=5 (10, 0.9, 0.95)
+    TRAIN n=  501 win=0.944 EV/$=-0.0122 CI95=[-0.0320,+0.0071] PnL=$    -6.1 maxDD=$   8.3 P(EV<=0)=0.883
+    TEST  n=  317 win=0.927 EV/$=-0.0306 CI95=[-0.0611,-0.0020] PnL=$    -9.7 maxDD=$  11.5 P(EV<=0)=0.983
+  fav m=10 tau=5 (10, 0.95, 0.98)
+    TRAIN n=  475 win=0.966 EV/$=-0.0293 CI95=[-0.0516,-0.0119] PnL=$   -13.9 maxDD=$  14.2 P(EV<=0)=1.000
+    TEST  n=  273 win=0.971 EV/$=-0.0257 CI95=[-0.0507,-0.0064] PnL=$    -7.0 maxDD=$   7.2 P(EV<=0)=0.995
+  fav m=10 tau=5 (10, 0.98, 1.01)
+    TRAIN n=  415 win=0.995 EV/$=-0.0217 CI95=[-0.0285,-0.0168] PnL=$    -9.0 maxDD=$   9.0 P(EV<=0)=1.000
+    TEST  n=  311 win=0.994 EV/$=-0.0235 CI95=[-0.0329,-0.0171] PnL=$    -7.3 maxDD=$   7.3 P(EV<=0)=1.000
+  fav m=11 tau=4 (11, 0.5, 0.6)
+    TRAIN n=  294 win=0.554 EV/$=-0.0347 CI95=[-0.1405,+0.0638] PnL=$   -10.2 maxDD=$  21.7 P(EV<=0)=0.759
+    TEST  n=  220 win=0.532 EV/$=-0.0698 CI95=[-0.1736,+0.0269] PnL=$   -15.3 maxDD=$  17.4 P(EV<=0)=0.922
+  fav m=11 tau=4 (11, 0.6, 0.7)
+    TRAIN n=  393 win=0.628 EV/$=-0.0657 CI95=[-0.1286,-0.0039] PnL=$   -25.8 maxDD=$  29.0 P(EV<=0)=0.982
+    TEST  n=  229 win=0.633 EV/$=-0.0614 CI95=[-0.1460,+0.0275] PnL=$   -14.1 maxDD=$  20.8 P(EV<=0)=0.909
+  fav m=11 tau=4 (11, 0.7, 0.8)
+    TRAIN n=  461 win=0.727 EV/$=-0.0664 CI95=[-0.1089,-0.0229] PnL=$   -30.6 maxDD=$  34.8 P(EV<=0)=0.999
+    TEST  n=  265 win=0.717 EV/$=-0.0794 CI95=[-0.1476,-0.0182] PnL=$   -21.0 maxDD=$  26.6 P(EV<=0)=0.995
+  fav m=11 tau=4 (11, 0.8, 0.9)
+    TRAIN n=  537 win=0.862 EV/$=-0.0220 CI95=[-0.0547,+0.0112] PnL=$   -11.8 maxDD=$  13.1 P(EV<=0)=0.898
+    TEST  n=  368 win=0.870 EV/$=-0.0118 CI95=[-0.0529,+0.0267] PnL=$    -4.4 maxDD=$   6.5 P(EV<=0)=0.714
+  fav m=11 tau=4 (11, 0.9, 0.95)
+    TRAIN n=  497 win=0.926 EV/$=-0.0321 CI95=[-0.0608,-0.0057] PnL=$   -16.0 maxDD=$  16.4 P(EV<=0)=0.994
+    TEST  n=  294 win=0.918 EV/$=-0.0401 CI95=[-0.0669,-0.0131] PnL=$   -11.8 maxDD=$  12.9 P(EV<=0)=0.998
+  fav m=11 tau=4 (11, 0.95, 0.98)
+    TRAIN n=  476 win=0.989 EV/$=-0.0070 CI95=[-0.0161,+0.0014] PnL=$    -3.3 maxDD=$   4.2 P(EV<=0)=0.958
+    TEST  n=  302 win=0.987 EV/$=-0.0098 CI95=[-0.0222,+0.0002] PnL=$    -3.0 maxDD=$   3.3 P(EV<=0)=0.963
+  fav m=11 tau=4 (11, 0.98, 1.01)
+    TRAIN n=  699 win=0.993 EV/$=-0.0244 CI95=[-0.0311,-0.0190] PnL=$   -17.1 maxDD=$  17.1 P(EV<=0)=1.000
+    TEST  n=  518 win=0.990 EV/$=-0.0268 CI95=[-0.0373,-0.0191] PnL=$   -13.9 maxDD=$  13.9 P(EV<=0)=1.000
+  fav m=12 tau=3 (12, 0.5, 0.6)
+    TRAIN n=  253 win=0.538 EV/$=-0.0660 CI95=[-0.1648,+0.0300] PnL=$   -16.7 maxDD=$  19.8 P(EV<=0)=0.904
+    TEST  n=  176 win=0.523 EV/$=-0.0852 CI95=[-0.1922,+0.0208] PnL=$   -15.0 maxDD=$  15.9 P(EV<=0)=0.940
+  fav m=12 tau=3 (12, 0.6, 0.7)
+    TRAIN n=  297 win=0.636 EV/$=-0.0574 CI95=[-0.1191,+0.0036] PnL=$   -17.0 maxDD=$  20.7 P(EV<=0)=0.966
+    TEST  n=  182 win=0.654 EV/$=-0.0275 CI95=[-0.1420,+0.0852] PnL=$    -5.0 maxDD=$  11.3 P(EV<=0)=0.698
+  fav m=12 tau=3 (12, 0.7, 0.8)
+    TRAIN n=  352 win=0.730 EV/$=-0.0583 CI95=[-0.1110,-0.0055] PnL=$   -20.5 maxDD=$  24.7 P(EV<=0)=0.985
+    TEST  n=  220 win=0.736 EV/$=-0.0507 CI95=[-0.1307,+0.0361] PnL=$   -11.2 maxDD=$  16.6 P(EV<=0)=0.885
+  fav m=12 tau=3 (12, 0.8, 0.9)
+    TRAIN n=  518 win=0.875 EV/$=-0.0079 CI95=[-0.0371,+0.0207] PnL=$    -4.1 maxDD=$   7.8 P(EV<=0)=0.690
+    TEST  n=  302 win=0.844 EV/$=-0.0456 CI95=[-0.0869,-0.0027] PnL=$   -13.8 maxDD=$  15.7 P(EV<=0)=0.982
+  fav m=12 tau=3 (12, 0.9, 0.95)
+    TRAIN n=  396 win=0.942 EV/$=-0.0159 CI95=[-0.0395,+0.0044] PnL=$    -6.3 maxDD=$   9.8 P(EV<=0)=0.930
+    TEST  n=  254 win=0.953 EV/$=-0.0028 CI95=[-0.0325,+0.0261] PnL=$    -0.7 maxDD=$   5.4 P(EV<=0)=0.551
+  fav m=12 tau=3 (12, 0.95, 0.98)
+    TRAIN n=  473 win=0.964 EV/$=-0.0326 CI95=[-0.0488,-0.0174] PnL=$   -15.4 maxDD=$  15.5 P(EV<=0)=1.000
+    TEST  n=  300 win=0.967 EV/$=-0.0298 CI95=[-0.0509,-0.0106] PnL=$    -8.9 maxDD=$   9.2 P(EV<=0)=1.000
+  fav m=12 tau=3 (12, 0.98, 1.01)
+    TRAIN n= 1090 win=0.994 EV/$=-0.0240 CI95=[-0.0298,-0.0196] PnL=$   -26.2 maxDD=$  26.2 P(EV<=0)=1.000
+    TEST  n=  792 win=0.995 EV/$=-0.0228 CI95=[-0.0279,-0.0190] PnL=$   -18.0 maxDD=$  18.0 P(EV<=0)=1.000
+  fav m=13 tau=2 (13, 0.5, 0.6)
+    TRAIN n=  204 win=0.529 EV/$=-0.0725 CI95=[-0.1846,+0.0501] PnL=$   -14.8 maxDD=$  19.0 P(EV<=0)=0.882
+    TEST  n=  115 win=0.530 EV/$=-0.0870 CI95=[-0.2201,+0.0635] PnL=$   -10.0 maxDD=$  13.1 P(EV<=0)=0.884
+  fav m=13 tau=2 (13, 0.6, 0.7)
+    TRAIN n=  206 win=0.646 EV/$=-0.0400 CI95=[-0.1208,+0.0388] PnL=$    -8.2 maxDD=$  12.8 P(EV<=0)=0.853
+    TEST  n=  145 win=0.662 EV/$=-0.0121 CI95=[-0.1273,+0.1020] PnL=$    -1.7 maxDD=$  10.1 P(EV<=0)=0.599
+  fav m=13 tau=2 (13, 0.7, 0.8)
+    TRAIN n=  234 win=0.786 EV/$=+0.0135 CI95=[-0.0513,+0.0806] PnL=$    +3.2 maxDD=$   7.6 P(EV<=0)=0.335
+    TEST  n=  146 win=0.719 EV/$=-0.0744 CI95=[-0.1806,+0.0218] PnL=$   -10.9 maxDD=$  14.6 P(EV<=0)=0.933
+  fav m=13 tau=2 (13, 0.8, 0.9)
+    TRAIN n=  355 win=0.854 EV/$=-0.0309 CI95=[-0.0688,+0.0064] PnL=$   -11.0 maxDD=$  18.0 P(EV<=0)=0.938
+    TEST  n=  214 win=0.841 EV/$=-0.0485 CI95=[-0.1094,+0.0070] PnL=$   -10.4 maxDD=$  12.6 P(EV<=0)=0.956
+  fav m=13 tau=2 (13, 0.9, 0.95)
+    TRAIN n=  344 win=0.927 EV/$=-0.0294 CI95=[-0.0576,-0.0048] PnL=$   -10.1 maxDD=$  11.0 P(EV<=0)=0.993
+    TEST  n=  190 win=0.942 EV/$=-0.0144 CI95=[-0.0524,+0.0183] PnL=$    -2.7 maxDD=$   3.9 P(EV<=0)=0.802
+  fav m=13 tau=2 (13, 0.95, 0.98)
+    TRAIN n=  420 win=0.969 EV/$=-0.0277 CI95=[-0.0427,-0.0141] PnL=$   -11.7 maxDD=$  11.8 P(EV<=0)=1.000
+    TEST  n=  241 win=0.979 EV/$=-0.0177 CI95=[-0.0326,-0.0025] PnL=$    -4.3 maxDD=$   4.5 P(EV<=0)=0.996
+  fav m=13 tau=2 (13, 0.98, 1.01)
+    TRAIN n= 1608 win=0.997 EV/$=-0.0211 CI95=[-0.0237,-0.0187] PnL=$   -33.9 maxDD=$  33.9 P(EV<=0)=1.000
+    TEST  n= 1156 win=0.996 EV/$=-0.0224 CI95=[-0.0262,-0.0191] PnL=$   -25.9 maxDD=$  25.9 P(EV<=0)=1.000
+  fav m=14 tau=1 (14, 0.5, 0.6)
+    TRAIN n=   86 win=0.570 EV/$=-0.0087 CI95=[-0.2107,+0.1625] PnL=$    -0.8 maxDD=$   8.9 P(EV<=0)=0.535
+    TEST  n=   43 win=0.488 EV/$=-0.1332 CI95=[-0.3887,+0.1182] PnL=$    -5.7 maxDD=$  10.0 P(EV<=0)=0.849
+  fav m=14 tau=1 (14, 0.6, 0.7)
+    TRAIN n=   89 win=0.674 EV/$=-0.0033 CI95=[-0.1099,+0.1214] PnL=$    -0.3 maxDD=$   5.7 P(EV<=0)=0.523
+    TEST  n=   45 win=0.578 EV/$=-0.1493 CI95=[-0.3889,+0.0986] PnL=$    -6.7 maxDD=$   8.1 P(EV<=0)=0.891
+  fav m=14 tau=1 (14, 0.7, 0.8)
+    TRAIN n=  108 win=0.796 EV/$=+0.0259 CI95=[-0.0732,+0.1215] PnL=$    +2.8 maxDD=$   4.4 P(EV<=0)=0.316
+    TEST  n=   56 win=0.714 EV/$=-0.0826 CI95=[-0.1952,+0.0328] PnL=$    -4.6 maxDD=$   6.5 P(EV<=0)=0.923
+  fav m=14 tau=1 (14, 0.8, 0.9)
+    TRAIN n=  210 win=0.914 EV/$=+0.0362 CI95=[-0.0092,+0.0815] PnL=$    +7.6 maxDD=$   5.1 P(EV<=0)=0.059
+    TEST  n=  114 win=0.851 EV/$=-0.0377 CI95=[-0.1120,+0.0328] PnL=$    -4.3 maxDD=$   8.2 P(EV<=0)=0.839
+  fav m=14 tau=1 (14, 0.9, 0.95)
+    TRAIN n=  162 win=0.938 EV/$=-0.0174 CI95=[-0.0611,+0.0216] PnL=$    -2.8 maxDD=$   4.2 P(EV<=0)=0.769
+    TEST  n=  135 win=0.948 EV/$=-0.0067 CI95=[-0.0528,+0.0288] PnL=$    -0.9 maxDD=$   3.6 P(EV<=0)=0.621
+  fav m=14 tau=1 (14, 0.95, 0.98)
+    TRAIN n=  227 win=0.974 EV/$=-0.0221 CI95=[-0.0430,-0.0043] PnL=$    -5.0 maxDD=$   5.3 P(EV<=0)=0.992
+    TEST  n=  119 win=0.966 EV/$=-0.0303 CI95=[-0.0609,-0.0042] PnL=$    -3.6 maxDD=$   3.9 P(EV<=0)=0.988
+  fav m=14 tau=1 (14, 0.98, 1.01)
+    TRAIN n= 2556 win=1.000 EV/$=-0.0184 CI95=[-0.0184,-0.0184] PnL=$   -47.1 maxDD=$  47.1 P(EV<=0)=1.000
+    TEST  n= 1777 win=0.998 EV/$=-0.0201 CI95=[-0.0219,-0.0185] PnL=$   -35.7 maxDD=$  35.7 P(EV<=0)=1.000
+
+##### LATE FAVORITE + MODEL CONFIRM (model P(side) - break-even > margin): 85 configs with n>=86 on train (ranked by train t-stat)
+  params=(12, 0.8, 0.9, 0.0)
+    TRAIN n=  107 win=0.888 EV/$=+0.0093 CI95=[-0.0537,+0.0671] PnL=$    +1.0 maxDD=$   3.8 P(EV<=0)=0.385
+    TEST  n=   35 win=0.857 EV/$=-0.0279 CI95=[-0.1825,+0.1078] PnL=$    -1.0 maxDD=$   2.6 P(EV<=0)=0.634
+  params=(12, 0.8, 0.97, 0.02)
+    TRAIN n=  109 win=0.899 EV/$=+0.0017 CI95=[-0.0761,+0.0651] PnL=$    +0.2 maxDD=$   3.8 P(EV<=0)=0.465
+    TEST  n=   45 win=0.911 EV/$=-0.0068 CI95=[-0.1355,+0.0884] PnL=$    -0.3 maxDD=$   2.0 P(EV<=0)=0.505
+  params=(12, 0.8, 1.01, 0.02)
+    TRAIN n=  109 win=0.899 EV/$=+0.0017 CI95=[-0.0761,+0.0651] PnL=$    +0.2 maxDD=$   3.8 P(EV<=0)=0.465
+    TEST  n=   45 win=0.911 EV/$=-0.0068 CI95=[-0.1355,+0.0884] PnL=$    -0.3 maxDD=$   2.0 P(EV<=0)=0.505
+
+##### MOMENTUM/REVERSION of BTC since window start, at market price: 130 configs with n>=86 on train (ranked by train t-stat)
+  params=(3, 2.0, False)
+    TRAIN n=  400 win=0.882 EV/$=+0.0207 CI95=[-0.0120,+0.0523] PnL=$    +8.3 maxDD=$   5.5 P(EV<=0)=0.110
+    TEST  n=  244 win=0.852 EV/$=-0.0226 CI95=[-0.0731,+0.0220] PnL=$    -5.5 maxDD=$   8.6 P(EV<=0)=0.822
+  params=(1, 2.0, False)
+    TRAIN n=  411 win=0.771 EV/$=+0.0194 CI95=[-0.0401,+0.0759] PnL=$    +8.0 maxDD=$  12.5 P(EV<=0)=0.263
+    TEST  n=  249 win=0.703 EV/$=-0.0706 CI95=[-0.1430,+0.0074] PnL=$   -17.6 maxDD=$  18.2 P(EV<=0)=0.964
+  params=(1, 1.5, False)
+    TRAIN n=  699 win=0.735 EV/$=+0.0054 CI95=[-0.0471,+0.0581] PnL=$    +3.8 maxDD=$  14.1 P(EV<=0)=0.425
+    TEST  n=  451 win=0.678 EV/$=-0.0675 CI95=[-0.1208,-0.0113] PnL=$   -30.5 maxDD=$  32.0 P(EV<=0)=0.991
+
+##### OPEN: previous-window direction, bet at window open: 10 configs with n>=86 on train (ranked by train t-stat)
+  params=(1.0, True)
+    TRAIN n=  965 win=0.514 EV/$=-0.0189 CI95=[-0.0919,+0.0493] PnL=$   -18.2 maxDD=$  48.0 P(EV<=0)=0.715
+    TEST  n=  618 win=0.521 EV/$=-0.0151 CI95=[-0.0985,+0.0753] PnL=$    -9.3 maxDD=$  33.0 P(EV<=0)=0.638
+  params=(1.5, True)
+    TRAIN n=  423 win=0.508 EV/$=-0.0306 CI95=[-0.1287,+0.0682] PnL=$   -13.0 maxDD=$  37.2 P(EV<=0)=0.733
+    TEST  n=  245 win=0.469 EV/$=-0.1165 CI95=[-0.2523,+0.0137] PnL=$   -28.5 maxDD=$  39.7 P(EV<=0)=0.960
+  params=(0.5, True)
+    TRAIN n= 1881 win=0.521 EV/$=-0.0146 CI95=[-0.0664,+0.0373] PnL=$   -27.5 maxDD=$  46.0 P(EV<=0)=0.726
+    TEST  n= 1246 win=0.514 EV/$=-0.0255 CI95=[-0.0713,+0.0209] PnL=$   -31.8 maxDD=$  40.2 P(EV<=0)=0.857
+  open (0.0, False)
+    TRAIN n= 3329 win=0.494 EV/$=-0.0534 CI95=[-0.0866,-0.0185] PnL=$  -177.7 maxDD=$ 182.0 P(EV<=0)=0.998
+    TEST  n= 2201 win=0.485 EV/$=-0.0728 CI95=[-0.1073,-0.0361] PnL=$  -160.3 maxDD=$ 169.6 P(EV<=0)=1.000
+  open (0.0, True)
+    TRAIN n= 3329 win=0.506 EV/$=-0.0416 CI95=[-0.0781,-0.0082] PnL=$  -138.6 maxDD=$ 167.8 P(EV<=0)=0.990
+    TEST  n= 2201 win=0.515 EV/$=-0.0255 CI95=[-0.0578,+0.0058] PnL=$   -56.2 maxDD=$  71.1 P(EV<=0)=0.941
+  open (1.0, False)
+    TRAIN n=  965 win=0.486 EV/$=-0.0696 CI95=[-0.1381,+0.0035] PnL=$   -67.1 maxDD=$  71.0 P(EV<=0)=0.972
+    TEST  n=  618 win=0.479 EV/$=-0.0879 CI95=[-0.1809,-0.0012] PnL=$   -54.3 maxDD=$  69.2 P(EV<=0)=0.976
+  open (1.0, True)
+    TRAIN n=  965 win=0.514 EV/$=-0.0189 CI95=[-0.0919,+0.0493] PnL=$   -18.2 maxDD=$  48.0 P(EV<=0)=0.715
+    TEST  n=  618 win=0.521 EV/$=-0.0151 CI95=[-0.0985,+0.0753] PnL=$    -9.3 maxDD=$  33.0 P(EV<=0)=0.638
+
+##### CASH-OUT rules vs holding (same entries; one decision per minute after entry)
+  entries: all windows, buy favorite at minute 3
+    hold                             TRAIN EV=-0.0286 win=0.677 n=3368 | TEST EV=-0.0457 CI=[-0.0780,-0.0120] win=0.669 n=2241 mdd=117.6
+    TP +0.05                         TRAIN EV=-0.0730 win=0.804 n=3368 | TEST EV=-0.0656 CI=[-0.0846,-0.0453] win=0.818 n=2241 mdd=150.3
+    TP +0.10                         TRAIN EV=-0.0692 win=0.804 n=3368 | TEST EV=-0.0638 CI=[-0.0850,-0.0405] win=0.811 n=2241 mdd=146.4
+    TP +0.20                         TRAIN EV=-0.0590 win=0.735 n=3368 | TEST EV=-0.0618 CI=[-0.0885,-0.0330] win=0.736 n=2241 mdd=141.4
+    SL -0.10                         TRAIN EV=-0.0474 win=0.416 n=3368 | TEST EV=-0.0593 CI=[-0.0770,-0.0407] win=0.402 n=2241 mdd=133.6
+    SL -0.20                         TRAIN EV=-0.0483 win=0.513 n=3368 | TEST EV=-0.0486 CI=[-0.0738,-0.0217] win=0.517 n=2241 mdd=115.3
+    SL -0.30                         TRAIN EV=-0.0421 win=0.580 n=3368 | TEST EV=-0.0538 CI=[-0.0804,-0.0278] win=0.576 n=2241 mdd=127.4
+    TP+0.1/SL-0.2                    TRAIN EV=-0.0800 win=0.659 n=3368 | TEST EV=-0.0682 CI=[-0.0845,-0.0512] win=0.676 n=2241 mdd=154.3
+    TP+0.05/SL-0.3                   TRAIN EV=-0.0770 win=0.736 n=3368 | TEST EV=-0.0685 CI=[-0.0832,-0.0532] win=0.755 n=2241 mdd=154.6
+    sell if bid_net - model > 0.00   TRAIN EV=-0.0720 win=0.460 n=3368 | TEST EV=-0.0619 CI=[-0.0755,-0.0489] win=0.468 n=2241 mdd=139.9
+    sell if bid_net - model > 0.03   TRAIN EV=-0.0675 win=0.524 n=3368 | TEST EV=-0.0504 CI=[-0.0694,-0.0323] win=0.543 n=2241 mdd=116.8
+    sell if bid_net - model > 0.06   TRAIN EV=-0.0587 win=0.590 n=3368 | TEST EV=-0.0445 CI=[-0.0673,-0.0208] win=0.603 n=2241 mdd=106.1
+    sell if bid_net - model > 0.10   TRAIN EV=-0.0550 win=0.636 n=3368 | TEST EV=-0.0474 CI=[-0.0736,-0.0188] win=0.635 n=2241 mdd=113.2
+    sell if price >= 0.95            TRAIN EV=-0.0607 win=0.673 n=3368 | TEST EV=-0.0734 CI=[-0.1039,-0.0404] win=0.672 n=2241 mdd=171.2
+  entries: all windows, buy favorite at minute 7
+    hold                             TRAIN EV=-0.0279 win=0.735 n=3299 | TEST EV=-0.0680 CI=[-0.0868,-0.0463] win=0.709 n=2127 mdd=151.1
+    TP +0.05                         TRAIN EV=-0.0648 win=0.769 n=3299 | TEST EV=-0.0812 CI=[-0.1002,-0.0621] win=0.750 n=2127 mdd=173.5
+    TP +0.10                         TRAIN EV=-0.0593 win=0.812 n=3299 | TEST EV=-0.0807 CI=[-0.0962,-0.0636] win=0.792 n=2127 mdd=171.6
+    TP +0.20                         TRAIN EV=-0.0437 win=0.769 n=3299 | TEST EV=-0.0758 CI=[-0.0946,-0.0552] win=0.745 n=2127 mdd=164.6
+    SL -0.10                         TRAIN EV=-0.0337 win=0.535 n=3299 | TEST EV=-0.0506 CI=[-0.0663,-0.0322] win=0.524 n=2127 mdd=111.9
+    SL -0.20                         TRAIN EV=-0.0270 win=0.627 n=3299 | TEST EV=-0.0553 CI=[-0.0704,-0.0385] win=0.599 n=2127 mdd=123.5
+    SL -0.30                         TRAIN EV=-0.0281 win=0.672 n=3299 | TEST EV=-0.0623 CI=[-0.0783,-0.0450] win=0.640 n=2127 mdd=140.2
+    TP+0.1/SL-0.2                    TRAIN EV=-0.0595 win=0.711 n=3299 | TEST EV=-0.0693 CI=[-0.0804,-0.0574] win=0.691 n=2127 mdd=148.0
+    TP+0.05/SL-0.3                   TRAIN EV=-0.0687 win=0.714 n=3299 | TEST EV=-0.0758 CI=[-0.0910,-0.0595] win=0.699 n=2127 mdd=162.3
+    sell if bid_net - model > 0.00   TRAIN EV=-0.0590 win=0.503 n=3299 | TEST EV=-0.0594 CI=[-0.0720,-0.0466] win=0.481 n=2127 mdd=126.9
+    sell if bid_net - model > 0.03   TRAIN EV=-0.0530 win=0.568 n=3299 | TEST EV=-0.0542 CI=[-0.0707,-0.0376] win=0.546 n=2127 mdd=117.4
+    sell if bid_net - model > 0.06   TRAIN EV=-0.0463 win=0.623 n=3299 | TEST EV=-0.0624 CI=[-0.0809,-0.0424] win=0.598 n=2127 mdd=136.6
+    sell if bid_net - model > 0.10   TRAIN EV=-0.0422 win=0.675 n=3299 | TEST EV=-0.0709 CI=[-0.0881,-0.0511] win=0.665 n=2127 mdd=154.2
+    sell if price >= 0.95            TRAIN EV=-0.0597 win=0.615 n=3299 | TEST EV=-0.0947 CI=[-0.1132,-0.0756] win=0.591 n=2127 mdd=203.8
+  entries: edge>0.05 entries (vol240, m1-end)
+    hold                             TRAIN EV=-0.1217 win=0.400 n=3009 | TEST EV=-0.0223 CI=[-0.0703,+0.0266] win=0.402 n=2013 mdd=107.2
+    TP +0.05                         TRAIN EV=-0.1664 win=0.631 n=3009 | TEST EV=-0.1241 CI=[-0.1545,-0.0919] win=0.653 n=2013 mdd=251.9
+    TP +0.10                         TRAIN EV=-0.1668 win=0.602 n=3009 | TEST EV=-0.1162 CI=[-0.1544,-0.0798] win=0.619 n=2013 mdd=237.5
+    TP +0.20                         TRAIN EV=-0.1708 win=0.516 n=3009 | TEST EV=-0.0783 CI=[-0.1191,-0.0349] win=0.531 n=2013 mdd=164.4
+    SL -0.10                         TRAIN EV=-0.1318 win=0.253 n=3009 | TEST EV=-0.0575 CI=[-0.1005,-0.0122] win=0.269 n=2013 mdd=130.7
+    SL -0.20                         TRAIN EV=-0.1210 win=0.327 n=3009 | TEST EV=-0.0259 CI=[-0.0771,+0.0230] win=0.342 n=2013 mdd=108.6
+    SL -0.30                         TRAIN EV=-0.1234 win=0.364 n=3009 | TEST EV=-0.0302 CI=[-0.0768,+0.0192] win=0.371 n=2013 mdd=106.1
+    TP+0.1/SL-0.2                    TRAIN EV=-0.1625 win=0.532 n=3009 | TEST EV=-0.1145 CI=[-0.1495,-0.0801] win=0.562 n=2013 mdd=232.8
+    TP+0.05/SL-0.3                   TRAIN EV=-0.1627 win=0.609 n=3009 | TEST EV=-0.1239 CI=[-0.1526,-0.0931] win=0.630 n=2013 mdd=250.8
+    sell if bid_net - model > 0.00   TRAIN EV=-0.1545 win=0.438 n=3009 | TEST EV=-0.0637 CI=[-0.0951,-0.0320] win=0.464 n=2013 mdd=138.4
+    sell if bid_net - model > 0.03   TRAIN EV=-0.1543 win=0.432 n=3009 | TEST EV=-0.0599 CI=[-0.0936,-0.0215] win=0.456 n=2013 mdd=132.8
+    sell if bid_net - model > 0.06   TRAIN EV=-0.1493 win=0.428 n=3009 | TEST EV=-0.0549 CI=[-0.0997,-0.0036] win=0.449 n=2013 mdd=115.0
+    sell if bid_net - model > 0.10   TRAIN EV=-0.1427 win=0.418 n=3009 | TEST EV=-0.0536 CI=[-0.0933,-0.0091] win=0.430 n=2013 mdd=118.3
+    sell if price >= 0.95            TRAIN EV=-0.1430 win=0.405 n=3009 | TEST EV=-0.0462 CI=[-0.0915,+0.0003] win=0.407 n=2013 mdd=120.0
+  entries: favorite 0.6-0.8 at minute 11
+    hold                             TRAIN EV=-0.0661 win=0.681 n=854 | TEST EV=-0.0710 CI=[-0.1244,-0.0144] win=0.678 n=494 mdd=45.0
+    TP +0.05                         TRAIN EV=-0.1023 win=0.765 n=854 | TEST EV=-0.0861 CI=[-0.1349,-0.0413] win=0.777 n=494 mdd=44.9
+    TP +0.10                         TRAIN EV=-0.1132 win=0.737 n=854 | TEST EV=-0.0912 CI=[-0.1444,-0.0424] win=0.751 n=494 mdd=48.4
+    TP +0.20                         TRAIN EV=-0.0973 win=0.701 n=854 | TEST EV=-0.0962 CI=[-0.1518,-0.0408] win=0.704 n=494 mdd=54.0
+    SL -0.10                         TRAIN EV=-0.0492 win=0.518 n=854 | TEST EV=-0.0495 CI=[-0.0867,-0.0119] win=0.526 n=494 mdd=29.9
+    SL -0.20                         TRAIN EV=-0.0539 win=0.584 n=854 | TEST EV=-0.0690 CI=[-0.1119,-0.0241] win=0.577 n=494 mdd=38.9
+    SL -0.30                         TRAIN EV=-0.0517 win=0.624 n=854 | TEST EV=-0.0744 CI=[-0.1219,-0.0211] win=0.615 n=494 mdd=45.2
+    TP+0.1/SL-0.2                    TRAIN EV=-0.0943 win=0.648 n=854 | TEST EV=-0.0886 CI=[-0.1335,-0.0446] win=0.654 n=494 mdd=45.5
+    TP+0.05/SL-0.3                   TRAIN EV=-0.0893 win=0.715 n=854 | TEST EV=-0.0859 CI=[-0.1283,-0.0454] win=0.723 n=494 mdd=44.8
+    sell if bid_net - model > 0.00   TRAIN EV=-0.0870 win=0.571 n=854 | TEST EV=-0.0793 CI=[-0.1271,-0.0352] win=0.583 n=494 mdd=43.1
+    sell if bid_net - model > 0.03   TRAIN EV=-0.0866 win=0.597 n=854 | TEST EV=-0.0835 CI=[-0.1359,-0.0352] win=0.597 n=494 mdd=42.9
+    sell if bid_net - model > 0.06   TRAIN EV=-0.0816 win=0.628 n=854 | TEST EV=-0.0921 CI=[-0.1462,-0.0417] win=0.601 n=494 mdd=47.7
+    sell if bid_net - model > 0.10   TRAIN EV=-0.0826 win=0.658 n=854 | TEST EV=-0.0888 CI=[-0.1453,-0.0373] win=0.638 n=494 mdd=47.5
+    sell if price >= 0.95            TRAIN EV=-0.0902 win=0.689 n=854 | TEST EV=-0.0900 CI=[-0.1445,-0.0333] win=0.690 n=494 mdd=51.6
