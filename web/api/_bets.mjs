@@ -20,7 +20,11 @@
 import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
 import { predictionsTopUpKey } from "./_send.mjs";
 import { solanaRpc } from "./_solana.mjs";
-import { compileTransaction, ed25519Signer, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
+import crypto from "node:crypto";
+
+import { ed25519 } from "@noble/curves/ed25519";
+
+import { base58, compileTransaction, ed25519Signer, fromBase58, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
 import { redisStore } from "./_store.mjs";
 
 /// A bet needs about 0.0075 SOL free while it is open (deposits that come back) and a first
@@ -77,6 +81,57 @@ export async function sponsor({ store, rpc, signer, owner, sleep = (ms) => new P
     instructions: [{ programId: SYSTEM, data, keys: [{ pubkey: signer.address, isSigner: true, isWritable: true }, { pubkey: owner, isSigner: false, isWritable: true }] }],
   });
   const signature = await rpc("sendTransaction", [signTransaction(transfer, signer).toString("base64"), { encoding: "base64", preflightCommitment: "confirmed" }]);
+  for (let i = 0; i < 16; i += 1) {
+    await sleep(750);
+    const seen = (await rpc("getSignatureStatuses", [[signature]]))?.value?.[0];
+    if (seen?.err) return false;
+    if (seen?.confirmationStatus === "confirmed" || seen?.confirmationStatus === "finalized") return true;
+  }
+  return false;
+}
+
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const ASSOCIATED = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const Point = ed25519.ExtendedPoint ?? ed25519.Point;
+const onCurve = (bytes) => { try { Point.fromHex(bytes); return true; } catch { return false; } };
+
+/// A program-derived address: the first bump, counting down from 255, whose hash is off the curve.
+export function programAddress(seeds, program) {
+  for (let bump = 255; bump >= 0; bump -= 1) {
+    const hash = crypto.createHash("sha256").update(Buffer.concat([...seeds, Buffer.from([bump]), fromBase58(program), Buffer.from("ProgramDerivedAddress")])).digest();
+    if (!onCurve(hash)) return base58(hash);
+  }
+  throw new Error("no program address");
+}
+
+/// Where an owner's USDC lives on Solana: its associated token account.
+export const usdcAccount = (owner) => programAddress([fromBase58(owner), fromBase58(TOKEN), fromBase58(USDC)], ASSOCIATED);
+
+/// A first top-up to a Solana address with no USDC account would pay Relay to open one (about
+/// $0.15, 1.6 to 3% of a small top-up, and over Desk's limit), so Desk's sponsor opens it
+/// first. Once per funding Desk wallet. Returns whether the account is there afterwards.
+export async function openUsdcAccount({ store, rpc, signer, owner, funder, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const account = usdcAccount(owner);
+  const existing = await rpc("getAccountInfo", [account, { encoding: "base64", commitment: "confirmed" }]);
+  if (existing?.value) return true;
+  if (!store || !signer) return false;
+  if (!(await store.set(`predictions:account-by:${String(funder).toLowerCase()}`, owner, { nx: true }))) return false;
+  const latest = await rpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+  const open = compileTransaction({
+    payer: signer.address, blockhash: latest.value.blockhash,
+    instructions: [{
+      programId: ASSOCIATED, data: Buffer.from([1]),
+      keys: [
+        { pubkey: signer.address, isSigner: true, isWritable: true },
+        { pubkey: account, isSigner: false, isWritable: true },
+        { pubkey: owner, isSigner: false, isWritable: false },
+        { pubkey: USDC, isSigner: false, isWritable: false },
+        { pubkey: SYSTEM, isSigner: false, isWritable: false },
+        { pubkey: TOKEN, isSigner: false, isWritable: false },
+      ],
+    }],
+  });
+  const signature = await rpc("sendTransaction", [signTransaction(open, signer).toString("base64"), { encoding: "base64", preflightCommitment: "confirmed" }]);
   for (let i = 0; i < 16; i += 1) {
     await sleep(750);
     const seen = (await rpc("getSignatureStatuses", [[signature]]))?.value?.[0];

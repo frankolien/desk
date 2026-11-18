@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, order, overview, sponsor } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount } from "../api/_bets.mjs";
 import { predictionsTopUpKey } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
@@ -235,4 +235,28 @@ test("the overview sets a funded new side up itself and stops asking for a setup
   assert.equal(stuck.body.balance.fuelled, false, "a transfer that failed on chain doesn't count");
   const unsponsored = await overview({ fetchImpl: jupiter({ sol: 0, usdc: 6.59 }).fetchImpl, owner: OWNER, store, rpc, signer: null });
   assert.equal(unsponsored.body.fuel, FUEL_USD, "without a sponsor the person still pays it");
+});
+
+test("a USDC account address is derived the way Solana does it", () => {
+  assert.equal(usdcAccount(OWNER), "28yhcK1qHVybaRhEXX4DQYMFvgkdvWsA6FKacq9RPxCa", "the test wallet's real USDC account");
+});
+
+test("Desk opens a new recipient's USDC account before its first top-up, once per Desk wallet", async () => {
+  const signer = sponsorKey();
+  const store = memoryStore();
+  const opened = new Set();
+  const sent = [];
+  const rpc = async (method, params) => {
+    if (method === "getAccountInfo") return { value: opened.has(params[0]) ? { lamports: 2039280 } : null };
+    if (method === "getLatestBlockhash") return { value: { blockhash: BLOCKHASH } };
+    if (method === "sendTransaction") { sent.push(Buffer.from(params[0], "base64")); opened.add(usdcAccount(MAKER)); return "sig"; }
+    if (method === "getSignatureStatuses") return { value: [{ confirmationStatus: "confirmed" }] };
+    throw new Error(method);
+  };
+  assert.equal(await openUsdcAccount({ store, rpc, signer, owner: MAKER, funder: DESK_WALLET, sleep: quick }), true);
+  const seen = inspectTransaction(sent[0]);
+  assert.deepEqual([seen.signers, seen.programs], [[signer.address], ["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"]]);
+  assert.equal(await openUsdcAccount({ store, rpc, signer, owner: MAKER, funder: DESK_WALLET, sleep: quick }), true, "already open: nothing sent");
+  assert.equal(await openUsdcAccount({ store, rpc, signer, owner: OWNER, funder: DESK_WALLET, sleep: quick }), false, "one per Desk wallet");
+  assert.equal(sent.length, 1);
 });

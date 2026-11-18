@@ -2,6 +2,8 @@ import { encodeAbiParameters, encodeFunctionData } from "viem";
 import { chainName, isBuyable, rpcEndpoint } from "./_chains.mjs";
 import { depositActivity, depositAddress } from "./_deposit.mjs";
 import { AUSD as SEND_AUSD, prepare as prepareSend, status as sendStatus, submit as submitSend } from "./_send.mjs";
+import { openUsdcAccount, sponsorSigner } from "./_bets.mjs";
+import { isSolanaAddress, solanaRpc } from "./_solana.mjs";
 import { redisStore } from "./_store.mjs";
 import { baseUnits, readableUnits, resolveDecimals } from "./swap-quote.mjs";
 
@@ -357,7 +359,21 @@ async function sendViews(fetchImpl, store, req, res) {
     if (!/^0x[0-9a-f]{64}$/i.test(String(hex))) throw new Error("nonce");
     return BigInt(hex).toString();
   };
-  const out = await prepareSend({ store, fetchImpl, nonces, user: String(req.query.user ?? ""), to: String(req.query.to ?? ""), chainId: req.query.chainId, amount: String(req.query.amount ?? "") });
+  const user = String(req.query.user ?? ""), to = String(req.query.to ?? "");
+  // A Solana recipient without a USDC account would make Relay charge for opening one; Desk
+  // opens it first, for a wallet that holds what it is sending, once per wallet.
+  if (isSolanaAddress(to) && /^0x[a-fA-F0-9]{40}$/.test(user) && Number(req.query.amount) >= 5) {
+    const signer = sponsorSigner();
+    if (signer) {
+      try {
+        const held = await rpc(fetchImpl, String(MONAD), "eth_call", [{ to: SEND_AUSD, data: "0x70a08231" + word(user) }, "latest"]);
+        if (BigInt(held) >= BigInt(Math.round(Number(req.query.amount) * 1e6))) {
+          await openUsdcAccount({ store, rpc: solanaRpc(undefined, fetchImpl), signer, owner: to, funder: user });
+        }
+      } catch { /* the quote below still works, at Relay's price for opening the account */ }
+    }
+  }
+  const out = await prepareSend({ store, fetchImpl, nonces, user, to, chainId: req.query.chainId, amount: String(req.query.amount ?? "") });
   return res.status(out.status).json(out.body);
 }
 
