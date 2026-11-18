@@ -357,6 +357,14 @@ struct PredictionsTopUpSheet: View {
         .interactiveDismissDisabled(progress != nil)
         .onAppear(perform: choose)
         .onChange(of: source) { fit() }
+        .onChange(of: available) { if progress == nil { fit() } }
+        // The wallet figure the app holds can be minutes old (money sent in from elsewhere
+        // never told it), so the sheet asks for fresh balances every time it opens.
+        .task {
+            await app.refreshBalances()
+            await account.refresh()
+            choose()
+        }
     }
 
     private var buttonTitle: String {
