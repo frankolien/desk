@@ -232,7 +232,7 @@ struct UpDownScreen: View {
         }
         .sheet(isPresented: $showsTopUp) {
             PredictionsTopUpSheet(app: app)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showsCashOut) {
@@ -243,6 +243,7 @@ struct UpDownScreen: View {
         #if DEBUG
         .task {
             if ProcessInfo.processInfo.arguments.contains("-updown-cashout") { showsCashOut = true }
+            if ProcessInfo.processInfo.arguments.contains("-updown-topup") { showsTopUp = true }
         }
         #endif
         #if DEBUG

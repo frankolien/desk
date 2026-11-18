@@ -112,7 +112,7 @@ struct UpDownTicketSheet: View {
         }
         .sheet(isPresented: $showsTopUp) {
             PredictionsTopUpSheet(app: app)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -269,26 +269,52 @@ struct BetRow: View {
     }
 }
 
-/// Moves AUSD from the wallet into the predictions balance, so bets place without waiting.
+/// Moves AUSD into the predictions balance, from the wallet or from trading, so bets place
+/// without waiting. Trading money comes out of Perpl into the wallet first, which is its own
+/// Face ID and needs a little MON, the same as moving it anywhere else.
 struct PredictionsTopUpSheet: View {
     let app: AppModel
-    @State private var amount: Double = 25
+    @State private var source: AppModel.WithdrawalSource = .wallet
+    /// Nil means all of it.
+    @State private var amount: Double? = 25
     @State private var progress: String?
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
+    static let presets: [Double] = [10, 25, 50]
+
     private var account: PredictionsAccount { .shared }
     private var wallet: Money { app.walletAUSD.value ?? .zero }
-    private var requested: Money? { Money(text: String(Int(amount))) }
-    private var tooMuch: Bool { requested.map { $0 > wallet } ?? true }
+    private var trading: Money { app.collateral.value ?? .zero }
+    private var available: Money { source == .wallet ? wallet : trading }
+    private var requested: Money? {
+        guard let amount else { return available.raw > 0 ? available : nil }
+        return Money(text: String(Int(amount)))
+    }
+    private var tooMuch: Bool { requested.map { $0 > available } ?? true }
+    /// Perpl's withdrawal is an ordinary Monad transaction, paid in MON.
+    private var lacksGas: Bool { source == .trading && (app.walletMON.value?.raw ?? .max) < 20_000_000_000_000_000 }
     private var firstTime: Bool { account.overview?.balance.fuelled == false }
 
     var body: some View {
         NavigationStack {
             Form {
+                if !trading.isZero {
+                    Section("From") {
+                        Picker("From", selection: $source) {
+                            Text("Wallet · \(wallet.display())").tag(AppModel.WithdrawalSource.wallet)
+                            Text("Trading · \(trading.display())").tag(AppModel.WithdrawalSource.trading)
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .disabled(progress != nil)
+                    }
+                }
                 Section("Amount") {
                     Picker("Amount", selection: $amount) {
-                        ForEach([10.0, 25, 50, 100], id: \.self) { Text("\(Int($0)) AUSD").tag($0) }
+                        ForEach(Self.presets, id: \.self) { Text("\(Int($0))").tag(Optional($0)) }
+                        Text("All \(available.display())").tag(Double?.none)
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
@@ -296,15 +322,13 @@ struct PredictionsTopUpSheet: View {
                     .disabled(progress != nil)
                 }
                 Section {
-                    LabeledContent("Wallet", value: "\(wallet.display()) AUSD")
+                    if trading.isZero { LabeledContent("Wallet", value: "\(wallet.display()) AUSD") }
                     LabeledContent("Predictions balance", value: String(format: "%.2f AUSD", account.dollars))
                 } footer: {
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
-                    } else if firstTime, let fuel = account.overview?.fuel {
-                        Text(String(format: "Arrives in about 10 seconds. Desk pays the network fee. Your first bet uses %.2f AUSD of this once, to set the balance up.", fuel))
                     } else {
-                        Text("Arrives in about 10 seconds. Desk pays the network fee.")
+                        Text(footer)
                     }
                 }
             }
@@ -318,32 +342,71 @@ struct PredictionsTopUpSheet: View {
                 Button(action: add) {
                     HStack(spacing: 8) {
                         if progress != nil { ProgressView().controlSize(.small) }
-                        Text(progress ?? (tooMuch ? "Not enough AUSD in your wallet" : "Add \(Int(amount)) AUSD"))
+                        Text(progress ?? buttonTitle)
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .deskProminentButton()
                 .controlSize(.large)
-                .disabled(progress != nil || tooMuch || !account.isOn)
+                .disabled(progress != nil || tooMuch || lacksGas || !account.isOn)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
             }
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(progress != nil)
+        .onAppear(perform: choose)
+        .onChange(of: source) { fit() }
+    }
+
+    private var buttonTitle: String {
+        if lacksGas { return "Moving trading money needs a little MON" }
+        if tooMuch { return available.isZero ? "Nothing to add from \(source == .wallet ? "your wallet" : "trading")" : "More than you have in \(source == .wallet ? "your wallet" : "trading")" }
+        return "Add \(requested?.display() ?? "") AUSD"
+    }
+
+    private var footer: String {
+        var text = source == .trading
+            ? "Comes out of trading into your wallet first (one Face ID), then on to predictions (another). About 20 seconds."
+            : "Arrives in about 10 seconds. Desk pays the network fee."
+        if firstTime, let fuel = account.overview?.fuel {
+            text += String(format: " Your first bet uses %.2f AUSD of this once, to set the balance up.", fuel)
+        }
+        return text
+    }
+
+    /// Start where the money is, on an amount that's actually there.
+    private func choose() {
+        if wallet.isZero, !trading.isZero { source = .trading }
+        fit()
+    }
+
+    private func fit() {
+        if let amount, let money = Money(text: String(Int(amount))), money <= available { return }
+        amount = Self.presets.last { Money(text: String(Int($0))).map { $0 <= available } ?? false } ?? nil
     }
 
     private func add() {
         guard let requested else { return }
-        progress = "Checking the route…"
         problem = nil
         Task {
+            if source == .trading {
+                progress = "Confirm with Face ID"
+                await app.withdraw(requested, from: .trading, to: nil)
+                if case .failed(let sentence) = app.withdrawal {
+                    problem = sentence
+                    progress = nil
+                    return
+                }
+                app.clearWithdrawal()
+            }
             do {
                 try await account.add(requested, model: app) { progress = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
+                    .map { source == .trading ? $0 + " The money is in your wallet now." : $0 }
             }
             progress = nil
         }

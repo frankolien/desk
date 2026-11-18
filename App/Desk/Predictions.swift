@@ -242,7 +242,16 @@ final class PredictionsAccount {
     func add(_ amount: Money, model: AppModel, progress: @MainActor (String) -> Void) async throws {
         guard let owner, let wallet = model.address else { return }
         progress("Checking the route…")
-        let prepared = try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: ""))
+        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: "")) }
+        let prepared: AnyChainPrepared
+        do {
+            prepared = try await prepare()
+        } catch {
+            // Relay's quote for small amounts swings for a moment now and then (1.6% where
+            // 0.3% is usual), and Desk refuses anything over 1%. One fresh quote usually clears it.
+            try? await Task.sleep(for: .seconds(2))
+            prepared = try await prepare()
+        }
         guard prepared.amountRaw == String(amount.raw), prepared.recipient == owner, prepared.chainId == AnyChainSend.solana else {
             throw BetsAPI.Failure(sentence: "The route didn't match what was asked. Nothing was signed.", reason: "mismatch")
         }
