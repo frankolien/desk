@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, open, send, summarizePosition } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, open, protection, send, summarizePosition } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -73,4 +73,46 @@ test("sending needs a signed trade and a known action", async () => {
   assert.equal((await send({ fetchImpl, transaction: BUILT, action: "increase-position" })).body.signature, "sig123");
   assert.equal((await send({ fetchImpl, transaction: BUILT, action: "jlp-mint" })).status, 400);
   assert.equal((await send({ fetchImpl: async () => reply({ message: "blockhash expired" }, 400), transaction: BUILT, action: "decrease-position" })).body.reason, "rejected");
+});
+
+test("protection buys the window's other side: Down for a long, Up for a short, the next window near the end", async () => {
+  const asked = [];
+  const market = (side, title, buy) => ({ marketId: `POLY-77-${side}`, title, status: "open", pricing: { buyYesPriceUsd: String(buy * 1e6) } });
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (url.includes("gamma-api")) return reply([{ id: 55, markets: [{ id: 77 }] }]);
+    if (url.includes("crypto-price")) return reply({ openPrice: 62_500 });
+    if (url.includes("/events/POLY-55")) return reply({ eventId: "POLY-55", markets: [market(0, "Up", 0.52), market(1, "Down", 0.49)] });
+    return reply({}, 404);
+  };
+  const start = 1_795_043_700;
+  const long = await protection({ fetchImpl, market: "btc", side: "long", now: (start + 60) * 1000 });
+  assert.equal(long.status, 200);
+  assert.equal(long.body.label, "Down");
+  assert.equal(long.body.side, 1);
+  assert.equal(long.body.start, start);
+  assert.equal(long.body.priceToBeat, 62_500);
+  // $1 at 49c with Jupiter's 2% and Polymarket's 0.05-0.07 x p(1-p) a share.
+  assert.ok(long.body.pays > 1.9 && long.body.pays < 1.95, String(long.body.pays));
+  assert.equal(long.body.worth, true);
+  assert.ok(asked.some((u) => u.includes(`btc-updown-15m-${start}`)));
+
+  const late = await protection({ fetchImpl, market: "SOL", side: "short", now: (start + 700) * 1000 });
+  assert.equal(late.body.label, "Up");
+  assert.equal(late.body.start, start + 900, "under five minutes left: the next window");
+  assert.equal(late.body.priceToBeat, null, "a window not yet open has no price to beat");
+
+  assert.equal((await protection({ fetchImpl, market: "DOGE", side: "long" })).body.reason, "invalid");
+  assert.equal((await protection({ fetchImpl, market: "BTC", side: "up" })).body.reason, "invalid");
+});
+
+test("protection that pays back too little says so", async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes("gamma-api")) return reply([{ id: 55, markets: [{ id: 77 }] }]);
+    if (url.includes("crypto-price")) return reply({ openPrice: 62_500 });
+    return reply({ eventId: "POLY-55", markets: [{ marketId: "POLY-77-1", title: "Down", status: "open", pricing: { buyYesPriceUsd: "900000" } }] });
+  };
+  const dear = await protection({ fetchImpl, market: "BTC", side: "long", now: Date.parse("2026-11-19T12:01:00Z") });
+  assert.equal(dear.status, 200);
+  assert.equal(dear.body.worth, false);
 });

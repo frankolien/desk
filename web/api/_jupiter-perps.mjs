@@ -9,8 +9,12 @@
 ///   POST view=perp-open         { owner, market, side, usd, leverage } → a trade to sign
 ///   POST view=perp-close        { owner, position } → closing it whole, to sign
 ///   POST view=perp-send         { transaction, action } → sent
+///   GET  view=perp-protect&market=&side=   the Up or Down window that pays if the coin goes
+///                               against the trade, priced at what a stake would buy
 
-import { USDC, holdings } from "./_jupiter.mjs";
+import { JUPITER_FEE, polymarketRate, sharesFor } from "./_fairodds.mjs";
+import { MIN_USD, USDC, holdings, jupiterEvent, resolveSide } from "./_jupiter.mjs";
+import { protectionWindow } from "./_predictions.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
 
 export const PERPS = "https://perps-api.jup.ag/v1";
@@ -176,6 +180,32 @@ export async function send({ fetchImpl = fetch, transaction, action }) {
   }
 }
 
+/// Below this, a dollar of protection pays back too little to be worth selling to anyone.
+export const PROTECTION_FLOOR = 1.15;
+
+/// Protection for a trade: the opposite side of the coin's Up or Down window (Down for a long,
+/// Up for a short), at Jupiter's price with both fees in. `pays` is what each dollar staked
+/// returns if the coin ends the window against the trade.
+export async function protection({ fetchImpl = fetch, market, side, now = Date.now() }) {
+  const symbol = String(market ?? "").toUpperCase();
+  if (!MARKETS[symbol] || !["long", "short"].includes(side)) return refusal(400, "A market and a side are required.", "invalid");
+  const window = await protectionWindow({ fetchImpl, coin: symbol.toLowerCase(), now });
+  const listed = window ? await jupiterEvent({ fetchImpl, polymarketEventId: window.id }) : null;
+  const index = side === "long" ? 1 : 0;
+  const picked = listed ? resolveSide(listed, window.market, index) : null;
+  if (!picked?.open || !(picked.buy > 0 && picked.buy < 1)) return refusal(404, "Protection isn't available right now.", "unlisted");
+  const pays = sharesFor(1, picked.buy, polymarketRate(now));
+  return {
+    status: 200,
+    body: {
+      event: window.id, market: window.market, side: index, label: picked.label,
+      start: window.start, end: window.end, priceToBeat: window.priceToBeat,
+      price: picked.buy, fee: JUPITER_FEE, pays: Math.floor(pays * 10_000) / 10_000,
+      minimum: MIN_USD, worth: pays >= PROTECTION_FLOOR,
+    },
+  };
+}
+
 const POSTS = new Set(["perp-open", "perp-close", "perp-send"]);
 
 /// The `perps` and `perp-*` views, served by the market-snapshot function.
@@ -190,6 +220,7 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     if (view === "perps") out = await overview({ fetchImpl, owner: req.query.owner });
     else if (view === "perp-open") out = await open({ fetchImpl, owner: body.owner, market: body.market, side: body.side, usd: body.usd, leverage: body.leverage });
     else if (view === "perp-close") out = await close({ fetchImpl, owner: body.owner, position: body.position });
+    else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
     else if (view === "perp-send") out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
     else out = refusal(404, "Not found.", "missing");
     return res.status(out.status).json(out.body);

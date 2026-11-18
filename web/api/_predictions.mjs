@@ -242,6 +242,21 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
   };
 }
 
+/// The 15-minute window that protects a trade opened at `now`: this one, or the next when fewer
+/// than five minutes are left, since a window that ends straight away protects nothing.
+export async function protectionWindow({ fetchImpl = fetch, coin, now = Date.now() }) {
+  if (!UPDOWN_COINS[coin]) return null;
+  const { seconds } = UPDOWN_WINDOWS["15m"];
+  const current = Math.floor(now / 1000 / seconds) * seconds;
+  const start = current + seconds - now / 1000 < 300 ? current + seconds : current;
+  const rows = await read(fetchImpl, `${GAMMA}/events?slug=${slugFor(coin, "15m", start)}`);
+  const event = Array.isArray(rows) ? rows[0] : null;
+  const market = event?.markets?.[0];
+  if (!event?.id || !market?.id) return null;
+  const beat = start === current ? await openPrice(fetchImpl, coin, "15m", start) : null;
+  return { id: String(event.id), market: String(market.id), start, end: start + seconds, priceToBeat: beat };
+}
+
 /// `view=predictions` (a category's events), `view=prediction` (one event, every answer and its
 /// rules) and `view=prediction-history` (the odds lines), served by the market-snapshot function.
 export async function handlePredictions(req, res, { fetchImpl = fetch } = {}) {
