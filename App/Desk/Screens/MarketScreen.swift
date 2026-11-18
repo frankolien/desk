@@ -112,7 +112,7 @@ struct MarketScreen: View {
                 SpotTokenPage(target: target, model: model)
                     .toolbar(.hidden, for: .tabBar)
             }
-            .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event) }
+            .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event, app: model) }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
             .task { await predictions.load(.trending) }
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
@@ -403,6 +403,16 @@ struct MarketScreen: View {
                 subChips(TokenShelves.Kind.allCases, selected: tokenShelf) { tokenShelf = $0; tokensExpanded = false }
                 tokenRows
             case .predictions:
+                // Open bets and wins to collect, from any event, before the next one is picked.
+                if PredictionsAccount.shared.bets.contains(where: { $0.claimable || ($0.value ?? 0) >= 0.01 }) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Your bets")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .foregroundStyle(DeskColor.nightText.color)
+                        YourBets(app: model, empty: nil)
+                    }
+                    .padding(.bottom, 6)
+                }
                 subChips(PredictionCategory.allCases, selected: predictionCategory) { predictionCategory = $0 }
                 predictionRows
             case .watchlist: watchlistRows

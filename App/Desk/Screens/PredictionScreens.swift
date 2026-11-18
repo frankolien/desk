@@ -287,6 +287,7 @@ struct PredictionOutcomeRow: View {
 
 struct PredictionDetailScreen: View {
     let summary: PredictionEvent
+    let app: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var event: PredictionEvent?
     @State private var range: PredictionRange = .all
@@ -315,6 +316,7 @@ struct PredictionDetailScreen: View {
     ]
 
     private var shown: PredictionEvent { event ?? summary }
+    private var account: PredictionsAccount { .shared }
     /// The answers the chart draws: the four leading ones, by the first side's token.
     private var charted: [PredictionEvent.Outcome] { Array(shown.outcomes.prefix(4)) }
 
@@ -337,22 +339,45 @@ struct PredictionDetailScreen: View {
                     header
                     chart
                     answers
+                    if account.bets.contains(where: { $0.event == shown.id }) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Your bets")
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .foregroundStyle(DeskColor.nightText.color)
+                            YourBets(app: app, including: { [id = shown.id] in $0.event == id }, empty: nil)
+                        }
+                    }
                     if let rules = shown.rules, !rules.isEmpty { rulesSection(rules) }
-                    Text("Prices are Polymarket's. Trading predictions in Desk isn't open yet.")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(DeskColor.nightMuted.color)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
             }
+            #if DEBUG
+            .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-updown-bets") ? .bottom : .top)
+            #endif
         }
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .task { await refresh() }
+        .task {
+            account.bind(wallet: app.address?.checksummed)
+            while !Task.isCancelled {
+                await account.refresh()
+                try? await Task.sleep(for: .seconds(account.running > 0 ? 5 : 20))
+            }
+        }
+        #if DEBUG
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-event-ticket") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if let outcome = shown.outcomes.first, let side = outcome.sides.first { pick = Pick(outcome: outcome, side: side, first: true) }
+        }
+        #endif
         .task(id: "\(range.rawValue)-\(charted.map(\.id).joined())") { await loadLines() }
         .sheet(item: $pick) { pick in
-            PredictionTicketSheet(event: shown, pick: pick)
-                .presentationDetents([.medium])
+            // The event refreshes while the sheet is up; the ticket follows its live prices.
+            let outcome = shown.outcomes.first { $0.id == pick.outcome.id } ?? pick.outcome
+            BetTicketSheet(app: app, ticket: BetTicket(event: shown, outcome: outcome), first: pick.first)
                 .presentationDragIndicator(.visible)
         }
     }
@@ -503,68 +528,15 @@ struct PredictionDetailScreen: View {
     }
 }
 
-/// What a stake on one side would pay. Desk can't place the order yet, and says so.
-struct PredictionTicketSheet: View {
-    let event: PredictionEvent
-    let pick: PredictionDetailScreen.Pick
-    @State private var stake: Double = 10
-
-    private var shares: Double { pick.side.price > 0 ? stake / pick.side.price : 0 }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                PredictionImage(url: event.imageURL, size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(event.title)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .lineLimit(2)
-                    if !pick.outcome.label.isEmpty {
-                        Text(pick.outcome.label)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                PredictionPill(side: pick.side, first: pick.first, width: nil)
-            }
-
-            Picker("Stake", selection: $stake) {
-                ForEach([10.0, 25, 100, 500], id: \.self) { Text("$\(Int($0))").tag($0) }
-            }
-            .pickerStyle(.segmented)
-
-            VStack(spacing: 10) {
-                row("Shares", String(format: "%.1f", shares))
-                row("Pays if \(pick.side.label) wins", String(format: "$%.2f", shares))
-                row("Profit", String(format: "+$%.2f", max(0, shares - stake)))
-            }
-            .padding(16)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-            Text("Each share pays $1 if \(pick.side.label) wins and nothing if it doesn't. Before fees, at the price right now.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Trading opens soon")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.45))
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(Color.white.opacity(0.1), in: Capsule())
-        }
-        .padding(24)
-        .foregroundStyle(.white)
-        .preferredColorScheme(.dark)
-    }
-
-    private func row(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).monospacedDigit()
-        }
-        .font(.system(size: 14, weight: .semibold, design: .rounded))
+extension BetTicket {
+    /// One answer of an event: its two sides (Yes and No, or a match's two teams).
+    init(event: PredictionEvent, outcome: PredictionEvent.Outcome) {
+        let first = outcome.sides.first, second = outcome.sides.dropFirst().first
+        let ends = PredictionFormat.ends(event.ends)
+        self.init(event: event.id, market: outcome.sides.count == 2 ? outcome.id : nil, title: event.title,
+                  subtitle: [outcome.label.isEmpty ? nil : outcome.label, ends].compactMap { $0 }.joined(separator: " · "),
+                  logo: .image(event.imageURL),
+                  first: .init(label: first?.label ?? "Yes", price: first?.price ?? 0),
+                  second: .init(label: second?.label ?? "No", price: second?.price ?? 0))
     }
 }
