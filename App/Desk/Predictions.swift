@@ -237,6 +237,133 @@ final class PredictionsAccount {
         }
     }
 
+    /// Relay's cut is a few cents whatever the size, so less than this loses more than Desk allows.
+    nonisolated static let minimumTopUp = 5.0
+    /// A first bet's one-off, before the balance has said what it is.
+    static let setUpGuess = 1.5
+
+    var setUp: Double { overview?.balance.fuelled == true ? 0 : overview?.fuel ?? Self.setUpGuess }
+
+    /// What a bet of `usd` takes from the wallet first: what the predictions side is short of,
+    /// including a first bet's one-off.
+    func shortfall(for usd: Double) -> Double { max(0, usd + setUp - dollars) }
+
+    private func adopt(_ address: String) async {
+        if owner != address {
+            if let wallet { UserDefaults.standard.set(address, forKey: Self.key(wallet)) }
+            owner = address
+        }
+        await refresh()
+    }
+
+    /// One bet, paid from wherever the money is, under one Face ID: the predictions side is
+    /// topped up from the wallet if it's short, set up if this is the first bet, and then the
+    /// bet is placed. Returns the bet and how its fill ended: filled, failed or pending.
+    func bet(event: String, market: String, side: Int, usd: Double, model: AppModel,
+             progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> (order: BetOrder, status: String) {
+        guard let wallet = model.address else { throw BetsAPI.Failure(sentence: "Sign in to bet.", reason: "off") }
+        let inWallet = model.walletAUSD.value ?? .zero
+        let order: BetOrder = try await model.withWalletAndSolana { [self] walletKey, solana in
+            let owner = solana.address
+            await self.adopt(owner)
+
+            let short = await self.shortfall(for: usd)
+            if short > 0 {
+                // A little over, so Relay's cut still leaves enough, and never under the size
+                // Relay prices fairly; capped at what the wallet holds.
+                let wanted = max(short * 1.01 + 0.05, Self.minimumTopUp)
+                let covering = short * 1.005 + 0.02
+                let amount: Money
+                if let ask = Money(text: String(format: "%.2f", (wanted * 100).rounded(.up) / 100)), ask <= inWallet {
+                    amount = ask
+                } else if let least = Money(text: String(format: "%.2f", (covering * 100).rounded(.up) / 100)), least <= inWallet {
+                    amount = inWallet
+                } else {
+                    throw BetsAPI.Failure(sentence: "There isn't enough AUSD for this bet. Add funds or pick a smaller stake.", reason: "funds")
+                }
+                await progress("Moving \(amount.display()) AUSD…")
+                try await Self.topUp(amount, wallet: wallet, owner: owner, key: walletKey)
+                await progress("Almost there…")
+                var arrived = false
+                for _ in 0..<12 {
+                    await self.refresh()
+                    if await self.shortfall(for: usd) <= 0.005 { arrived = true; break }
+                    try? await Task.sleep(for: .milliseconds(1_500))
+                }
+                if !arrived {
+                    throw BetsAPI.Failure(sentence: "Your AUSD is on its way but hasn't landed yet. Try the bet again in a moment.", reason: "slow")
+                }
+            }
+
+            if await self.overview?.balance.fuelled == false {
+                await progress("Setting up…")
+                let quote = try await BetsAPI.fuel(owner: owner)
+                let signed = try Self.read(quote.transaction).signed(by: solana, allowing: SolanaPrograms.quotedSwap)
+                try await BetsAPI.sendFuel(signed, request: quote.request)
+                var ready = false
+                for _ in 0..<12 {
+                    try? await Task.sleep(for: .milliseconds(1_500))
+                    await self.refresh()
+                    if await self.overview?.balance.fuelled == true { ready = true; break }
+                }
+                if !ready { throw BetsAPI.Failure(sentence: "Setting up is taking longer than usual. Try the bet again in a moment.", reason: "slow") }
+            }
+
+            await progress("Placing your bet…")
+            let order = try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd)
+            let signed = try Self.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
+            try await BetsAPI.send(signed)
+            return order
+        }
+        progress("Waiting for the fill…")
+        var status = "pending"
+        if let id = order.order.id {
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(1_500))
+                if let seen = try? await BetsAPI.status(order: id) { status = seen }
+                if status != "pending" { break }
+            }
+        }
+        await refresh()
+        await model.refreshBalances()
+        return (order, status)
+    }
+
+    /// AUSD from the wallet to the predictions side: an any-chain send Desk pays the gas for,
+    /// checked by `AnyChainSend` and signed with the wallet key already open. Returns once
+    /// Relay has delivered it.
+    nonisolated private static func topUp(_ amount: Money, wallet: EthereumAddress, owner: String, key: WalletKey) async throws {
+        let prepare = { try await AnyChainSendAPI.prepare(user: wallet.checksummed, to: owner, chainID: AnyChainSend.solana, amount: amount.display(grouping: "")) }
+        let prepared: AnyChainPrepared
+        do {
+            prepared = try await prepare()
+        } catch {
+            try? await Task.sleep(for: .seconds(2))
+            prepared = try await prepare()
+        }
+        guard prepared.amountRaw == String(amount.raw), prepared.recipient == owner, prepared.chainId == AnyChainSend.solana else {
+            throw BetsAPI.Failure(sentence: "The route didn't match what was asked. Nothing was signed.", reason: "mismatch")
+        }
+        let checked = try AnyChainSend(
+            wallet: wallet, amountRaw: String(amount.raw), destinationChainID: AnyChainSend.solana, recipient: owner,
+            calls: prepared.calls.map { (to: $0.to, data: $0.data) }, nonce: prepared.intent.nonce, deadline: prepared.intent.deadline,
+            callsHash: prepared.intent.callsHash, destination: prepared.intent.destination,
+            send: prepared.typedData.send, permit: prepared.typedData.permit)
+        let hex = { (data: Data) in "0x" + data.map { String(format: "%02x", $0) }.joined() }
+        let send = try WalletSigner.sign(digest: try checked.sendDigest(), with: key)
+        let permit = try WalletSigner.sign(digest: try checked.permitDigest(), with: key)
+        try await AnyChainSendAPI.submit(id: prepared.id, signature: hex(send.serialized), permit: hex(permit.serialized))
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard let status = try? await AnyChainSendAPI.status(id: prepared.id) else { continue }
+            if status.status == "failed" || status.status == "refunded" {
+                throw BetsAPI.Failure(sentence: "The AUSD couldn't be moved, so no bet was placed. It's back in your wallet.", reason: status.reason)
+            }
+            if status.status == "filled" { return }
+        }
+        throw BetsAPI.Failure(sentence: "Moving your AUSD is taking longer than usual. Nothing was bet; check your balance in a minute.", reason: "slow")
+    }
+
     /// Moves AUSD from the wallet into the balance: an any-chain send to the balance's own
     /// address, with Desk paying the gas. Returns once it has arrived.
     func add(_ amount: Money, model: AppModel, progress: @MainActor (String) -> Void) async throws {

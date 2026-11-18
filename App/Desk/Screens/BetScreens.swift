@@ -3,33 +3,32 @@ import DeskUI
 import SwiftUI
 import UIKit
 
-/// A stake on one side of an Up or Down round, paid from the predictions balance.
+/// A stake on one side of an Up or Down round, paid from the person's AUSD wherever it sits.
 ///
-/// Two taps: Review builds the bet so the real shares and fee are on screen, then Face ID
-/// signs exactly that. Anything missing first (predictions not turned on, not enough in the
-/// balance) is what the button offers instead.
+/// One button and one Face ID: if the predictions side is short, the bet moves what it needs
+/// from the wallet first, and a first bet sets the side up. Nobody adds funds to bet.
 struct UpDownTicketSheet: View {
     let app: AppModel
     let round: UpDownRound
     let side: UpDownRound.Side
     let isUp: Bool
-    /// Half height while picking a stake; full once there are shares and a fee to read.
+    /// Half height while picking a stake; full once the bet is placed.
     var startsHalf = true
     @State private var stake: Double = 10
     @State private var phase: Phase = .idle
     @State private var detent: PresentationDetent = .large
-    @State private var showsTopUp = false
+    @State private var showsFunds = false
     @Environment(\.dismiss) private var dismiss
 
     enum Phase: Equatable {
         case idle
         case working(String)
-        case review(BetOrder)
         case placed(BetOrder, filled: Bool)
         case failed(String)
     }
 
-    /// A bet takes about ten seconds to fill, so the last stretch of a round is closed to new ones.
+    /// A bet takes about ten seconds to fill, and one that tops up first about thirty, so the
+    /// last stretch of a round is closed to new ones.
     static let closingSeconds: TimeInterval = 25
     static let stakes: [Double] = [5, 10, 25, 100]
 
@@ -37,8 +36,12 @@ struct UpDownTicketSheet: View {
     private var tint: Color { isUp ? DeskColor.rise.color : DeskColor.fall.color }
     private var name: String { isUp ? "Up" : "Down" }
     private var estimate: Double { side.price > 0 ? stake / side.price : 0 }
-    /// A first bet also pays the one-off that sets the balance up.
-    private var needed: Double { stake + (account.overview?.balance.fuelled == false ? account.overview?.fuel ?? 0 : 0) }
+    private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
+    /// Everything the bet can draw on: the wallet and what's already on the predictions side.
+    private var balance: Double { inWallet + account.dollars }
+    private var short: Double { account.shortfall(for: stake) }
+    /// Relay keeps a few cents of whatever crosses.
+    private var affordable: Bool { short <= 0 || inWallet >= short * 1.005 + 0.02 }
     private var isBusy: Bool { if case .working = phase { true } else { false } }
 
     var body: some View {
@@ -68,12 +71,9 @@ struct UpDownTicketSheet: View {
                     HStack {
                         Text("Stake")
                         Spacer()
-                        if account.isOn {
-                            Button(String(format: "Balance %.2f AUSD", account.dollars), systemImage: "plus.circle.fill") { showsTopUp = true }
-                                .labelStyle(.titleAndIcon)
-                                .font(.footnote.weight(.semibold))
-                                .textCase(nil)
-                        }
+                        Text(String(format: "Balance %.2f AUSD", balance))
+                            .font(.footnote.weight(.semibold))
+                            .textCase(nil)
                     }
                 }
                 outcome
@@ -82,7 +82,7 @@ struct UpDownTicketSheet: View {
             .navigationTitle("Your bet")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(isPlaced ? "Close" : "Cancel") { dismiss() } }
             }
             .safeAreaInset(edge: .bottom) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -95,40 +95,22 @@ struct UpDownTicketSheet: View {
         .preferredColorScheme(.dark)
         .presentationDetents(startsHalf ? [.medium, .large] : [.large], selection: $detent)
         .onAppear { if startsHalf { detent = .medium } }
-        .onChange(of: phase) {
-            switch phase {
-            case .review, .placed: withAnimation { detent = .large }
-            default: break
-            }
-        }
-        .onChange(of: stake) { if case .review = phase { phase = .idle } }
+        .onChange(of: phase) { if isPlaced { withAnimation { detent = .large } } }
+        .interactiveDismissDisabled(isBusy)
         .task {
             await account.refresh()
-            // Open on the largest stake the balance covers, so the first tap can be Review.
-            if account.isOn, account.dollars < stake, let fits = Self.stakes.last(where: { $0 <= account.dollars }) { stake = fits }
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-updown-review") { review() }
-            #endif
+            await app.refreshBalances()
+            if balance < stake, let fits = Self.stakes.last(where: { $0 + account.setUp <= balance }) { stake = fits }
         }
-        .sheet(isPresented: $showsTopUp) {
-            PredictionsTopUpSheet(app: app)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showsFunds, onDismiss: { Task { await app.refreshBalances() } }) {
+            AddFundsSheet(model: app)
         }
     }
 
+    private var isPlaced: Bool { if case .placed = phase { true } else { false } }
+
     @ViewBuilder private var outcome: some View {
         switch phase {
-        case .review(let bet):
-            let shares = bet.order.shares ?? 0
-            Section {
-                LabeledContent("Shares", value: String(format: "%.2f at %@", shares, UpDownScreen.cents(bet.price ?? side.price)))
-                LabeledContent("Fee", value: String(format: "%.2f AUSD", bet.order.fee ?? 0))
-                LabeledContent("Pays if \(name) wins", value: String(format: "%.2f AUSD", shares))
-                LabeledContent("Profit", value: String(format: "%+.2f AUSD", shares - stake))
-            } footer: {
-                Text("Each share pays 1 AUSD if \(name) wins and nothing if it doesn't. The fee is already taken out of the shares.")
-            }
         case .placed(let bet, let filled):
             Section {
                 Label {
@@ -136,6 +118,11 @@ struct UpDownTicketSheet: View {
                     Text(filled ? String(format: "You hold %.2f shares of %@", held(bet), name) : "It's taking longer than usual to fill. It will show under Your bets.")
                 } icon: {
                     Image(systemName: filled ? "checkmark.circle.fill" : "clock.fill").foregroundStyle(tint)
+                        .symbolEffect(.bounce, value: filled)
+                }
+                if filled {
+                    LabeledContent("Pays if \(name) wins", value: String(format: "%.2f AUSD", held(bet)))
+                    LabeledContent("Fee", value: String(format: "%.2f AUSD", bet.order.fee ?? 0))
                 }
             }
         default:
@@ -144,15 +131,17 @@ struct UpDownTicketSheet: View {
             } footer: {
                 if case .failed(let sentence) = phase {
                     Label(sentence, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
+                } else if account.setUp > 0 {
+                    Text(String(format: "Settles on Chainlink's %@ price. Your first bet takes about 30 seconds and %.2f AUSD once, to set predictions up; after that bets fill in about 10.", round.symbol, account.setUp))
                 } else {
-                    Text("Settles on Chainlink's \(round.symbol) price, averaged over the window's last minute. Review shows the exact shares and fee before anything is signed.")
+                    Text("Settles on Chainlink's \(round.symbol) price, averaged over the window's last minute. Fills in about 10 seconds.")
                 }
             }
         }
     }
 
     /// What the bet actually bought: a thin book can fill fewer shares than were quoted, and
-    /// the unspent part of the stake comes back to the balance.
+    /// the unspent part of the stake comes back.
     private func held(_ bet: BetOrder) -> Double {
         account.bets.first { $0.id == bet.order.position }?.shares ?? bet.order.shares ?? 0
     }
@@ -169,19 +158,15 @@ struct UpDownTicketSheet: View {
             .disabled(true)
         case .placed:
             primary("Done") { dismiss() }
-        case .review(let bet):
-            primary(closing ? "This round is closing" : "Confirm with Face ID", disabled: closing) { place(bet) }
         case .idle, .failed:
             if round.market == nil {
                 primary("Betting opens soon", disabled: true) {}
-            } else if !account.isOn {
-                primary("Turn on predictions") { turnOn() }
-            } else if account.overview == nil {
-                primary("Checking your balance…", disabled: true) {}
-            } else if account.dollars < needed {
-                primary("Add funds") { showsTopUp = true }
+            } else if !affordable {
+                primary("Add funds") { showsFunds = true }
+            } else if closing {
+                primary("This round is closing", disabled: true) {}
             } else {
-                primary(closing ? "This round is closing" : "Review bet", disabled: closing) { review() }
+                primary("Bet \(Int(stake)) AUSD on \(name)") { place() }
             }
         }
     }
@@ -193,44 +178,21 @@ struct UpDownTicketSheet: View {
             .disabled(disabled)
     }
 
-    private func attempt(_ label: String, _ body: @escaping () async throws -> Phase) {
-        phase = .working(label)
+    private func place() {
+        guard let market = round.market else { return }
+        phase = .working("Confirm with Face ID")
         Task {
             do {
-                phase = try await body()
+                let placed = try await account.bet(event: round.id, market: market, side: isUp ? 0 : 1, usd: stake, model: app) { phase = .working($0) }
+                if placed.status == "failed" {
+                    phase = .failed("Jupiter couldn't fill this bet. Your stake is back in your balance.")
+                    return
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                phase = .placed(placed.order, filled: placed.status == "filled")
             } catch {
                 phase = PredictionsAccount.sentence(for: error).map(Phase.failed) ?? .idle
             }
-        }
-    }
-
-    private func turnOn() {
-        attempt("Confirm with Face ID") {
-            try await account.turnOn(model: app)
-            return .idle
-        }
-    }
-
-    private func review() {
-        guard let market = round.market else { return }
-        attempt("Checking the price…") {
-            if account.overview?.balance.fuelled == false {
-                phase = .working("Setting up your balance…")
-                try await account.fuel(model: app)
-                phase = .working("Checking the price…")
-            }
-            return .review(try await account.review(event: round.id, market: market, side: isUp ? 0 : 1, usd: stake))
-        }
-    }
-
-    private func place(_ bet: BetOrder) {
-        attempt("Confirm with Face ID") {
-            let status = try await account.place(bet, model: app) { phase = .working($0) }
-            if status == "failed" {
-                return .failed("Jupiter couldn't fill this bet. Your stake is back in your predictions balance.")
-            }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            return .placed(bet, filled: status == "filled")
         }
     }
 }

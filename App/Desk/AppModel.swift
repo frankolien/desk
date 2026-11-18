@@ -250,6 +250,13 @@ final class AppModel {
         return try await passkey.withKeys { wallet, _ in try await body(wallet) }
     }
 
+    /// One Face ID for both keys a bet from the wallet needs: the wallet key to move AUSD across
+    /// and the Solana key to bet with. Both are gone after.
+    func withWalletAndSolana<T: Sendable>(_ body: @escaping @Sendable (WalletKey, SolanaKey) async throws -> T) async throws -> T {
+        let passkey = passkey
+        return try await passkey.withKeys { wallet, keys in try await body(wallet, try keys.solanaKey()) }
+    }
+
     /// One Face ID for the key the predictions balance lives under; the key is gone after.
     func withSolana<T: Sendable>(_ body: @escaping @Sendable (SolanaKey) async throws -> T) async throws -> T {
         let passkey = passkey
