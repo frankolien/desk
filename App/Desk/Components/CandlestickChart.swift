@@ -361,7 +361,7 @@ struct CandleIntervalRail: View {
     }
 }
 
-private struct SelectedIntervalGlass: ViewModifier {
+struct SelectedIntervalGlass: ViewModifier {
     let selected: Bool
 
     func body(content: Content) -> some View {

@@ -1,0 +1,401 @@
+import DeskUI
+import SwiftUI
+import UIKit
+
+/// Candles for a Jupiter Perps market. Jupiter publishes none, so they come from Hyperliquid's
+/// public candles for the same coin, moved by the gap between Hyperliquid's last close and
+/// Jupiter's price (a steady few basis points) so the chart, the price above it and the entry
+/// and liquidation lines all agree. The newest candle closes at Jupiter's price.
+@MainActor @Observable
+final class SolanaPerpChart {
+    enum Interval: String, CaseIterable, Identifiable {
+        case m5 = "5m", m15 = "15m", h1 = "1h", h4 = "4h", d1 = "1d"
+        var id: String { rawValue }
+        var label: String { self == .h1 ? "1H" : self == .h4 ? "4H" : self == .d1 ? "1D" : rawValue }
+        var seconds: Double {
+            switch self {
+            case .m5: 300
+            case .m15: 900
+            case .h1: 3_600
+            case .h4: 14_400
+            case .d1: 86_400
+            }
+        }
+    }
+
+    private(set) var candles: [ChartCandle] = []
+    private(set) var failed = false
+    var interval: Interval = .m15 { didSet { if interval != oldValue { candles = [] } } }
+
+    /// Fresh candles every ten seconds while the page is open.
+    func run(symbol: String, price: @escaping () -> Double?) async {
+        while !Task.isCancelled {
+            await load(symbol: symbol, price: price())
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
+
+    func load(symbol: String, price: Double?) async {
+        let asked = interval
+        guard let url = URL(string: "https://api.hyperliquid.xyz/info") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let now = Date.now.timeIntervalSince1970
+        let body: [String: Any] = ["type": "candleSnapshot", "req": ["coin": symbol, "interval": asked.rawValue,
+                                   "startTime": Int((now - asked.seconds * 120) * 1000), "endTime": Int(now * 1000)]]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !rows.isEmpty else {
+            if candles.isEmpty { failed = true }
+            return
+        }
+        guard asked == interval else { return }
+        let raw: [ChartCandle] = rows.compactMap { row in
+            let value = { (key: String) in (row[key] as? String).flatMap(Double.init) }
+            guard let open = value("o"), let high = value("h"), let low = value("l"), let close = value("c"), let start = row["t"] as? Double else { return nil }
+            return ChartCandle(open: open, high: high, low: low, close: close, volume: value("v"), time: start / 1000)
+        }
+        candles = Self.aligned(raw, to: price)
+        failed = false
+    }
+
+    /// Hyperliquid's candles moved onto Jupiter's price, the last one closing at it.
+    nonisolated static func aligned(_ raw: [ChartCandle], to price: Double?) -> [ChartCandle] {
+        guard let price, let last = raw.last, last.close > 0 else { return raw }
+        let gap = last.close - price
+        var moved = raw.map { ChartCandle(open: $0.open - gap, high: $0.high - gap, low: $0.low - gap, close: $0.close - gap, volume: $0.volume, time: $0.time) }
+        if let newest = moved.last {
+            moved[moved.count - 1] = ChartCandle(open: newest.open, high: max(newest.high, price), low: min(newest.low, price), close: price,
+                                                 volume: newest.volume, time: newest.time)
+        }
+        return moved
+    }
+}
+
+/// One Jupiter Perps market: price, chart, the person's positions on it, and Long or Short.
+/// Opened from the "On Solana" rows in Explore; the trade itself is the same sheet as before.
+struct SolanaPerpDetailScreen: View {
+    let app: AppModel
+    let symbol: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var chart = SolanaPerpChart()
+    @State private var ticket: Bool?
+    @State private var working: String?
+    @State private var acting: String?
+    @State private var problem: String?
+    @State private var said: String?
+    @State private var tickTint: DeskRGB?
+    @State private var tickFade: Task<Void, Never>?
+    @State private var scrubbing = false
+
+    private var account: SolanaPerpsAccount { .shared }
+    private var market: SolanaPerpMarket? { account.market(symbol) }
+    private var held: [SolanaPerpPosition] { account.positions.filter { $0.market == symbol } }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    priceRow.padding(.top, 24)
+                    chartView.padding(.top, 18)
+                    intervals.padding(.top, 14)
+                    if !held.isEmpty {
+                        VStack(spacing: 10) {
+                            ForEach(held) { position in positionCard(position) }
+                        }
+                        .padding(.top, 22)
+                    }
+                    if let said {
+                        Label(said, systemImage: "checkmark.circle.fill")
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(DeskColor.rise.color)
+                            .padding(.top, 10)
+                    }
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(DeskColor.fall.color)
+                            .padding(.top, 10)
+                    }
+                    stats.padding(.top, 22)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .refreshable { await account.refresh(); await chart.load(symbol: symbol, price: market?.price) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { tradeBar }
+        }
+        .foregroundStyle(DeskColor.nightText.color)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .statusBarHidden(scrubbing)
+        .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
+        .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
+        .sheet(item: Binding(get: { ticket.map(SideChoice.init) }, set: { ticket = $0?.long })) { choice in
+            SolanaPerpTicketSheet(app: app, symbol: symbol, long: choice.long)
+        }
+        #if DEBUG
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-solana-perp-detail-ticket") {
+                try? await Task.sleep(for: .seconds(1.5))
+                ticket = true
+            }
+        }
+        #endif
+    }
+
+    private struct SideChoice: Identifiable { let long: Bool; var id: Bool { long } }
+
+    // MARK: Parts
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DeskPressStyle())
+            .foregroundStyle(DeskColor.nightMuted.color)
+            .accessibilityLabel("Back")
+
+            MarketTokenLogo(symbol: symbol, size: 46, jupiter: true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(symbol)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("\(Int(account.maxLeverage))x")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                Text("\(market?.name ?? symbol) · Jupiter Perps")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var priceRow: some View {
+        let change = market?.change
+        let up = (change ?? 0) >= 0
+        return VStack(alignment: .leading, spacing: 6) {
+            AmountText(market?.price.map(SolanaPerpFormat.price) ?? "—", size: 40, colour: tickTint ?? DeskColor.nightText)
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.25), value: market?.price)
+                .onChange(of: market?.price) { old, new in
+                    guard let old, let new, old != new else { return }
+                    tickFade?.cancel()
+                    withAnimation(.easeOut(duration: 0.12)) { tickTint = new > old ? DeskColor.rise : DeskColor.fall }
+                    tickFade = Task {
+                        try? await Task.sleep(for: .milliseconds(450))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeInOut(duration: 0.5)) { tickTint = nil }
+                    }
+                }
+            HStack(spacing: 6) {
+                if let change {
+                    Image(systemName: up ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(String(format: "%.2f%%", abs(change)))
+                        .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
+                } else {
+                    Text("—").font(.system(size: 16, weight: .bold, design: .rounded))
+                }
+                Text("24h")
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+            }
+            .foregroundStyle(change == nil ? DeskColor.nightMuted.color : up ? DeskColor.rise.color : DeskColor.fall.color)
+        }
+    }
+
+    @ViewBuilder private var chartView: some View {
+        if !chart.candles.isEmpty {
+            CandlestickChart(candles: chart.candles, guides: guides) { active in
+                withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }
+            }
+            .frame(height: 260)
+            .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
+        } else if chart.failed {
+            ContentUnavailableView("Chart unavailable", systemImage: "chart.xyaxis.line",
+                                   description: Text("The price above is live; the chart will be back shortly."))
+                .frame(height: 260)
+        } else {
+            VStack(spacing: 18) {
+                SkeletonRow(widthFraction: 0.88)
+                SkeletonRow(widthFraction: 0.64)
+                SkeletonRow(widthFraction: 0.76)
+            }
+            .frame(height: 260)
+        }
+    }
+
+    /// Entry and liquidation for each position held here.
+    private var guides: [PriceGuide] {
+        held.flatMap { position -> [PriceGuide] in
+            let side = position.isLong ? "Long" : "Short"
+            var lines: [PriceGuide] = []
+            if let entry = position.entry {
+                lines.append(PriceGuide(label: "\(side) entry", value: entry, text: SolanaPerpFormat.price(entry), tint: DeskColor.nightText.color))
+            }
+            if let liquidation = position.liquidation {
+                lines.append(PriceGuide(label: "\(side) liq.", value: liquidation, text: SolanaPerpFormat.price(liquidation), tint: DeskColor.fall.color))
+            }
+            return lines
+        }
+    }
+
+    private var intervals: some View {
+        HStack {
+            ForEach(SolanaPerpChart.Interval.allCases) { interval in
+                let selected = chart.interval == interval
+                Button {
+                    Haptics.selection()
+                    chart.interval = interval
+                } label: {
+                    Text(interval.label)
+                        .foregroundStyle(selected ? DeskColor.nightText.color : DeskColor.nightMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .modifier(SelectedIntervalGlass(selected: selected))
+            }
+        }
+        .font(.system(size: 13, weight: .bold, design: .rounded))
+    }
+
+    private func positionCard(_ position: SolanaPerpPosition) -> some View {
+        let tint = position.pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color
+        let cover = account.cover(for: position)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your position")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                        .textCase(.uppercase)
+                    Text("\(position.isLong ? "Long" : "Short") \(symbol) · \(Int(position.leverage.rounded()))x")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(String(format: "%+.2f AUSD", position.pnl))
+                        .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(tint)
+                        .contentTransition(.numericText())
+                    Text(String(format: "%+.1f%% on margin", position.pnlPercent))
+                        .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                }
+            }
+            VStack(spacing: 8) {
+                figure("Size", String(format: "$%.2f", position.size))
+                figure("Entry", position.entry.map(SolanaPerpFormat.price) ?? "—")
+                figure("Liquidation", position.liquidation.map(SolanaPerpFormat.price) ?? "—", tint: DeskColor.fall.color)
+                if let cover {
+                    figure("Protected until", cover.end.formatted(date: .omitted, time: .shortened), tint: DeskColor.rise.color)
+                }
+            }
+            Button { close(position) } label: {
+                if acting == position.id, let working {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(working) }
+                } else {
+                    Text(String(format: "Close · %.2f AUSD back", max(0, position.value)))
+                }
+            }
+            .deskSecondaryButton()
+            .frame(maxWidth: .infinity)
+            .disabled(working != nil)
+        }
+        .padding(16)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func figure(_ title: String, _ value: String, tint: Color = DeskColor.nightText.color) -> some View {
+        HStack {
+            Text(title).foregroundStyle(DeskColor.nightMuted.color)
+            Spacer()
+            Text(value).foregroundStyle(tint).monospacedDigit()
+        }
+        .font(.system(size: 14, weight: .medium, design: .rounded))
+    }
+
+    private var stats: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ValueRow(label: "24h high", value: market?.high.map(SolanaPerpFormat.price) ?? "—")
+            ValueRow(label: "24h low", value: market?.low.map(SolanaPerpFormat.price) ?? "—")
+            ValueRow(label: "24h volume", value: market?.volume.map { TraderFormat.compact($0) } ?? "—")
+            ValueRow(label: "Leverage", value: "Up to \(Int(account.maxLeverage))x")
+            ValueRow(label: "Opening fee", value: "0.06% of size")
+            ValueRow(label: "Smallest trade", value: "$\(Int(account.minimum))")
+            ValueRow(label: "Venue", value: "Jupiter Perps, Solana")
+        }
+        .padding(16)
+        .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var tradeBar: some View {
+        HStack(spacing: 10) {
+            tradeButton(long: false)
+            tradeButton(long: true)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .background {
+            Color.black
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 30)
+                        .offset(y: -30)
+                }
+                .ignoresSafeArea()
+        }
+    }
+
+    private func tradeButton(long: Bool) -> some View {
+        Button { ticket = long } label: {
+            Text(long ? "Long" : "Short")
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundStyle(long ? DeskColor.rise.color : DeskColor.fall.color)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .deskGlass(interactive: true, in: Capsule())
+    }
+
+    private func close(_ position: SolanaPerpPosition) {
+        guard working == nil else { return }
+        acting = position.id
+        working = "Confirm with Face ID"
+        problem = nil
+        Task {
+            do {
+                let received = try await account.close(position, model: app) { working = $0 }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                withAnimation(.snappy) { said = String(format: "%.2f AUSD back in your balance", received ?? position.value) }
+                Task { try? await Task.sleep(for: .seconds(4)); withAnimation(.easeOut) { said = nil } }
+            } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+            working = nil
+            acting = nil
+        }
+    }
+}

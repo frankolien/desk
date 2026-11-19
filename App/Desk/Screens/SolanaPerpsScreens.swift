@@ -479,6 +479,7 @@ struct SolanaPerpPositionRow: View {
 struct SolanaPerpsShelf: View {
     let app: AppModel
     @State private var ticket: Ticket?
+    @State private var detail: String?
     @State private var working: String?
     @State private var acting: String?
     @State private var problem: String?
@@ -517,7 +518,7 @@ struct SolanaPerpsShelf: View {
                 ProgressView().frame(maxWidth: .infinity).frame(height: 60)
             }
             ForEach(account.markets) { market in
-                Button { ticket = Ticket(symbol: market.symbol, long: true) } label: {
+                Button { detail = market.symbol } label: {
                     SolanaPerpMarketRow(market: market, maxLeverage: account.maxLeverage)
                 }
                 .buttonStyle(.plain)
@@ -527,9 +528,16 @@ struct SolanaPerpsShelf: View {
         .sheet(item: $ticket) { ticket in
             SolanaPerpTicketSheet(app: app, symbol: ticket.symbol, long: ticket.long)
         }
+        .navigationDestination(item: $detail) { symbol in
+            SolanaPerpDetailScreen(app: app, symbol: symbol)
+        }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-solana-perp-detail"), index + 1 < arguments.count {
+                try? await Task.sleep(for: .seconds(1.5))
+                detail = arguments[index + 1]
+            }
             if let index = arguments.firstIndex(of: "-solana-perp-ticket"), index + 1 < arguments.count {
                 try? await Task.sleep(for: .seconds(1.5))
                 ticket = Ticket(symbol: arguments[index + 1], long: !arguments.contains("-short"))
