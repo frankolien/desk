@@ -1129,7 +1129,9 @@ private struct SpotTokenDetailScreen: View {
                 MarketTokenLogo(symbol: token.symbol, size: 46, remoteURL: token.artworkURL)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(token.name).font(.system(size: 18, weight: .bold, design: .rounded))
-                    Text("\(token.symbol) · \(token.chainName)").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    // Lists don't say where a token lives; its page does, launchpad and all.
+                    Text("\(token.symbol) · \(token.chainName)" + (token.launchpad.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
                 }
             }
 

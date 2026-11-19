@@ -154,8 +154,7 @@ struct MarketScreen: View {
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("-explore-tokens") { shelf = .tokens }
-                if arguments.contains("-explore-pump") { shelf = .tokens; tokenShelf = .pump }
-                if arguments.contains("-explore-solana") { shelf = .tokens; tokenShelf = .solana }
+                if arguments.contains("-explore-trending") { shelf = .tokens; tokenShelf = .trending }
             }
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
@@ -1486,15 +1485,14 @@ extension MarketScreen {
 /// picked (Crypto on appear) and refreshes each time it's picked again.
 @MainActor @Observable final class TokenShelves {
     enum Kind: String, CaseIterable, Hashable {
-        case crypto = "Crypto", solana = "Solana", pump = "pump.fun", trending = "Trending", mostHeld = "Most held"
-        /// Crypto: the curated coins. Solana: Jupiter's trending board. pump.fun: its launches
-        /// trending now. Trending: Monad's movers. Most held: Monad's by holders.
+        case crypto = "Crypto", trending = "Trending", mostHeld = "Most held"
+        /// Crypto: the curated coins. Trending: what's moving wherever Desk can buy it, Solana's
+        /// memecoins and pump.fun launches among them, with no chain to pick. Most held: Monad's
+        /// by holders.
         var query: URLQueryItem {
             switch self {
             case .crypto: URLQueryItem(name: "sort", value: "crypto")
-            case .solana: URLQueryItem(name: "sort", value: "solana")
-            case .pump: URLQueryItem(name: "sort", value: "pump")
-            case .trending: URLQueryItem(name: "chain", value: "143")
+            case .trending: URLQueryItem(name: "sort", value: "trending")
             case .mostHeld: URLQueryItem(name: "sort", value: "holders")
             }
         }
@@ -1520,7 +1518,7 @@ extension MarketScreen {
             for try await data in ResponseCache.shared.updates(url) {
                 guard let tokens = try? JSONDecoder().decode(Response.self, from: data).tokens else { continue }
                 // Solana's own lists trade from the Solana side; elsewhere its tokens can't be bought.
-                lists[kind] = kind == .solana || kind == .pump ? tokens : tokens.filter { $0.chainIndex != "501" }
+                lists[kind] = kind == .trending ? tokens : tokens.filter { $0.chainIndex != "501" }
                 failed.remove(kind)
             }
         } catch {
@@ -1549,13 +1547,10 @@ struct CoinRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(token.symbol)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(DeskColor.nightText.color)
-                        .lineLimit(1)
-                    if token.launchpad == "pump.fun" { PumpBadge() }
-                }
+                Text(token.symbol)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(DeskColor.nightText.color)
+                    .lineLimit(1)
                 Text(token.marketCap.map { "\(Self.compact($0)) MC" } ?? token.name)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color)
