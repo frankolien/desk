@@ -398,7 +398,7 @@ struct MarketSearchScreen: View {
             #if DEBUG
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
-                guard arguments.contains("-spot-buy") || arguments.contains("-wallet-demo") else { return }
+                guard (arguments.contains("-spot-buy") && !arguments.contains("-open-token")) || arguments.contains("-wallet-demo") else { return }
                 while discovery.trending.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                 if arguments.contains("-wallet-demo") {
                     var monad = discovery.trending.first { $0.chainIndex == (arguments.contains("-wallet-solana") ? "501" : "143") }
@@ -557,6 +557,9 @@ struct TrendingSpotToken: Identifiable, Hashable, Codable, Sendable {
     let holders: Double?
     let communityRecognized: Bool?
     let riskLevel: String?
+    /// Solana tokens from Jupiter's boards: where it launched ("pump.fun"), and how it's held.
+    var launchpad: String? = nil
+    var safety: SpotSafety? = nil
 
     /// Only from hosts that serve token artwork: the upstream picks this URL, and fetching
     /// it anywhere would tell an arbitrary host this device's address and what it browses.
@@ -609,8 +612,16 @@ final class TokenDiscoveryModel: ObservableObject {
         await load(query: query, intoSearch: true)
     }
 
+    private static var endpoint: String {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-api-base"), index + 1 < arguments.count { return arguments[index + 1] + "/api/token-discovery" }
+        #endif
+        return "https://web-lovat-nine-49.vercel.app/api/token-discovery"
+    }
+
     private func load(query: String, intoSearch: Bool) async {
-        var components = URLComponents(string: "https://web-lovat-nine-49.vercel.app/api/token-discovery")!
+        var components = URLComponents(string: Self.endpoint)!
         if !query.isEmpty { components.queryItems = [URLQueryItem(name: "q", value: query)] }
         let url = components.url!
         isLoading = (intoSearch ? searchResults : trending).isEmpty
@@ -618,7 +629,9 @@ final class TokenDiscoveryModel: ObservableObject {
         do {
             for try await data in ResponseCache.shared.updates(url) {
                 guard let tokens = try? await Task.detached(priority: .utility, operation: {
-                    try JSONDecoder().decode(Response.self, from: data).tokens.filter { $0.chainIndex != "501" }
+                    // Solana tokens trade from the Solana side, so a search keeps them; the movers list
+                    // stays to the chains its rows can show.
+                    try JSONDecoder().decode(Response.self, from: data).tokens.filter { intoSearch || $0.chainIndex != "501" }
                 }).value else { continue }
                 guard !intoSearch || latestQuery == query else { return }
                 if intoSearch { searchResults = tokens } else { trending = tokens }
@@ -700,7 +713,7 @@ struct SpotFigures: Decodable {
 extension TrendingSpotToken {
     /// Monad tokens buy through 0x in the app; elsewhere Relay delivers, so the feed's flag
     /// stands when it is there and the chain table answers when a token arrived without it.
-    var isBuyable: Bool { chainIndex == ChainTable.monad || (buyable ?? ChainTable.buys(on: chainIndex)) }
+    var isBuyable: Bool { chainIndex == ChainTable.monad || chainIndex == ChainTable.solana || (buyable ?? ChainTable.buys(on: chainIndex)) }
     var displayChainName: String { ChainTable.displayName(chainName, chainIndex: chainIndex) }
     var isOnMonad: Bool { chainIndex == ChainTable.monad }
 
@@ -1739,7 +1752,10 @@ private struct SpotTradeTicket: View {
     let model: AppModel
 
     var body: some View {
-        if side == "Buy" {
+        if token.chainIndex == ChainTable.solana {
+            // Bought from and sold into the Solana side of the one balance, through Jupiter.
+            SolanaTokenTicket(app: model, token: token, buying: side == "Buy")
+        } else if side == "Buy" {
             SpotBuyTicket(token: token, model: model)
         } else if token.isOnMonad {
             SpotSellTicket(token: token, model: model)

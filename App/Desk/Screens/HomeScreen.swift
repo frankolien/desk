@@ -296,6 +296,7 @@ struct HomeScreen: View {
         .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
         .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
         .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
+        .task(id: model.address) { await SolanaTokensAccount.shared.keepFresh(wallet: model.address?.checksummed) }
         .task(id: model.address) {
             if let address = model.address { await IdentityDirectory.shared.resolve([address.checksummed]) }
         }
@@ -724,7 +725,7 @@ struct HomeScreen: View {
     private var ledger: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count))" : "Closed (\(model.closedTrades.count))")
+                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count + solanaTokens.count))" : "Closed (\(model.closedTrades.count))")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Spacer()
@@ -794,6 +795,9 @@ struct HomeScreen: View {
         return onTrade
     }
 
+    /// Solana tokens bought from the Solana side, memecoins included.
+    private var solanaTokens: [SolanaHeldToken] { SolanaTokensAccount.shared.tokens }
+
     /// Perps on Solana, part of the same book as Perpl's.
     private var solanaPerps: [SolanaPerpPosition] { SolanaPerpsAccount.shared.positions }
 
@@ -813,7 +817,8 @@ struct HomeScreen: View {
         let tokens = filter == .perps || !Showcase.spotTrading ? [] : spot.holdings
         let solana = filter == .tokens ? [] : solanaPerps
         let bets = filter == .all ? openBets : []
-        if perps.isEmpty && tokens.isEmpty && solana.isEmpty && bets.isEmpty {
+        let memes = filter == .perps ? [] : solanaTokens
+        if perps.isEmpty && tokens.isEmpty && solana.isEmpty && bets.isEmpty && memes.isEmpty {
             emptyLine(filter == .tokens ? "No tokens bought through Desk yet" : unreadBookLine ?? "No open positions",
                       action: unreadBookAction)
         } else {
@@ -850,6 +855,17 @@ struct HomeScreen: View {
                     detail: String(format: "%+.1f%% on margin", position.pnlPercent),
                     tint: position.pnl >= 0 ? DeskColor.rise : DeskColor.fall) {
                         openSolanaPerp = position.market
+                    }
+            }
+            ForEach(memes) { held in
+                ledgerRow(
+                    mark: { MarketTokenLogo(symbol: held.token.symbol, size: 40, remoteURL: held.token.artworkURL) },
+                    title: held.token.symbol,
+                    subtitle: "\(SolanaTokenFormat.amount(held.amount)) on Solana",
+                    value: hidesBalance ? "•••••" : held.value.map { DisplayCurrency.shared.format($0) } ?? Unavailable.text,
+                    detail: held.token.change.map { String(format: "%+.1f%% today", $0) },
+                    tint: (held.token.change ?? 0) < 0 ? DeskColor.fall : DeskColor.rise) {
+                        openToken = .init(chainIndex: held.token.chainIndex, contract: held.token.contract, symbol: held.token.symbol)
                     }
             }
             if !bets.isEmpty {

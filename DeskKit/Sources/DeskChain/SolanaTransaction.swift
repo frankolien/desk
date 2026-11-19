@@ -137,4 +137,11 @@ public enum SolanaPrograms {
     /// Jupiter Perps: opening and closing a position (a request its keeper then fills).
     public static let jupiterPerps = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"
     public static let perps: Set<String> = [computeBudget, jupiterPerps]
+    public static let tokenProgram = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    public static let token2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+    public static let system = "11111111111111111111111111111111"
+    public static let dflowRouter = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"
+    /// Buying and selling Solana tokens through Jupiter Ultra, by whichever of its routers
+    /// (its own, DFlow's or its RFQ) quotes best. Memecoins move between Token and Token-2022.
+    public static let tokenSwap: Set<String> = [computeBudget, associatedToken, tokenProgram, token2022, system, jupiterSwap, jupiterQuote, dflowRouter]
 }
