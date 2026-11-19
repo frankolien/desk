@@ -90,18 +90,29 @@ export function tokenRow(t) {
 /// Trending on Solana, or just pump.fun's launches. Thin pools are left out: a memecoin with
 /// a few thousand dollars behind it moves 20% on a $50 buy.
 export async function tokenList({ fetchImpl = fetch, kind }) {
-  // pump.fun's launches are a few of each board, so its list reads several, freshest first.
-  const boards = kind === "pump" ? ["toptrending/5m", "toptrending/1h", "toptraded/1h", "toptrending/6h"] : ["toptrending/1h"];
+  // pump.fun's launches are a few of each board, so its lists read several, freshest first.
+  const boards = kind === "solana" ? ["toptrending/1h"] : ["toptrending/5m", "toptrending/1h", "toptraded/1h", "toptrending/6h"];
   const read = await Promise.all(boards.map((board) => getJSON(fetchImpl, `${TOKENS}/${board}?limit=100`).catch(() => ({ ok: false }))));
   if (!read.some((r) => r.ok && Array.isArray(r.json))) throw new Error("Jupiter's token list is unavailable");
   const seen = new Set();
   const json = read.flatMap((r) => (r.ok && Array.isArray(r.json) ? r.json : [])).filter((t) => t?.id && !seen.has(t.id) && seen.add(t.id));
   const usable = json.filter((t) => solanaAddress(t?.id) && !SKIP.has(t.id) && (num(t.usdPrice) ?? 0) > 0 && readable(t.symbol));
-  const picked = kind === "pump"
-    // Jupiter's organic score marks launches pumped by bots, where scams and worse collect.
-    ? usable.filter((t) => t.launchpad === "pump.fun" && (num(t.liquidity) ?? 0) >= 10_000 && t.organicScoreLabel !== "low")
-    : usable.filter((t) => (num(t.liquidity) ?? 0) >= 25_000 && (num(t.mcap) ?? 0) >= 250_000);
-  return picked.slice(0, 40).map(tokenRow);
+  // Jupiter's organic score marks launches pumped by bots, where scams and worse collect.
+  const pump = (t) => t.launchpad === "pump.fun" && (num(t.liquidity) ?? 0) >= 10_000 && t.organicScoreLabel !== "low";
+  const established = (t) => (num(t.liquidity) ?? 0) >= 25_000 && (num(t.mcap) ?? 0) >= 250_000;
+  if (kind === "all") {
+    // What's moving on Solana as one list: launches first, two to every established token,
+    // the way people come looking for them.
+    const launches = usable.filter((t) => t.launchpad && (num(t.liquidity) ?? 0) >= 10_000 && t.organicScoreLabel !== "low");
+    const rest = usable.filter((t) => !t.launchpad && established(t) && t.organicScoreLabel !== "low");
+    const mixed = [];
+    for (let i = 0; mixed.length < 40 && (i < launches.length || i / 2 < rest.length); i += 1) {
+      if (launches[i]) mixed.push(launches[i]);
+      if (i % 2 === 1 && rest[(i - 1) / 2]) mixed.push(rest[(i - 1) / 2]);
+    }
+    return mixed.map(tokenRow);
+  }
+  return usable.filter(kind === "pump" ? pump : established).slice(0, 40).map(tokenRow);
 }
 
 /// Solana tokens matching a name, symbol or mint, from Jupiter's search (pump.fun launches

@@ -186,6 +186,26 @@ export default async function handler(req, res) {
   // (Jupiter's boards, bought from the Solana side); default trending.
   const sort = String(req.query.sort ?? "");
   try {
+    if (!query && sort === "trending") {
+      // One list, whatever the chain: Solana's movers (pump.fun's launches among them), two to
+      // every one from the other chains Desk can buy on. Nobody picks a chain to find a token.
+      const { value, stale } = await lastGood(redisStore(), "swr:discovery:everywhere2", { freshMs: 30_000, keepS: 86_400 }, async () => {
+        const [solana, rows] = await Promise.all([
+          tokenList({ kind: "all" }).catch(() => []),
+          okxGet("/api/v6/dex/market/token/hot-token", { rankingType: "4", rankingTimeFrame: "4", riskFilter: "true", stableTokenFilter: "true", limit: "40" }).catch(() => []),
+        ]);
+        const others = rows.map(normalize).filter((t) => t.symbol && t.contract && t.chainIndex !== SOLANA && t.buyable);
+        const tokens = [];
+        for (let i = 0; tokens.length < 60 && (i < solana.length || i / 2 < others.length); i += 1) {
+          if (solana[i]) tokens.push(solana[i]);
+          if (i % 2 === 1 && others[(i - 1) / 2]) tokens.push(others[(i - 1) / 2]);
+        }
+        if (!tokens.length) throw new Error("No trending tokens right now");
+        return { mode: "trending", observedAt: Date.now(), tokens };
+      });
+      res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=30, stale-while-revalidate=90");
+      return res.status(200).json(stale ? { ...value, refreshing: true } : value);
+    }
     if (!query && (sort === "solana" || sort === "pump")) {
       const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter2:${sort}`, { freshMs: 30_000, keepS: 86_400 },
         async () => ({ mode: sort, observedAt: Date.now(), tokens: await tokenList({ kind: sort }) }));
