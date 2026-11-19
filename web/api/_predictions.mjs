@@ -6,6 +6,8 @@
 /// answer; each market is a Yes/No pair priced in cents on the dollar. A two-sided market with
 /// named sides (a match) carries its own labels in place of Yes and No.
 
+import ODDS from "./_updown-odds.mjs";
+
 const GAMMA = "https://gamma-api.polymarket.com";
 const CLOB = "https://clob.polymarket.com";
 const SITE = "https://polymarket.com";
@@ -211,6 +213,17 @@ async function livePrice(fetchImpl, token) {
   return displayPrice(book, last);
 }
 
+/// How sides priced like this one did before: of the sides seen at this price (5-cent buckets)
+/// with this much of the window left, how many won. Null where the history is too thin to say.
+export function pastOdds(window, price, secondsLeft) {
+  const table = ODDS[window];
+  if (!table || !(price > 0 && price < 1)) return null;
+  const phase = table.phases.find(([, lo, hi]) => secondsLeft > lo && secondsLeft <= hi);
+  const cell = phase ? table.counts[phase[0]]?.[String(Math.min(19, Math.floor(price * 20)) * 5)] : null;
+  if (!cell || cell[1] < 50) return null;
+  return { won: cell[0], of: cell[1], rate: Math.round((cell[0] / cell[1]) * 1000) / 1000 };
+}
+
 export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", now = Date.now() }) {
   if (!UPDOWN_COINS[coin] || !UPDOWN_WINDOWS[window]) return null;
   const { seconds } = UPDOWN_WINDOWS[window];
@@ -224,7 +237,11 @@ export async function upDown({ fetchImpl = fetch, coin = "btc", window = "5m", n
   const market = current?.markets?.[0];
   const outcome = market ? outcomeOf(market) : null;
   if (!outcome) return null;
-  const [up, down] = await Promise.all(outcome.sides.map(async (side) => ({ ...side, price: (await livePrice(fetchImpl, side.token)) ?? side.price })));
+  const left = start + seconds - now / 1000;
+  const [up, down] = await Promise.all(outcome.sides.map(async (side) => {
+    const price = (await livePrice(fetchImpl, side.token)) ?? side.price;
+    return { ...side, price, past: pastOdds(window, price, left) };
+  }));
   return {
     coin, symbol: UPDOWN_COINS[coin], window,
     id: String(current.id),

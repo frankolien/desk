@@ -166,3 +166,14 @@ test("a side's price is the book's middle while the spread is tight, else the la
   assert.equal(displayPrice(book([], [0.99]), null), null);
   assert.equal(displayPrice(null, 0.7), 0.7);
 });
+
+test("past odds: sides priced like this one, by time left, and nothing where history is thin", async () => {
+  const { pastOdds } = await import("../api/_predictions.mjs");
+  const even = pastOdds("15m", 0.52, 800);
+  assert.ok(even.of > 1000 && even.rate > 0.45 && even.rate < 0.6, JSON.stringify(even));
+  const late = pastOdds("5m", 0.96, 30);
+  assert.ok(late.rate > 0.9, JSON.stringify(late));
+  assert.equal(pastOdds("5m", 0.5, 400), null, "outside the window");
+  assert.equal(pastOdds("1h", 0.5, 100), null);
+  assert.equal(pastOdds("5m", 1, 100), null);
+});
