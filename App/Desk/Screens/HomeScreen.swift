@@ -45,6 +45,8 @@ struct HomeScreen: View {
     @AppStorage("desk.firstOpened") private var firstOpened: Double = 0
     @State private var spot = SpotHoldingsModel()
     @State private var openToken: TokenOpenRequest.Target?
+    /// A Solana perp's market, pushed from its row.
+    @State private var openSolanaPerp: String?
     /// Everything this screen presents as a sheet goes through one slot: separate `.sheet`
     /// modifiers on one view leave the next one unable to open until something redraws.
     @State private var overlay: Overlay?
@@ -239,6 +241,9 @@ struct HomeScreen: View {
             SpotTokenPage(target: target, model: model)
                 .toolbar(.hidden, for: .tabBar)
         }
+        .navigationDestination(item: $openSolanaPerp) { symbol in
+            SolanaPerpDetailScreen(app: model, symbol: symbol)
+        }
         .sheet(item: $overlay, onDismiss: { if Showcase.spotTrading { Task { await spot.refresh() } } }) { overlay in
             switch overlay {
             case .holding(let holding):
@@ -290,6 +295,7 @@ struct HomeScreen: View {
         #endif
         .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
         .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
+        .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
         .task(id: model.address) {
             if let address = model.address { await IdentityDirectory.shared.resolve([address.checksummed]) }
         }
@@ -718,7 +724,7 @@ struct HomeScreen: View {
     private var ledger: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0)))" : "Closed (\(model.closedTrades.count))")
+                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count))" : "Closed (\(model.closedTrades.count))")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Spacer()
@@ -788,11 +794,26 @@ struct HomeScreen: View {
         return onTrade
     }
 
+    /// Perps on Solana, part of the same book as Perpl's.
+    private var solanaPerps: [SolanaPerpPosition] { SolanaPerpsAccount.shared.positions }
+
+    /// Bets still running or won and waiting, as Your bets lists them.
+    private var openBets: [Bet] {
+        PredictionsAccount.shared.bets.filter { !$0.claimed && ($0.claimable || ($0.value ?? 0) >= 0.01) }
+    }
+
+    private func solanaSubtitle(_ position: SolanaPerpPosition) -> String {
+        let liquidation = position.liquidation.map { "Liq. " + SolanaPerpFormat.price($0) } ?? "Liq. \(Unavailable.text)"
+        return SolanaPerpsAccount.shared.cover(for: position) == nil ? liquidation + " · Solana" : liquidation + " · Protected"
+    }
+
     @ViewBuilder
     private var openRows: some View {
         let perps = filter == .tokens ? [] : positionContexts
         let tokens = filter == .perps || !Showcase.spotTrading ? [] : spot.holdings
-        if perps.isEmpty && tokens.isEmpty {
+        let solana = filter == .tokens ? [] : solanaPerps
+        let bets = filter == .all ? openBets : []
+        if perps.isEmpty && tokens.isEmpty && solana.isEmpty && bets.isEmpty {
             emptyLine(filter == .tokens ? "No tokens bought through Desk yet" : unreadBookLine ?? "No open positions",
                       action: unreadBookAction)
         } else {
@@ -819,6 +840,27 @@ struct HomeScreen: View {
                     tint: (holding.changeSincePaid ?? 0) < 0 ? DeskColor.fall : DeskColor.rise) {
                         overlay = .holding(holding)
                     }
+            }
+            ForEach(solana) { position in
+                ledgerRow(
+                    mark: { MarketTokenLogo(symbol: position.market, size: 40, jupiter: true) },
+                    title: "\(position.isLong ? "Long" : "Short") \(position.market) · \(Int(position.leverage.rounded()))×",
+                    subtitle: solanaSubtitle(position),
+                    value: hidesBalance ? "•••••" : String(format: "%+.2f AUSD", position.pnl),
+                    detail: String(format: "%+.1f%% on margin", position.pnlPercent),
+                    tint: position.pnl >= 0 ? DeskColor.rise : DeskColor.fall) {
+                        openSolanaPerp = position.market
+                    }
+            }
+            if !bets.isEmpty {
+                Text("Bets")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .textCase(.uppercase)
+                    .padding(.top, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                YourBets(app: model, empty: nil)
+                    .foregroundStyle(DeskColor.nightText.color)
             }
         }
     }
