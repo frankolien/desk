@@ -109,7 +109,7 @@ enum SolanaPerpsAPI {
     private struct Sent: Decodable { let signature: String }
     private struct Refusal: Decodable { let error: String?; let reason: String? }
 
-    private static var base: URL {
+    static var base: URL {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-api-base"), index + 1 < arguments.count, let url = URL(string: arguments[index + 1] + "/api/market-snapshot") { return url }

@@ -27,7 +27,7 @@ final class TrackedWallets {
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let stored = try? JSONDecoder().decode([TrackedWallet].self, from: data) {
-            list = stored.filter { Self.isEVM($0.address) }
+            list = stored.filter { Self.isValid($0.address) }
         } else {
             list = []
         }
@@ -62,7 +62,8 @@ final class TrackedWallets {
         list.map { ["address": $0.id, "name": $0.name, "minUsd": $0.minUsd, "firstBuysOnly": $0.firstBuysOnly] }
     }
 
-    static func isValid(_ address: String) -> Bool { isEVM(address) }
+    /// Monad and Solana wallets both: Solana's buys can be bought the same now.
+    static func isValid(_ address: String) -> Bool { isEVM(address) || isSolana(address) }
 
     static func isEVM(_ address: String) -> Bool {
         address.count == 42 && address.hasPrefix("0x") && address.dropFirst(2).allSatisfy(\.isHexDigit)

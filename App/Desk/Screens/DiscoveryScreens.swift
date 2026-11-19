@@ -159,7 +159,7 @@ struct MarketSearchScreen: View {
 
     private var looksLikeAName: Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.hasPrefix("@") || text.hasPrefix("0x")
+        return text.hasPrefix("@") || text.hasPrefix("0x") || TrackedWallets.isSolana(text)
             || text.contains(".") && !text.contains(" ")
             || Self.looksLikeATag(text)
     }
@@ -3738,6 +3738,10 @@ private struct WalletProfileScreen: View {
                         Button { statusAction() } label: { statusLabel(status) }
                             .buttonStyle(.plain)
                             .padding(.top, 10)
+                    }
+
+                    if isSolana {
+                        SolanaPerpRecordCard(address: wallet.address).padding(.top, 12)
                     }
 
                     // Token trades are copied from Desk's server behind a key fenced on-chain

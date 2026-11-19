@@ -116,13 +116,14 @@ function parseWallets(wallets) {
   const seen = new Set();
   for (const entry of wallets) {
     if (!entry || typeof entry !== "object") return null;
-    if (isSolanaAddress(entry.address)) continue;
-    if (!validAddress(entry.address)) return null;
+    // Solana's addresses are case-sensitive base58; EVM ones are kept lowercase.
+    const solana = isSolanaAddress(entry.address);
+    if (!solana && !validAddress(entry.address)) return null;
     const { name, minUsd, firstBuysOnly } = entry;
     if (name != null && typeof name !== "string") return null;
     if (minUsd != null && (typeof minUsd !== "number" || !Number.isFinite(minUsd) || minUsd < 0)) return null;
     if (firstBuysOnly != null && typeof firstBuysOnly !== "boolean") return null;
-    const address = entry.address.toLowerCase();
+    const address = solana ? entry.address : entry.address.toLowerCase();
     if (seen.has(address)) continue;
     seen.add(address);
     out.push({

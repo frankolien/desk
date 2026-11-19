@@ -109,7 +109,8 @@ final class IdentityDirectory {
         for raw in addresses {
             let address = key(for: raw)
             let evm = address.count == 42 && address.hasPrefix("0x")
-            guard evm, seen.insert(address).inserted, !inFlight.contains(address) else { continue }
+            // Solana wallets have names too (.sol, through Bonfida's reverse lookup).
+            guard evm || TrackedWallets.isSolana(address), seen.insert(address).inserted, !inFlight.contains(address) else { continue }
             if !fresh, let at = fetchedAt[address], now.timeIntervalSince(at) < Self.maxAge { continue }
             wanted.append(address)
         }
@@ -153,14 +154,11 @@ final class IdentityDirectory {
     func lookup(_ query: String) async -> NameResult {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { return .notFound }
-        // Desk trades on EVM chains only: a Solana address or name is not found rather than
-        // followed to a wallet page nothing here can act on.
-        if TrackedWallets.isSolana(trimmed) { return .notFound }
+        // Solana wallets are people too, now that their tokens and perps trade here.
+        if TrackedWallets.isSolana(trimmed) { return .wallet(address: trimmed, identity: identity(for: trimmed)) }
         if TrackedWallets.isEVM(trimmed) {
             return .wallet(address: trimmed.lowercased(), identity: identity(for: trimmed))
         }
-        let lower = trimmed.lowercased()
-        if lower.hasSuffix(".sol") || lower.hasSuffix(".solana") || lower.hasSuffix(".sns") { return .notFound }
         var components = URLComponents(string: Self.endpoint)!
         components.queryItems = [URLQueryItem(name: "view", value: "lookup"), URLQueryItem(name: "q", value: trimmed)]
         guard let url = components.url,
@@ -170,7 +168,7 @@ final class IdentityDirectory {
         guard status == 200,
               let body = try? JSONDecoder().decode(LookupResponse.self, from: data),
               let address = body.address else { return .unavailable }
-        if body.chain == "solana" { return .notFound }
+        if body.chain == "solana" { return .solana(name: body.name ?? trimmed, address: address) }
         if let identity = body.identity {
             identities[address.lowercased()] = identity
             fetchedAt[address.lowercased()] = .now
