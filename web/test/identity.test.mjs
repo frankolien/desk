@@ -146,7 +146,11 @@ test("Solana names resolve to Solana addresses, never EVM trader identities", as
   assert.deepEqual(await lookupName("Bonfida.solana", { fetchImpl }), {
     address: solana, source: "sns", chain: "solana", name: "bonfida.sol",
   });
-  assert.ok(calls.every((url) => url.includes("sdk-proxy-v2.sns.id/resolve/bonfida.sol")));
+  assert.ok(calls.every((url) => url.includes("sdk-proxy.sns.id/resolve/bonfida.sol")), "the v1 proxy answers first");
+
+  // v1 down: v2 still answers.
+  const fallback = async (url) => { if (String(url).includes("sdk-proxy.sns.id")) throw new Error("down"); return json({ s: "ok", result: solana }); };
+  assert.equal((await lookupName("bonfida.sol", { fetchImpl: fallback })).address, solana);
 
   const handler = createHandler({
     chain: { async accountByAddress() { throw new Error("Solana name reached Perpl"); } },

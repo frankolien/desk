@@ -10,6 +10,7 @@ const NNS_URL = "https://api.nad.domains/v1/protocol/profiles";
 const NADFUN_URL = "https://api.nad.fun/profile/";
 const NEYNAR_URL = "https://api.neynar.com/v2/farcaster/user/bulk-by-address/";
 const SNS_PRIMARY_URL = "https://sns-api.bonfida.com/v2/user/fav-domains/";
+const SNS_RESOLVERS = ["https://sdk-proxy.sns.id", "https://sdk-proxy-v2.sns.id"];
 const TTL_SECONDS = 24 * 3600;
 const NADFUN_DEFAULT_IMAGE = /\/default_profile_\d+\.png$/i;
 
@@ -201,16 +202,20 @@ export async function lookupName(query, { fetchImpl = fetch, ensAddress = null, 
   if (/\.(sol|sns|solana)$/.test(lower)) {
     const name = lower.endsWith(".solana") ? `${lower.slice(0, -7)}.sol` : lower;
     if (!/^(?:[a-z0-9-]+\.){1,2}(?:sol|sns)$/.test(name)) return null;
-    try {
-      const response = await fetchImpl(`https://sdk-proxy-v2.sns.id/resolve/${encodeURIComponent(name)}`);
-      if (response.status >= 500) throw new NameLookupUnavailable("Solana name service is unavailable.");
-      const body = response.ok ? await response.json() : null;
-      const address = String(body?.s === "ok" ? body.result : "");
-      if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return { address, source: "sns", chain: "solana", name };
-    } catch (error) {
-      if (error instanceof NameLookupUnavailable) throw error;
-      throw new NameLookupUnavailable("Solana name service is unavailable.");
+    // Bonfida's v2 proxy began answering "Unsupported TLD" for every name in Nov 2026; v1
+    // still resolves, so it goes first and v2 stays as the fallback.
+    let reached = false;
+    for (const host of SNS_RESOLVERS) {
+      try {
+        const response = await fetchImpl(`${host}/resolve/${encodeURIComponent(name)}`);
+        if (response.status >= 500) continue;
+        reached = true;
+        const body = response.ok ? await response.json() : null;
+        const address = String(body?.s === "ok" ? body.result : "");
+        if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return { address, source: "sns", chain: "solana", name };
+      } catch { /* the next resolver */ }
     }
+    if (!reached) throw new NameLookupUnavailable("Solana name service is unavailable.");
     return null;
   }
   if (lower.endsWith(".nad")) {
