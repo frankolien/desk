@@ -193,3 +193,19 @@ test("one board: a trader's markets added together, counted once per market, bes
   assert.deepEqual(out.body.traders.map((t) => [t.owner, t.pnl, t.volume]), [[B, 9, 1], [A, 6, 100]]);
   assert.deepEqual(out.body.traders[1].markets, ["BTC", "SOL"]);
 });
+
+test("a history Jupiter wouldn't hand over is an error, not a trader with no trades", async () => {
+  let calls = 0;
+  const flaky = async (url) => { if (url.includes("/trades?")) { calls += 1; return reply({ code: 429 }, 429); } return reply({ dataList: [] }); };
+  const out = await traderProfile({ fetchImpl: flaky, owner: OWNER, retryMs: 0 });
+  assert.equal(out.status, 502);
+  assert.equal(calls, 2, "tried twice");
+  let first = true;
+  const once = async (url) => {
+    if (url.includes("/trades?") && first) { first = false; return reply({}, 429); }
+    return reply({ dataList: url.includes("/trades?") ? [{ mint: MARKETS.SOL.mint, side: "long", action: "Decrease", size: "5", pnl: "2", createdTime: Date.now() / 1000 }] : [] });
+  };
+  const retried = await traderProfile({ fetchImpl: once, owner: OWNER, retryMs: 0 });
+  assert.equal(retried.status, 200);
+  assert.equal(retried.body.week.closes, 1);
+});

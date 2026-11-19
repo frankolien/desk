@@ -289,12 +289,17 @@ export async function leaders({ fetchImpl = fetch, now = Date.now() }) {
   return { status: 200, body: { since: boards.find(Boolean)?.start ?? null, traders } };
 }
 
-export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now() }) {
+export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now(), retryMs = 400 }) {
   if (!solanaAddress(owner)) return refusal(400, "A Solana address is required.", "invalid");
   const trades = [];
   // A hundred at a time, newest first, until a page reaches back past 30 days (five pages at most).
   for (let start = 0; start < 500; start += 100) {
-    const { ok, json } = await call(fetchImpl, `/trades?walletAddress=${owner}&start=${start}&end=${start + 100}`).catch(() => ({ ok: false }));
+    const read = () => call(fetchImpl, `/trades?walletAddress=${owner}&start=${start}&end=${start + 100}`).catch(() => ({ ok: false }));
+    // Jupiter's keyless API turns some calls away when busy; one more try, a moment later.
+    let { ok, json } = await read();
+    if (!ok) { await new Promise((r) => setTimeout(r, retryMs)); ({ ok, json } = await read()); }
+    // A history that couldn't be read is not an empty one: say so rather than show zeros.
+    if (!ok && start === 0) return refusal(502, "Jupiter couldn't be reached right now.", "unavailable");
     const page = ok && Array.isArray(json?.dataList) ? json.dataList.map(tradeRow) : [];
     trades.push(...page);
     if (page.length < 100 || (page.at(-1)?.at ?? 0) < now / 1000 - 30 * DAY) break;
