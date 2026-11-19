@@ -6,7 +6,7 @@ import UIKit
 /// What a bet is on: an Up or Down round, or one answer of any prediction event. Two sides,
 /// the first drawn green and the second red, priced in dollars a share.
 struct BetTicket {
-    struct Side { let label: String; let price: Double }
+    struct Side { let label: String; let price: Double; var past: UpDownRound.Past? = nil }
     enum Logo { case coin(String), image(URL?) }
 
     /// Polymarket's event id and market id, which is how the server finds it on Jupiter.
@@ -168,6 +168,8 @@ struct BetTicketSheet: View {
         .padding(.top, 6)
         details
             .padding(.top, 22)
+        honestOdds
+            .padding(.top, 10)
         Spacer(minLength: 12)
         if case .failed(let sentence) = phase {
             Label(sentence, systemImage: "exclamationmark.circle.fill")
@@ -223,6 +225,30 @@ struct BetTicketSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 16)
         .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// The odds as they are: what sides at this price have done before (Up or Down keeps the
+    /// history), and the chance this one needs to come out ahead once fees are paid. A side
+    /// near a dollar can't pay at all, and says so.
+    private var honestOdds: some View {
+        let price = picked.price
+        let cents = UpDownScreen.cents(price)
+        let needs = Int((perShare * 100).rounded(.up))
+        let text: String
+        let warns = perShare >= 1
+        if warns {
+            text = "At \(cents) this can't pay after fees: a win returns less than it costs."
+        } else if let past = picked.past {
+            text = "At this point in past rounds, \(cents) sides won \(Int((past.rate * 100).rounded()))% of \(past.of.formatted()). This needs \(needs)% to profit after fees."
+        } else {
+            text = "The price puts this at \(Int((price * 100).rounded()))%. It needs \(needs)% to profit after fees."
+        }
+        return Label(text, systemImage: warns ? "exclamationmark.triangle.fill" : "chart.bar.fill")
+            .font(.footnote)
+            .foregroundStyle(warns ? DeskColor.fall.color : .secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
     }
 
     private func detail(_ title: String, _ value: String?) -> some View {

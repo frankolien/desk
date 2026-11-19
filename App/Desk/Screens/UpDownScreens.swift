@@ -21,7 +21,9 @@ enum UpDownWindow: String, CaseIterable, Identifiable {
 }
 
 struct UpDownRound: Decodable, Equatable {
-    struct Side: Decodable, Equatable { let label: String; let price: Double; let token: String }
+    struct Side: Decodable, Equatable { let label: String; let price: Double; let token: String; var past: Past? = nil }
+    /// Of the sides seen at this price with this much of a window left, how many won.
+    struct Past: Decodable, Equatable { let won: Int; let of: Int; let rate: Double }
     let id: String
     /// The market a bet names. Missing from an API that can't take bets yet.
     let market: String?
@@ -1043,7 +1045,8 @@ extension BetTicket {
     init(round: UpDownRound) {
         self.init(event: round.id, market: round.market, title: "\(round.symbol) Up or Down \(round.window)",
                   subtitle: UpDownScreen.span(round), logo: .coin(round.symbol),
-                  first: .init(label: "Up", price: round.up.price), second: .init(label: "Down", price: round.down.price),
+                  first: .init(label: "Up", price: round.up.price, past: round.up.past),
+                  second: .init(label: "Down", price: round.down.price, past: round.down.past),
                   closes: round.endDate, feeRate: Self.cryptoFeeRate(),
                   after: "You can cash it out from the round page any time before it ends.")
     }
