@@ -398,8 +398,17 @@ private struct DepositAddressView: View {
     @State private var problem: String?
     @State private var deposits: [DepositAPI.Deposit] = []
     @State private var copied = false
+    /// On Solana, USDC goes straight to the account's own Solana address, where bets and perps
+    /// spend it as it is; SOL and USDT go through the converting address.
+    @State private var direct = true
+    @State private var revealing = false
+    @State private var landed: Double?
+
+    private var predictions: PredictionsAccount { .shared }
+    private var isDirect: Bool { network == .solana && direct }
 
     private var address: String? {
+        if isDirect { return predictions.owner }
         guard let family = network.family else { return model.address?.checksummed }
         return addresses.byFamily[family]
     }
@@ -408,8 +417,10 @@ private struct DepositAddressView: View {
         switch network {
         case .monad:
             return "Send AUSD or USDC on Monad. AUSD lands as it is; USDC shows up under Add funds to convert in one tap."
+        case .solana where direct:
+            return "Send USDC on Solana from any wallet or exchange. It's in your balance in seconds, ready for bets and perps on Solana. Nothing to convert."
         case .solana:
-            return "Send USDC, USDT or SOL on Solana, from a wallet you own. It turns into AUSD in your balance within a minute or two. Send $5 or more."
+            return "Send SOL or USDT on Solana, from a wallet you own. It turns into AUSD in your balance within a minute or two. Send $5 or more."
         default:
             return "Send \(network.tokens) on \(network.name). It turns into AUSD in your balance within a minute or two. Send $5 or more; other tokens can't be returned."
         }
@@ -419,6 +430,13 @@ private struct DepositAddressView: View {
         ScrollView {
             VStack(spacing: 20) {
                 ChainTile(network: network, size: 56)
+                if network == .solana {
+                    Picker("What you're sending", selection: $direct.animation(.snappy)) {
+                        Text("USDC").tag(true)
+                        Text("SOL or USDT").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Text(instructions)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -440,10 +458,23 @@ private struct DepositAddressView: View {
                     .controlSize(.large)
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
+                } else if isDirect {
+                    // The Solana address comes from the passkey: one Face ID, nothing signed.
+                    Button { reveal() } label: {
+                        if revealing { ProgressView() } else { Label("Show my Solana address", systemImage: "faceid") }
+                    }
+                    .deskSecondaryButton()
+                    .controlSize(.large)
+                    .frame(height: 200)
                 } else {
                     ProgressView().frame(height: 200)
                 }
-                if !deposits.isEmpty {
+                if isDirect, let landed {
+                    Label(String(format: "%.2f arrived. It's in your balance.", landed), systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DeskColor.rise.color)
+                }
+                if !deposits.isEmpty && !isDirect {
                     VStack(spacing: 8) {
                         ForEach(deposits.prefix(4)) { deposit in
                             LabeledContent(deposit.sentLine) {
@@ -462,7 +493,39 @@ private struct DepositAddressView: View {
         .fitsSheet(network.rawValue, into: $heights)
         .navigationTitle("Deposit on \(network.name)")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await follow() }
+        .task(id: isDirect) { if isDirect { await watchDirect() } else { await follow() } }
+    }
+
+    private func reveal() {
+        guard !revealing else { return }
+        revealing = true
+        problem = nil
+        Task {
+            predictions.bind(wallet: model.address?.checksummed)
+            do { try await predictions.turnOn(model: model) } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+            revealing = false
+        }
+    }
+
+    /// Watches the Solana side while the address is up, and says when money lands.
+    private func watchDirect() async {
+        predictions.bind(wallet: model.address?.checksummed)
+        await predictions.refresh()
+        var before = predictions.overview == nil ? nil : predictions.dollars
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            guard predictions.owner != nil else { continue }
+            await predictions.refresh()
+            guard predictions.overview != nil else { continue }
+            if let before, predictions.dollars > before + 0.009 {
+                withAnimation(.snappy) { landed = (landed ?? 0) + predictions.dollars - before }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                await model.refreshBalances()
+            }
+            before = predictions.dollars
+        }
     }
 
     /// Makes (or fetches) the address, then watches what arrives there while it's on screen.
