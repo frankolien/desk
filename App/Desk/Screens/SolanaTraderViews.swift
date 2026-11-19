@@ -29,7 +29,52 @@ struct SolanaTraderRecord: Decodable, Equatable {
     var isEmpty: Bool { month.closes == 0 && positions.isEmpty && trades.isEmpty }
 }
 
+/// One of this week's best Jupiter Perps traders (view=perp-leaders).
+struct SolanaLeader: Decodable, Identifiable, Equatable {
+    let owner: String
+    let pnl: Double
+    let volume: Double
+    let markets: [String]
+    var id: String { owner }
+}
+
+/// A top trader wherever they trade: Perpl's ranked by open profit, Jupiter's by profit taken
+/// this week. One list, ranked by money.
+enum TopTrader: Identifiable {
+    case perpl(TraderSnapshot)
+    case solana(SolanaLeader)
+
+    var id: String {
+        switch self {
+        case .perpl(let trader): trader.id
+        case .solana(let leader): leader.owner
+        }
+    }
+    var address: String {
+        switch self {
+        case .perpl(let trader): trader.address
+        case .solana(let leader): leader.owner
+        }
+    }
+    var money: Double {
+        switch self {
+        case .perpl(let trader): trader.pnl.flatMap(Double.init) ?? 0
+        case .solana(let leader): leader.pnl
+        }
+    }
+}
+
 extension SolanaPerpsAPI {
+    static func leaders() async throws -> [SolanaLeader] {
+        struct Board: Decodable { let traders: [SolanaLeader] }
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "view", value: "perp-leaders")]
+        guard let url = components.url else { throw URLError(.badURL) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(Board.self, from: data).traders
+    }
+
     static func trader(_ owner: String) async throws -> SolanaTraderRecord {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.queryItems = [.init(name: "view", value: "perp-trader"), .init(name: "owner", value: owner)]

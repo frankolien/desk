@@ -90,6 +90,7 @@ struct SolanaPerpDetailScreen: View {
     @State private var tickFade: Task<Void, Never>?
     @State private var scrubbing = false
     @State private var tab: Tab = .pool
+    @State private var openTrader: String?
     @State private var detail: SolanaPerpMarketDetail?
 
     /// Where Perpl's page has its book and holders: Jupiter has no book, so the pool it trades
@@ -143,6 +144,10 @@ struct SolanaPerpDetailScreen: View {
         .statusBarHidden(scrubbing)
         .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
         .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
+        .navigationDestination(item: $openTrader) { address in
+            TrackedWalletProfile(address: address, model: app)
+                .toolbar(.hidden, for: .navigationBar)
+        }
         .task {
             while !Task.isCancelled {
                 if let fresh = try? await SolanaPerpsAPI.detail(market: symbol) { withAnimation(.snappy) { detail = fresh } }
@@ -429,7 +434,7 @@ struct SolanaPerpDetailScreen: View {
                     .foregroundStyle(DeskColor.nightMuted.color)
                     .padding(.bottom, 6)
                 ForEach(Array(traders.enumerated()), id: \.element.id) { rank, trader in
-                    HStack(spacing: 12) {
+                    Button { openTrader = trader.owner } label: { HStack(spacing: 12) {
                         Text("\(rank + 1)")
                             .font(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(DeskColor.nightMuted.color)
@@ -446,8 +451,13 @@ struct SolanaPerpDetailScreen: View {
                         Text((trader.pnl >= 0 ? "+" : "−") + TraderFormat.compact(abs(trader.pnl)))
                             .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(trader.pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(DeskColor.nightMuted.color)
                     }
                     .frame(height: 56)
+                    .contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
                 }
             }
         } else if detail != nil {

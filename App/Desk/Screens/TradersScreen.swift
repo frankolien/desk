@@ -82,6 +82,15 @@ struct MarketCrowd: Decodable, Identifiable, Hashable {
 final class TraderDirectory {
     private(set) var top: [TraderSnapshot] = []
     private(set) var topProblem: String?
+    /// This week's best on Jupiter Perps, ranked with Perpl's in one list.
+    private(set) var solanaTop: [SolanaLeader] = []
+
+    /// Everyone at the top, whichever venue they trade on, by money made.
+    var mixedTop: [TopTrader] {
+        (top.map(TopTrader.perpl) + solanaTop.map(TopTrader.solana)).enumerated()
+            .sorted { $0.element.money == $1.element.money ? $0.offset < $1.offset : $0.element.money > $1.element.money }
+            .map(\.element)
+    }
     private(set) var following: [TraderSnapshot] = []
     private(set) var followed: [String]
     private(set) var nicknames: [String: String]
@@ -202,6 +211,11 @@ final class TraderDirectory {
     }
 
     func refreshTop() async {
+        async let solana = try? SolanaPerpsAPI.leaders()
+        if let leaders = await solana, !leaders.isEmpty {
+            solanaTop = leaders
+            Task { await IdentityDirectory.shared.resolve(leaders.map(\.owner)) }
+        }
         guard let traders = await fetch(["view": "top"]) else {
             if top.isEmpty { topProblem = "Perpl mainnet could not be read right now." }
             return
@@ -462,7 +476,7 @@ struct TraderRecord: Sendable {
 }
 
 enum LeaderSort: String, CaseIterable, Identifiable {
-    case openPnL = "Open PnL", score = "Score", winRate = "Win rate", realised = "Realized"
+    case openPnL = "Profit", score = "Score", winRate = "Win rate", realised = "Realized"
     var id: String { rawValue }
 }
 
@@ -476,10 +490,19 @@ struct TradersFeed: View {
     let onOpenTracked: (TrackedWallet) -> Void
     let onEditTracked: (TrackedWallet) -> Void
     let onAdd: () -> Void
+    /// A trader who isn't on Perpl (a Solana wallet) opens as a wallet profile.
+    var onOpenWallet: (String) -> Void = { _ in }
     @State private var sort: LeaderSort = .openPnL
 
     private var trackedOnly: [TrackedWallet] {
         TrackedWallets.shared.list.filter { !directory.isFollowing($0.address) || directory.hasNoPerplAccount($0.address) }
+    }
+
+    /// Profit ranks every venue together; the other sorts are Perpl's own scores, so Solana's
+    /// traders follow those rows, by profit.
+    private var sortedLeaders: [TopTrader] {
+        if sort == .openPnL { return directory.mixedTop }
+        return sortedTop.map(TopTrader.perpl) + directory.solanaTop.sorted { $0.pnl > $1.pnl }.map(TopTrader.solana)
     }
 
     private var sortedTop: [TraderSnapshot] {
@@ -588,14 +611,14 @@ struct TradersFeed: View {
                 }
             }
 
-            if directory.top.isEmpty, let problem = directory.topProblem {
+            if directory.top.isEmpty, directory.solanaTop.isEmpty, let problem = directory.topProblem {
                 Label(problem, systemImage: "exclamationmark.circle.fill")
                     .font(DeskType.caption)
                     .foregroundStyle(DeskColor.nightMuted.color)
                     .padding(.top, 14)
             } else {
                 LazyVStack(spacing: 0) {
-                    if directory.top.isEmpty {
+                    if directory.top.isEmpty && directory.solanaTop.isEmpty {
                         ForEach(0..<8, id: \.self) { index in
                             LeaderRow(trader: TraderSnapshot(accountId: nil, address: "0x00000000000000000000000000000000000000\(index)0",
                                                              pnl: "1000", balance: nil, positions: []),
@@ -603,23 +626,34 @@ struct TradersFeed: View {
                                 .redacted(reason: .placeholder)
                         }
                     } else {
-                        let rows = sortedTop
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, trader in
-                            Button { onSelect(trader) } label: {
-                                LeaderRow(trader: trader, rank: index + 1, name: directory.name(for: trader.address),
-                                          score: directory.scores[trader.id], trades: directory.records[trader.id]?.trades,
-                                          metric: metric(for: trader),
-                                          isFollowed: directory.isFollowing(trader.address),
-                                          isLast: index == rows.count - 1)
+                        let rows = sortedLeaders
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            switch row {
+                            case .perpl(let trader):
+                                Button { onSelect(trader) } label: {
+                                    LeaderRow(trader: trader, rank: index + 1, name: directory.name(for: trader.address),
+                                              score: directory.scores[trader.id], trades: directory.records[trader.id]?.trades,
+                                              metric: metric(for: trader),
+                                              isFollowed: directory.isFollowing(trader.address),
+                                              isLast: index == rows.count - 1)
+                                }
+                                .buttonStyle(.plain)
+                            case .solana(let leader):
+                                Button { onOpenWallet(leader.owner) } label: {
+                                    SolanaLeaderRow(leader: leader, rank: index + 1,
+                                                    name: IdentityDirectory.shared.name(for: leader.owner) ?? Self.short(leader.owner),
+                                                    isFollowed: TrackedWallets.shared.isTracking(leader.owner),
+                                                    isLast: index == rows.count - 1)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .padding(.top, 6)
             }
 
-            Text("Live from Perpl mainnet. PnL is on open positions, funding included. Past results don't predict future ones.")
+            Text("Perpl traders: profit on open positions, live. Jupiter traders: profit taken this week. Past results don't predict future ones.")
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(DeskColor.nightMuted.color.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
@@ -627,6 +661,8 @@ struct TradersFeed: View {
             }
         }
     }
+
+    static func short(_ address: String) -> String { address.prefix(4) + "…" + address.suffix(4) }
 
     private func header(_ title: String, trailing: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
@@ -778,6 +814,54 @@ private struct LeaderRow: View {
             Text(TraderFormat.compact(trader.pnl.flatMap(Double.init), signed: true))
                 .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle((trader.isProfit ? DeskColor.rise : DeskColor.fall).color)
+        }
+        .padding(.vertical, 13)
+        .overlay(alignment: .bottom) {
+            if !isLast {
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.5).padding(.leading, 78)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// A Jupiter Perps trader in the top list: the same row as Perpl's, saying what they made this
+/// week and where.
+private struct SolanaLeaderRow: View {
+    let leader: SolanaLeader
+    let rank: Int
+    let name: String
+    var isFollowed = false
+    let isLast: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("\(rank)")
+                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(rank <= 3 ? DeskColor.nightText.color : DeskColor.nightMuted.color)
+                .frame(width: 20, alignment: .leading)
+            TraderAvatar(address: leader.owner, size: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightText.color)
+                        .lineLimit(1)
+                    if isFollowed {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DeskColor.nightMuted.color)
+                    }
+                }
+                Text("\(leader.markets.joined(separator: ", ")) · \(TraderFormat.compact(leader.volume)) vol this week")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(TraderFormat.compact(leader.pnl, signed: true))
+                .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle((leader.pnl >= 0 ? DeskColor.rise : DeskColor.fall).color)
         }
         .padding(.vertical, 13)
         .overlay(alignment: .bottom) {

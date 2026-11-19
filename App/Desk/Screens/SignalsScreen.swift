@@ -94,7 +94,11 @@ struct SignalsScreen: View {
                             TradersFeed(content: .top, directory: directory, copier: copier, onOpenCopying: { showsCopying = true },
                                         onSelect: { selectedTrader = $0 },
                                         onOpenTracked: { selectedTrackedWallet = $0 },
-                                        onEditTracked: { trackedEditing = $0 }, onAdd: { showsTrackNew = true })
+                                        onEditTracked: { trackedEditing = $0 }, onAdd: { showsTrackNew = true },
+                                        onOpenWallet: { address in
+                                            selectedTrackedWallet = TrackedWallets.shared.wallet(for: address)
+                                                ?? TrackedWallet(address: address, name: "", minUsd: 250, firstBuysOnly: false)
+                                        })
                                 .padding(.top, 26)
                                 .padding(.bottom, 130)
                         case .watchlist:
@@ -141,6 +145,7 @@ struct SignalsScreen: View {
                 if arguments.contains("-smart-money") { section = .smart }
                 if arguments.contains("watchlist") { section = .watchlist }
                 if arguments.contains("-smart-feed") { section = .smart }
+                if arguments.contains("-top-traders") { section = .top }
             }
             #endif
             .sheet(item: $trackedEditing) { wallet in

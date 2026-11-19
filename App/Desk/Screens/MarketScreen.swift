@@ -29,6 +29,8 @@ struct MarketScreen: View {
     @State private var showsUpDown = false
     @State private var selectedTrader: TraderSnapshot?
     @State private var openToken: TokenOpenRequest.Target?
+    /// A top trader who isn't on Perpl, opened as a wallet profile.
+    @State private var openWallet: String?
     @State private var directory = TraderDirectory()
     @State private var news = NewsModel()
     @State private var article: NewsItem?
@@ -119,6 +121,10 @@ struct MarketScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event, app: model) }
+            .navigationDestination(item: $openWallet) { address in
+                TrackedWalletProfile(address: address, model: model)
+                    .toolbar(.hidden, for: .tabBar)
+            }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
             .task { await predictions.load(.trending) }
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed) }
@@ -591,19 +597,34 @@ struct MarketScreen: View {
     private var topTraders: some View {
         VStack(alignment: .leading, spacing: 4) {
             sectionLink("Top Traders", action: onOpenTopTraders)
-            if directory.top.isEmpty {
+            let leaders = Array(directory.mixedTop.prefix(5))
+            if leaders.isEmpty {
                 placeholderRows(3).padding(.top, 10)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(directory.top.prefix(5).enumerated()), id: \.element.id) { index, trader in
-                        Button { selectedTrader = trader } label: {
-                            TopTraderRow(trader: trader, rank: index + 1,
-                                         name: directory.name(for: trader.address),
-                                         record: directory.records[trader.id],
-                                         isFollowed: directory.isFollowing(trader.address),
-                                         isLast: index == min(directory.top.count, 5) - 1)
+                    // Whoever made the most, on Perpl or on Jupiter: one ranking.
+                    ForEach(Array(leaders.enumerated()), id: \.element.id) { index, leader in
+                        switch leader {
+                        case .perpl(let trader):
+                            Button { selectedTrader = trader } label: {
+                                TopTraderRow(trader: trader, rank: index + 1,
+                                             name: directory.name(for: trader.address),
+                                             record: directory.records[trader.id],
+                                             isFollowed: directory.isFollowing(trader.address),
+                                             isLast: index == leaders.count - 1)
+                            }
+                            .buttonStyle(.plain)
+                        case .solana(let solana):
+                            Button { openWallet = solana.owner } label: {
+                                TopTraderRow(trader: TraderSnapshot(accountId: nil, address: solana.owner, pnl: String(solana.pnl), balance: nil, positions: []),
+                                             rank: index + 1,
+                                             name: IdentityDirectory.shared.name(for: solana.owner) ?? TradersFeed.short(solana.owner),
+                                             record: nil, isFollowed: TrackedWallets.shared.isTracking(solana.owner),
+                                             isLast: index == leaders.count - 1,
+                                             caption: "\(solana.markets.joined(separator: ", ")) · \(TraderFormat.compact(solana.volume)) vol this week")
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.top, 6)
@@ -822,8 +843,11 @@ private struct TopTraderRow: View {
     let record: TraderRecord?
     let isFollowed: Bool
     let isLast: Bool
+    /// Said in place of the score and positions, for a trader Desk reads elsewhere.
+    var caption: String? = nil
 
     private var detail: String {
+        if let caption { return caption }
         var parts: [String] = []
         if let score = record?.score { parts.append("Score \(score)") }
         let count = trader.positions.count
