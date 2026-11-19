@@ -11,6 +11,7 @@
 ///   POST view=perp-send         { transaction, action } → sent
 ///   GET  view=perp-market&market=   the pool behind a market (who's long, who's short, rates)
 ///                               and this week's top traders on it
+///   GET  view=perp-leaders       this week's best Jupiter Perps traders across BTC, ETH and SOL
 ///   GET  view=perp-trader&owner=   a wallet's Jupiter Perps record: 7 and 30 day profit, win
 ///                               rate and volume from its closes, recent trades, open positions
 ///   GET  view=perp-protect&market=&side=   the Up or Down window that pays if the coin goes
@@ -259,6 +260,35 @@ export function record(trades, now, days) {
   };
 }
 
+/// Jupiter ranks each market's week on its own; one board adds a trader's markets together.
+export async function leaders({ fetchImpl = fetch, now = Date.now() }) {
+  const year = new Date(now).getUTCFullYear();
+  const boards = await Promise.all(Object.entries(MARKETS).map(async ([symbol, m]) => {
+    const { ok, json } = await call(fetchImpl, `/top-traders?marketMint=${m.mint}&year=${year}&week=current`).catch(() => ({ ok: false }));
+    return ok ? { symbol, rows: [...(json?.topTradersByPnl ?? []), ...(json?.topTradersByVolume ?? [])], start: num(json?.startTimestamp) } : null;
+  }));
+  if (!boards.some(Boolean)) return refusal(502, "Jupiter couldn't be reached right now.", "unavailable");
+  const byOwner = new Map();
+  for (const board of boards.filter(Boolean)) {
+    const seen = new Set();
+    for (const row of board.rows) {
+      const owner = String(row?.owner ?? "");
+      // A trader can sit on both of a market's boards; count them once per market.
+      if (!solanaAddress(owner) || seen.has(owner)) continue;
+      seen.add(owner);
+      const entry = byOwner.get(owner) ?? { owner, pnl: 0, volume: 0, markets: [] };
+      entry.pnl += (num(row.totalPnlUsd) ?? 0) / 1e6;
+      entry.volume += (num(row.totalVolumeUsd) ?? 0) / 1e6;
+      entry.markets.push(board.symbol);
+      byOwner.set(owner, entry);
+    }
+  }
+  const traders = [...byOwner.values()]
+    .map((t) => ({ ...t, pnl: Math.round(t.pnl * 100) / 100, volume: Math.round(t.volume) }))
+    .sort((a, b) => b.pnl - a.pnl).slice(0, 50);
+  return { status: 200, body: { since: boards.find(Boolean)?.start ?? null, traders } };
+}
+
 export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now() }) {
   if (!solanaAddress(owner)) return refusal(400, "A Solana address is required.", "invalid");
   const trades = [];
@@ -333,6 +363,9 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     else if (view === "perp-market") {
       out = await marketDetail({ fetchImpl, market: req.query.market });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    } else if (view === "perp-leaders") {
+      out = await leaders({ fetchImpl });
+      if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=600");
     } else if (view === "perp-trader") {
       out = await traderProfile({ fetchImpl, owner: req.query.owner });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");

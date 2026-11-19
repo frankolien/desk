@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, marketDetail, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, leaders, marketDetail, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -178,4 +178,18 @@ test("a trader's profile pages back through history until it passes 30 days", as
   assert.equal(out.body.trades[0].market, "SOL");
   assert.equal(out.body.week.closes, 43, "every 4 hours for 7 days, both ends counted");
   assert.equal((await traderProfile({ fetchImpl, owner: "nope" })).status, 400);
+});
+
+test("one board: a trader's markets added together, counted once per market, best first", async () => {
+  const A = OWNER, B = OTHER;
+  const fetchImpl = async (url) => {
+    const sol = url.includes(MARKETS.SOL.mint), btc = url.includes(MARKETS.BTC.mint);
+    if (sol) return reply({ startTimestamp: 1794787200, topTradersByPnl: [{ owner: A, totalPnlUsd: "5000000", totalVolumeUsd: "90000000" }], topTradersByVolume: [{ owner: A, totalPnlUsd: "5000000", totalVolumeUsd: "90000000" }] });
+    if (btc) return reply({ topTradersByPnl: [{ owner: A, totalPnlUsd: "1000000", totalVolumeUsd: "10000000" }, { owner: B, totalPnlUsd: "9000000", totalVolumeUsd: "1000000" }] });
+    return reply({}, 500);
+  };
+  const out = await leaders({ fetchImpl });
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.traders.map((t) => [t.owner, t.pnl, t.volume]), [[B, 9, 1], [A, 6, 100]]);
+  assert.deepEqual(out.body.traders[1].markets, ["BTC", "SOL"]);
 });
