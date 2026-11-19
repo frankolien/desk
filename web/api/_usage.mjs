@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import { compactU16 } from "./_solana-tx.mjs";
 import { redisStore } from "./_store.mjs";
 
-export const KINDS = ["bet", "protect", "cash-out", "perp-open", "perp-close"];
+export const KINDS = ["bet", "protect", "cash-out", "perp-open", "perp-close", "token-buy", "token-sell"];
 const PENDING_SECONDS = 15 * 60;
 const RECENT = 200;
 

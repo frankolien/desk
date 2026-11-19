@@ -3,6 +3,7 @@ import { chainName, isBuyable, isQuotable, nativeToken, CHAINS } from "./_chains
 import { redisStore } from "./_store.mjs";
 import { lastGood } from "./_swr.mjs";
 import { withPoolDepth } from "./_pools.mjs";
+import { tokenList } from "./_solana-tokens.mjs";
 
 function authHeaders(timestamp, requestPath) {
   const signature = crypto.createHmac("sha256", process.env.OKX_SECRET_KEY)
@@ -181,9 +182,16 @@ export default async function handler(req, res) {
   // `chain` narrows the trending list to one chain, so Monad has its own page of movers
   // instead of the few that make the global twenty.
   const chain = /^\d{1,10}$/.test(String(req.query.chain ?? "")) ? String(req.query.chain) : "";
-  // `sort`: crypto (the curated coins), holders (Monad's tokens by holders); default trending.
+  // `sort`: crypto (the curated coins), holders (Monad's tokens by holders), solana and pump
+  // (Jupiter's boards, bought from the Solana side); default trending.
   const sort = String(req.query.sort ?? "");
   try {
+    if (!query && (sort === "solana" || sort === "pump")) {
+      const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter:${sort}`, { freshMs: 30_000, keepS: 86_400 },
+        async () => ({ mode: sort, observedAt: Date.now(), tokens: await tokenList({ kind: sort }) }));
+      res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=30, stale-while-revalidate=90");
+      return res.status(200).json(stale ? { ...value, refreshing: true } : value);
+    }
     if (!query && sort === "crypto") {
       // CoinGecko's free tier is rate limited; one answer a minute serves everyone.
       const { value, stale } = await lastGood(redisStore(), "swr:discovery:crypto", { freshMs: 60_000, keepS: 86_400 },
