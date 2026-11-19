@@ -27,6 +27,7 @@ import { ed25519 } from "@noble/curves/ed25519";
 
 import { base58, compileTransaction, ed25519Signer, fromBase58, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
 import { redisStore } from "./_store.mjs";
+import { expect, landed } from "./_usage.mjs";
 
 /// What one more bet needs free: about 0.0042 SOL of order deposits that come back seconds after
 /// the fill, 0.0017 held by the position until it's claimed, and fees. A side's first bet also
@@ -297,10 +298,22 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
   try {
     let out;
     if (view === "bets") out = await overview({ fetchImpl, owner: req.query.owner });
-    else if (view === "bet-order") out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd });
-    else if (view === "bet-sell") out = await sell({ fetchImpl, owner: body.owner, position: body.position });
+    else if (view === "bet-order") {
+      out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd });
+      if (out.status === 200) await expect({ transaction: out.body.transaction, kind: body.purpose === "protect" ? "protect" : "bet", owner: body.owner, usd: body.usd });
+    } else if (view === "bet-sell") {
+      out = await sell({ fetchImpl, owner: body.owner, position: body.position });
+      if (out.status === 200) {
+        const held = await positions({ fetchImpl, owner: body.owner }).catch(() => null);
+        const value = held?.body?.positions?.find((p) => p.id === body.position)?.value;
+        await expect({ transaction: out.body.transaction, kind: "cash-out", owner: body.owner, usd: value });
+      }
+    }
     else if (view === "bet-claim") out = await claim({ fetchImpl, owner: body.owner, position: body.position });
-    else if (view === "bet-send") out = await sendSigned({ fetchImpl, transaction: body.transaction });
+    else if (view === "bet-send") {
+      out = await sendSigned({ fetchImpl, transaction: body.transaction });
+      if (out.status === 200) await landed({ transaction: body.transaction, signature: out.body.signature });
+    }
     else if (view === "bet-fuel") out = await fuel({ fetchImpl, owner: body.owner });
     else if (view === "bet-fuel-send") out = await swapSend({ fetchImpl, transaction: body.transaction, request: body.request });
     else if (view === "bet-cash") out = await cashOut({ fetchImpl, owner: body.owner, to: body.to });

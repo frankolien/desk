@@ -105,8 +105,11 @@ enum BetsAPI {
         try await call("bets", query: [.init(name: "owner", value: owner)])
     }
 
-    static func order(owner: String, event: String, market: String, side: Int, usd: Double) async throws -> BetOrder {
-        try await call("bet-order", post: ["owner": owner, "event": event, "market": market, "side": side, "usd": usd])
+    /// `purpose` "protect" marks a bet bought to protect a perp trade, for Desk's usage count.
+    static func order(owner: String, event: String, market: String, side: Int, usd: Double, purpose: String? = nil) async throws -> BetOrder {
+        var body: [String: Any] = ["owner": owner, "event": event, "market": market, "side": side, "usd": usd]
+        if let purpose { body["purpose"] = purpose }
+        return try await call("bet-order", post: body)
     }
 
     static func sell(owner: String, position: String) async throws -> BetOrder {

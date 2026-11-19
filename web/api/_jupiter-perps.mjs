@@ -15,6 +15,7 @@
 import { JUPITER_FEE, polymarketRate, sharesFor } from "./_fairodds.mjs";
 import { MIN_USD, USDC, holdings, jupiterEvent, resolveSide } from "./_jupiter.mjs";
 import { protectionWindow } from "./_predictions.mjs";
+import { expect, landed } from "./_usage.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
 
 export const PERPS = "https://perps-api.jup.ag/v1";
@@ -149,7 +150,8 @@ export async function open({ fetchImpl = fetch, owner, market, side, usd, levera
 export async function close({ fetchImpl = fetch, owner, position }) {
   if (!solanaAddress(owner) || !solanaAddress(position)) return refusal(400, "A position is required.", "invalid");
   const held = await openPositions({ fetchImpl, owner });
-  if (!held?.some((p) => p.id === position)) return refusal(404, "That position isn't open.", "missing");
+  const closing = held?.find((p) => p.id === position);
+  if (!closing) return refusal(404, "That position isn't open.", "missing");
   const { ok, json } = await call(fetchImpl, "/positions/decrease", {
     method: "POST",
     body: { positionPubkey: position, desiredMint: USDC, entirePosition: true, collateralUsdDelta: "0", sizeUsdDelta: "0", maxSlippageBps: "200" },
@@ -162,6 +164,8 @@ export async function close({ fetchImpl = fetch, owner, position }) {
     body: {
       transaction: json.serializedTxBase64,
       action: "decrease-position",
+      market: closing.market,
+      size: closing.size,
       quote: { receive: num(q.transferAmountUsd), pnl: num(q.pnlAfterFeesUsd), fee: num(q.feeUsd) },
     },
   };
@@ -218,10 +222,20 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
   try {
     let out;
     if (view === "perps") out = await overview({ fetchImpl, owner: req.query.owner });
-    else if (view === "perp-open") out = await open({ fetchImpl, owner: body.owner, market: body.market, side: body.side, usd: body.usd, leverage: body.leverage });
-    else if (view === "perp-close") out = await close({ fetchImpl, owner: body.owner, position: body.position });
+    else if (view === "perp-open") {
+      out = await open({ fetchImpl, owner: body.owner, market: body.market, side: body.side, usd: body.usd, leverage: body.leverage });
+      if (out.status === 200) {
+        await expect({ transaction: out.body.transaction, kind: "perp-open", owner: body.owner, usd: out.body.quote.size ?? Number(body.usd) * Number(body.leverage), market: String(body.market).toUpperCase() });
+      }
+    } else if (view === "perp-close") {
+      out = await close({ fetchImpl, owner: body.owner, position: body.position });
+      if (out.status === 200) await expect({ transaction: out.body.transaction, kind: "perp-close", owner: body.owner, usd: out.body.size, market: out.body.market });
+    }
     else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
-    else if (view === "perp-send") out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
+    else if (view === "perp-send") {
+      out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
+      if (out.status === 200) await landed({ transaction: body.transaction, signature: out.body.signature });
+    }
     else out = refusal(404, "Not found.", "missing");
     return res.status(out.status).json(out.body);
   } catch {

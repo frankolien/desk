@@ -236,7 +236,8 @@ final class SolanaPerpsAccount {
             // The trade is out; protection failing now must not read as the trade failing.
             await progress("Protecting it…")
             do {
-                let order = try await BetsAPI.order(owner: owner, event: protection.event, market: protection.market, side: protection.side, usd: cover)
+                let order = try await BetsAPI.order(owner: owner, event: protection.event, market: protection.market, side: protection.side, usd: cover,
+                                                    purpose: "protect")
                 let bet = try PredictionsAccount.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
                 try await BetsAPI.send(bet)
                 await self.remember(SolanaPerpCover(market: market, long: long, stake: cover, payout: cover * protection.pays,
