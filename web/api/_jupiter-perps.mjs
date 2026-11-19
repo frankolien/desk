@@ -11,6 +11,8 @@
 ///   POST view=perp-send         { transaction, action } → sent
 ///   GET  view=perp-market&market=   the pool behind a market (who's long, who's short, rates)
 ///                               and this week's top traders on it
+///   GET  view=perp-trader&owner=   a wallet's Jupiter Perps record: 7 and 30 day profit, win
+///                               rate and volume from its closes, recent trades, open positions
 ///   GET  view=perp-protect&market=&side=   the Up or Down window that pays if the coin goes
 ///                               against the trade, priced at what a stake would buy
 
@@ -227,6 +229,60 @@ export async function marketDetail({ fetchImpl = fetch, market, now = Date.now()
   return { status: 200, body: { market: symbol, pool: poolSide(custody, pool.json, num(stats.json?.price)), traders } };
 }
 
+const DAY = 86_400;
+
+/// One trade from Jupiter's history, as a profile lists it.
+export function tradeRow(t) {
+  return {
+    market: BY_MINT.get(t?.mint) ?? String(t?.positionName ?? "").replace(/-PERP$/, ""),
+    side: t?.side === "short" ? "short" : "long",
+    action: String(t?.action ?? ""),
+    size: num(t?.size) ?? 0,
+    price: num(t?.price),
+    pnl: num(t?.pnl),
+    at: num(t?.createdTime),
+    tx: t?.txHash ? String(t.txHash) : null,
+  };
+}
+
+/// What a wallet's closes add up to over a window: profit, how many paid, and what it traded.
+export function record(trades, now, days) {
+  const since = now / 1000 - days * DAY;
+  const inWindow = trades.filter((t) => (t.at ?? 0) >= since);
+  const closes = inWindow.filter((t) => t.pnl != null && t.action !== "Increase");
+  const wins = closes.filter((t) => t.pnl > 0).length;
+  return {
+    pnl: Math.round(closes.reduce((sum, t) => sum + t.pnl, 0) * 100) / 100,
+    closes: closes.length,
+    winRate: closes.length ? Math.round((wins / closes.length) * 1000) / 1000 : null,
+    volume: Math.round(inWindow.reduce((sum, t) => sum + t.size, 0)),
+  };
+}
+
+export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now() }) {
+  if (!solanaAddress(owner)) return refusal(400, "A Solana address is required.", "invalid");
+  const trades = [];
+  // A hundred at a time, newest first, until a page reaches back past 30 days (five pages at most).
+  for (let start = 0; start < 500; start += 100) {
+    const { ok, json } = await call(fetchImpl, `/trades?walletAddress=${owner}&start=${start}&end=${start + 100}`).catch(() => ({ ok: false }));
+    const page = ok && Array.isArray(json?.dataList) ? json.dataList.map(tradeRow) : [];
+    trades.push(...page);
+    if (page.length < 100 || (page.at(-1)?.at ?? 0) < now / 1000 - 30 * DAY) break;
+  }
+  const positions = await openPositions({ fetchImpl, owner }).catch(() => null);
+  return {
+    status: 200,
+    body: {
+      owner,
+      week: record(trades, now, 7),
+      month: record(trades, now, 30),
+      trades: trades.slice(0, 25),
+      positions: positions ?? [],
+      since: trades.length ? trades.at(-1).at : null,
+    },
+  };
+}
+
 /// Below this, a dollar of protection pays back too little to be worth selling to anyone.
 export const PROTECTION_FLOOR = 1.15;
 
@@ -276,6 +332,9 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     }
     else if (view === "perp-market") {
       out = await marketDetail({ fetchImpl, market: req.query.market });
+      if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    } else if (view === "perp-trader") {
+      out = await traderProfile({ fetchImpl, owner: req.query.owner });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
     } else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
     else if (view === "perp-send") {

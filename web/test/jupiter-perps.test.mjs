@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, marketDetail, open, poolSide, protection, send, summarizePosition } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, marketDetail, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -144,4 +144,38 @@ test("a market's detail: pool and this week's top traders, in dollars", async ()
   assert.deepEqual(out.body.traders, [{ owner: OWNER, pnl: 41102.251896, volume: 162446.983613 }]);
   assert.ok(asked.some((u) => u.includes("year=2026&week=current")));
   assert.equal((await marketDetail({ fetchImpl, market: "DOGE" })).status, 400);
+});
+
+test("a trader's record: profit, win rate and volume from closes inside the window", () => {
+  const now = Date.parse("2026-11-19T00:00:00Z");
+  const at = (daysAgo) => now / 1000 - daysAgo * 86_400;
+  const trades = [
+    { action: "Decrease", pnl: 100, size: 1000, at: at(1) },
+    { action: "Decrease", pnl: -40, size: 500, at: at(3) },
+    { action: "Increase", pnl: 0, size: 2000, at: at(3) },
+    { action: "Decrease", pnl: 60, size: 800, at: at(20) },
+    { action: "Decrease", pnl: 999, size: 9999, at: at(40) },
+  ];
+  assert.deepEqual(record(trades, now, 7), { pnl: 60, closes: 2, winRate: 0.5, volume: 3500 });
+  assert.deepEqual(record(trades, now, 30), { pnl: 120, closes: 3, winRate: 0.667, volume: 4300 });
+  assert.deepEqual(record([], now, 7), { pnl: 0, closes: 0, winRate: null, volume: 0 });
+});
+
+test("a trader's profile pages back through history until it passes 30 days", async () => {
+  const now = Date.parse("2026-11-19T00:00:00Z");
+  const asked = [];
+  const page = (start) => Array.from({ length: 100 }, (_, i) => ({ mint: MARKETS.SOL.mint, side: "long", action: "Decrease", size: "10", pnl: "1", createdTime: now / 1000 - (start + i) * 3_600 * 4, txHash: "x" }));
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (url.includes("/trades?")) return reply({ dataList: page(Number(/start=(\d+)/.exec(url)[1])) });
+    if (url.includes("/positions?")) return reply({ dataList: [] });
+    return reply({}, 404);
+  };
+  const out = await traderProfile({ fetchImpl, owner: OWNER, now });
+  assert.equal(out.status, 200);
+  assert.equal(asked.filter((u) => u.includes("/trades?")).length, 2, "the second page reaches past 30 days");
+  assert.equal(out.body.trades.length, 25);
+  assert.equal(out.body.trades[0].market, "SOL");
+  assert.equal(out.body.week.closes, 43, "every 4 hours for 7 days, both ends counted");
+  assert.equal((await traderProfile({ fetchImpl, owner: "nope" })).status, 400);
 });
