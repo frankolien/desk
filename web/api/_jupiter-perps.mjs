@@ -9,6 +9,8 @@
 ///   POST view=perp-open         { owner, market, side, usd, leverage } → a trade to sign
 ///   POST view=perp-close        { owner, position } → closing it whole, to sign
 ///   POST view=perp-send         { transaction, action } → sent
+///   GET  view=perp-market&market=   the pool behind a market (who's long, who's short, rates)
+///                               and this week's top traders on it
 ///   GET  view=perp-protect&market=&side=   the Up or Down window that pays if the coin goes
 ///                               against the trade, priced at what a stake would buy
 
@@ -184,6 +186,47 @@ export async function send({ fetchImpl = fetch, transaction, action }) {
   }
 }
 
+/// A market's side of the pool. Jupiter has no order book: trades fill against the JLP pool at
+/// the oracle's price, so where a book would be, this says how the pool is positioned. Longs
+/// are the coin the pool has locked for them at today's price; shorts are their total size.
+export function poolSide(custody, pool, price) {
+  const raw = num(custody?.aumTokenAmount);
+  const shown = num(custody?.aumTokenAmountFormatted);
+  const unit = raw && shown ? raw / shown : null;
+  const long = unit && price ? (num(custody?.locked) ?? 0) / unit * price : null;
+  const short = (num(custody?.globalShortSizes) ?? 0) / 1e6;
+  return {
+    long: long == null ? null : Math.round(long),
+    short: Math.round(short),
+    liquidity: num(custody?.aumUsdFormatted),
+    utilization: num(custody?.utilizationPct),
+    borrowLong: num(pool?.longBorrowRatePercent),
+    borrowShort: num(pool?.shortBorrowRatePercent),
+    openFee: num(pool?.openFeePercent),
+    maxImpact: num(pool?.maxPriceImpactFeePercent),
+    fillSeconds: num(pool?.maxRequestExecutionSec),
+  };
+}
+
+export async function marketDetail({ fetchImpl = fetch, market, now = Date.now() }) {
+  const symbol = String(market ?? "").toUpperCase();
+  const m = MARKETS[symbol];
+  if (!m) return refusal(400, "A market is required.", "invalid");
+  const year = new Date(now).getUTCFullYear();
+  const [pool, jlp, stats, top] = await Promise.all([
+    call(fetchImpl, `/pool-info?mint=${m.mint}`).catch(() => ({})),
+    call(fetchImpl, "/jlp-info").catch(() => ({})),
+    call(fetchImpl, `/market-stats?mint=${m.mint}`).catch(() => ({})),
+    call(fetchImpl, `/top-traders?marketMint=${m.mint}&year=${year}&week=current`).catch(() => ({})),
+  ]);
+  const custody = (Array.isArray(jlp.json?.custodies) ? jlp.json.custodies : []).find((c) => c?.mint === m.mint);
+  const traders = (Array.isArray(top.json?.topTradersByPnl) ? top.json.topTradersByPnl : []).slice(0, 10).map((t) => ({
+    owner: String(t?.owner ?? ""), pnl: (num(t?.totalPnlUsd) ?? 0) / 1e6, volume: (num(t?.totalVolumeUsd) ?? 0) / 1e6,
+  })).filter((t) => solanaAddress(t.owner));
+  if (!pool.ok && !custody && !traders.length) return refusal(502, "Jupiter couldn't be reached right now.", "unavailable");
+  return { status: 200, body: { market: symbol, pool: poolSide(custody, pool.json, num(stats.json?.price)), traders } };
+}
+
 /// Below this, a dollar of protection pays back too little to be worth selling to anyone.
 export const PROTECTION_FLOOR = 1.15;
 
@@ -231,7 +274,10 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
       out = await close({ fetchImpl, owner: body.owner, position: body.position });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: "perp-close", owner: body.owner, usd: out.body.size, market: out.body.market });
     }
-    else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
+    else if (view === "perp-market") {
+      out = await marketDetail({ fetchImpl, market: req.query.market });
+      if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    } else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
     else if (view === "perp-send") {
       out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
       if (out.status === 200) await landed({ transaction: body.transaction, signature: out.body.signature });

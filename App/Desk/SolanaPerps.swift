@@ -41,6 +41,30 @@ struct SolanaPerpsOverview: Decodable, Equatable {
     var positions: [SolanaPerpPosition]?
 }
 
+/// The pool behind a Jupiter market, where a book would be on an exchange, and this week's
+/// top traders on it.
+struct SolanaPerpMarketDetail: Decodable, Equatable {
+    struct Pool: Decodable, Equatable {
+        let long: Double?
+        let short: Double
+        let liquidity: Double?
+        let utilization: Double?
+        let borrowLong: Double?
+        let borrowShort: Double?
+        let openFee: Double?
+        let maxImpact: Double?
+        let fillSeconds: Double?
+    }
+    struct Trader: Decodable, Equatable, Identifiable {
+        let owner: String
+        let pnl: Double
+        let volume: Double
+        var id: String { owner }
+    }
+    let pool: Pool
+    let traders: [Trader]
+}
+
 /// What Jupiter built: the trade to sign, and the terms it quoted.
 struct SolanaPerpTrade: Decodable {
     struct Quote: Decodable { let entry: Double?; let liquidation: Double?; let size: Double?; let fee: Double?; let receive: Double?; let pnl: Double? }
@@ -118,6 +142,10 @@ enum SolanaPerpsAPI {
 
     static func open(owner: String, market: String, long: Bool, usd: Double, leverage: Double) async throws -> SolanaPerpTrade {
         try await call("perp-open", post: ["owner": owner, "market": market, "side": long ? "long" : "short", "usd": usd, "leverage": leverage])
+    }
+
+    static func detail(market: String) async throws -> SolanaPerpMarketDetail {
+        try await call("perp-market", query: [.init(name: "market", value: market)])
     }
 
     static func protection(market: String, long: Bool) async throws -> SolanaPerpProtection {

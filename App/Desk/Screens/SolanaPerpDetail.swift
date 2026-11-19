@@ -89,6 +89,12 @@ struct SolanaPerpDetailScreen: View {
     @State private var tickTint: DeskRGB?
     @State private var tickFade: Task<Void, Never>?
     @State private var scrubbing = false
+    @State private var tab: Tab = .pool
+    @State private var detail: SolanaPerpMarketDetail?
+
+    /// Where Perpl's page has its book and holders: Jupiter has no book, so the pool it trades
+    /// against, and the week's best traders here.
+    private enum Tab: String, CaseIterable { case pool = "Pool", traders = "Top traders", about = "About" }
 
     private var account: SolanaPerpsAccount { .shared }
     private var market: SolanaPerpMarket? { account.market(symbol) }
@@ -121,7 +127,8 @@ struct SolanaPerpDetailScreen: View {
                             .foregroundStyle(DeskColor.fall.color)
                             .padding(.top, 10)
                     }
-                    stats.padding(.top, 22)
+                    tabs.padding(.top, 26)
+                    tabContent.padding(.top, 16)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -136,12 +143,19 @@ struct SolanaPerpDetailScreen: View {
         .statusBarHidden(scrubbing)
         .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
         .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
+        .task {
+            while !Task.isCancelled {
+                if let fresh = try? await SolanaPerpsAPI.detail(market: symbol) { withAnimation(.snappy) { detail = fresh } }
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
         .sheet(item: Binding(get: { ticket.map(SideChoice.init) }, set: { ticket = $0?.long })) { choice in
             SolanaPerpTicketSheet(app: app, symbol: symbol, long: choice.long)
         }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-solana-perp-traders") { tab = .traders }
             if arguments.contains("-solana-perp-detail-ticket") {
                 try? await Task.sleep(for: .seconds(1.5))
                 ticket = true
@@ -332,6 +346,124 @@ struct SolanaPerpDetailScreen: View {
             Text(value).foregroundStyle(tint).monospacedDigit()
         }
         .font(.system(size: 14, weight: .medium, design: .rounded))
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(Tab.allCases, id: \.self) { item in
+                Button { withAnimation(.snappy(duration: 0.22)) { tab = item } } label: {
+                    VStack(spacing: 10) {
+                        Text(item.rawValue)
+                            .font(.system(size: 15, weight: tab == item ? .bold : .medium, design: .rounded))
+                            .foregroundStyle(tab == item ? .white : Color.white.opacity(0.45))
+                        Rectangle().fill(tab == item ? Color.white : .clear).frame(height: 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5) }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case .pool: pool
+        case .traders: traders
+        case .about: stats
+        }
+    }
+
+    /// Who's long and who's short on this coin, and what the pool charges.
+    @ViewBuilder private var pool: some View {
+        if let pool = detail?.pool {
+            VStack(alignment: .leading, spacing: 12) {
+                if let long = pool.long, long + pool.short > 0 {
+                    let share = long / (long + pool.short)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Open on Jupiter now")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DeskColor.nightMuted.color)
+                        GeometryReader { proxy in
+                            HStack(spacing: 3) {
+                                Capsule().fill(DeskColor.rise.color).frame(width: max(0, proxy.size.width - 3) * share)
+                                Capsule().fill(DeskColor.fall.color)
+                            }
+                        }
+                        .frame(height: 8)
+                        HStack {
+                            Text("\(Int((share * 100).rounded()))% long · \(TraderFormat.compact(long))")
+                                .foregroundStyle(DeskColor.rise.color)
+                            Spacer()
+                            Text("\(Int(((1 - share) * 100).rounded()))% short · \(TraderFormat.compact(pool.short))")
+                                .foregroundStyle(DeskColor.fall.color)
+                        }
+                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                    }
+                    .padding(.bottom, 4)
+                }
+                if let liquidity = pool.liquidity { ValueRow(label: "\(symbol) in the pool", value: TraderFormat.compact(liquidity)) }
+                if let utilization = pool.utilization { ValueRow(label: "Pool in use", value: String(format: "%.1f%%", utilization)) }
+                if let borrowLong = pool.borrowLong { ValueRow(label: "Borrow fee, long", value: String(format: "%.4f%% an hour", borrowLong)) }
+                if let borrowShort = pool.borrowShort { ValueRow(label: "Borrow fee, short", value: String(format: "%.4f%% an hour", borrowShort)) }
+                if let fill = pool.fillSeconds { ValueRow(label: "Orders fill within", value: "\(Int(fill)) seconds") }
+                Text("Jupiter has no order book: every trade fills against its JLP pool at the oracle's price, so this is where the market's weight sits.")
+                    .font(.footnote)
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+            .padding(16)
+            .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            loadingRows
+        }
+    }
+
+    @ViewBuilder private var traders: some View {
+        if let traders = detail?.traders, !traders.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("This week on Jupiter, by profit")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .padding(.bottom, 6)
+                ForEach(Array(traders.enumerated()), id: \.element.id) { rank, trader in
+                    HStack(spacing: 12) {
+                        Text("\(rank + 1)")
+                            .font(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(DeskColor.nightMuted.color)
+                            .frame(width: 22, alignment: .leading)
+                        TraderAvatar(address: trader.owner, size: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(trader.owner.prefix(4) + "…" + trader.owner.suffix(4))
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            Text("\(TraderFormat.compact(trader.volume)) traded")
+                                .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
+                                .foregroundStyle(DeskColor.nightMuted.color)
+                        }
+                        Spacer(minLength: 8)
+                        Text((trader.pnl >= 0 ? "+" : "−") + TraderFormat.compact(abs(trader.pnl)))
+                            .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(trader.pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                    }
+                    .frame(height: 56)
+                }
+            }
+        } else if detail != nil {
+            ContentUnavailableView("No trades yet this week", systemImage: "person.3", description: Text("Jupiter's weekly board starts fresh on Monday."))
+        } else {
+            loadingRows
+        }
+    }
+
+    private var loadingRows: some View {
+        VStack(spacing: 18) {
+            SkeletonRow(widthFraction: 0.88)
+            SkeletonRow(widthFraction: 0.64)
+            SkeletonRow(widthFraction: 0.76)
+        }
+        .padding(.vertical, 12)
     }
 
     private var stats: some View {

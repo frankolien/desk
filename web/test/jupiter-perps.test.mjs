@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, open, protection, send, summarizePosition } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, marketDetail, open, poolSide, protection, send, summarizePosition } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -115,4 +115,33 @@ test("protection that pays back too little says so", async () => {
   const dear = await protection({ fetchImpl, market: "BTC", side: "long", now: Date.parse("2026-11-19T12:01:00Z") });
   assert.equal(dear.status, 200);
   assert.equal(dear.body.worth, false);
+});
+
+test("the pool side: longs are the coin locked at today's price, shorts their total size", () => {
+  const custody = { aumTokenAmount: "4599690893977717", aumTokenAmountFormatted: "4599690.89", locked: "435947915147476", globalShortSizes: "8423177567126", aumUsdFormatted: "335319878.16", utilizationPct: "9.47" };
+  const side = poolSide(custody, { longBorrowRatePercent: "0.0015", shortBorrowRatePercent: "0.0007", openFeePercent: "0.06", maxPriceImpactFeePercent: "0.44", maxRequestExecutionSec: "45" }, 74.7);
+  assert.ok(Math.abs(side.long - 32_565_309) < 50, String(side.long));
+  assert.equal(side.short, 8_423_178);
+  assert.equal(side.utilization, 9.47);
+  assert.equal(side.fillSeconds, 45);
+  assert.equal(poolSide(null, null, 74.7).long, null);
+});
+
+test("a market's detail: pool and this week's top traders, in dollars", async () => {
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (url.includes("/pool-info")) return reply({ openFeePercent: "0.06" });
+    if (url.includes("/jlp-info")) return reply({ custodies: [{ mint: MARKETS.SOL.mint, aumTokenAmount: "1000000000", aumTokenAmountFormatted: "1", locked: "500000000", globalShortSizes: "2000000" }] });
+    if (url.includes("/market-stats")) return reply({ price: "80" });
+    if (url.includes("/top-traders")) return reply({ topTradersByPnl: [{ owner: OWNER, totalPnlUsd: "41102251896", totalVolumeUsd: "162446983613" }, { owner: "bad", totalPnlUsd: "1" }] });
+    return reply({}, 404);
+  };
+  const out = await marketDetail({ fetchImpl, market: "sol", now: Date.parse("2026-11-19T00:00:00Z") });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.pool.long, 40);
+  assert.equal(out.body.pool.short, 2);
+  assert.deepEqual(out.body.traders, [{ owner: OWNER, pnl: 41102.251896, volume: 162446.983613 }]);
+  assert.ok(asked.some((u) => u.includes("year=2026&week=current")));
+  assert.equal((await marketDetail({ fetchImpl, market: "DOGE" })).status, 400);
 });
