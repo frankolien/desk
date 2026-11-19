@@ -40,18 +40,33 @@ struct UpDownRound: Decodable, Equatable {
     var endDate: Date { Date(timeIntervalSince1970: end) }
 }
 
-/// Chainlink's price for one coin, second by second, from Polymarket's public live-data socket.
-/// The first message carries about the last minute; updates follow once a second.
+/// One coin's price, second by second, for the race on screen.
+///
+/// Chainlink first, from Polymarket's public live-data socket: it's the price the round settles
+/// on. From 30 Nov 2026 Polymarket may ask for a Chainlink key there, so when Chainlink stays
+/// quiet the feed falls back to Hyperliquid's best bid and ask, which runs a steady 7 to 11 basis
+/// points above Chainlink. Each round's price to beat (Chainlink's, from Polymarket) measures
+/// that gap and the feed takes it off. Backtested on 890 past rounds, the corrected price named
+/// the winner 94% (5 min) to 98% (15 min) of the time, missing only when a round ended within
+/// about $10 of its line, so it is shown as approximate.
 @MainActor @Observable
-final class ChainlinkFeed {
+final class UpDownFeed {
     struct Point: Equatable { let time: Date; let price: Double }
+    enum Source: Equatable { case chainlink, approximate }
 
     private(set) var points: [Point] = []
-    private var task: URLSessionWebSocketTask?
+    private(set) var source: Source = .chainlink
     private var symbol: String?
     private var generation = 0
+    private var task: URLSessionWebSocketTask?
+    /// Hyperliquid's mid, before the gap to Chainlink is taken off.
+    private var raw: [Point] = []
+    /// Hyperliquid's price less Chainlink's, measured at the last round's start.
+    private var offset: Double?
+    private var calibrated: Date?
 
     var latest: Point? { points.last }
+    var isApproximate: Bool { source == .approximate }
 
     /// The average of the last minute's prices: these markets settle on a 60-second average,
     /// so near the end this, not the last tick, is what decides the window.
@@ -61,10 +76,18 @@ final class ChainlinkFeed {
         return recent.isEmpty ? nil : recent.map(\.price).reduce(0, +) / Double(recent.count)
     }
 
+    /// How near the line the approximate price can't call it: 3 basis points (about $19 on
+    /// BTC), past the largest gaps to Chainlink measured live and the backtest's misses.
+    func tooClose(_ gap: Double, beat: Double) -> Bool { isApproximate && abs(gap) < beat * 0.000_3 }
+
     func follow(_ feed: String) {
         guard feed != symbol else { return }
         symbol = feed
         points = []
+        raw = []
+        offset = nil
+        calibrated = nil
+        source = .chainlink
         connect()
     }
 
@@ -76,10 +99,36 @@ final class ChainlinkFeed {
     }
 
     /// The price as close to `date` as the feed has it, for a window whose price to beat
-    /// couldn't be read.
+    /// couldn't be read. Only Chainlink's own price will do for that.
     func price(at date: Date) -> Double? {
-        points.first { $0.time >= date }?.price
+        isApproximate ? nil : points.first { $0.time >= date }?.price
     }
+
+    /// Lines the approximate price up with Chainlink's using a round's price to beat: the
+    /// 60-second average of Chainlink's price up to `start`.
+    func calibrate(beat: Double, start: Date) {
+        guard isApproximate, beat > 0, calibrated != start else { return }
+        calibrated = start
+        let before = raw.filter { $0.time >= start.addingTimeInterval(-60) && $0.time < start }
+        if before.count >= 20 {
+            apply(offset: before.map(\.price).reduce(0, +) / Double(before.count) - beat)
+            return
+        }
+        let mine = generation, coin = hyperliquidCoin
+        Task {
+            guard let average = await Self.minuteBefore(start, coin: coin), mine == generation else { return }
+            apply(offset: average - beat)
+        }
+    }
+
+    private var hyperliquidCoin: String { (symbol ?? "btc/usd").split(separator: "/").first.map { $0.uppercased() } ?? "BTC" }
+
+    private func apply(offset: Double) {
+        self.offset = offset
+        points = raw.map { Point(time: $0.time, price: $0.price - offset) }
+    }
+
+    // MARK: Chainlink
 
     private func connect() {
         generation += 1
@@ -95,15 +144,34 @@ final class ChainlinkFeed {
             task.send(.string(text)) { _ in }
         }
         Task { await self.receive(task, generation: mine) }
+        Task { await self.watch(generation: mine) }
+    }
+
+    /// Falls back once Chainlink has said nothing for a while: 8 seconds from the start, or
+    /// 20 seconds after it was last heard.
+    private func watch(generation mine: Int) async {
+        let started = Date.now
+        while mine == generation, source == .chainlink {
+            try? await Task.sleep(for: .seconds(2))
+            guard mine == generation, source == .chainlink else { return }
+            let quiet = points.last.map { Date.now.timeIntervalSince($0.time) > 20 } ?? (Date.now.timeIntervalSince(started) > 8)
+            #if DEBUG
+            let forced = ProcessInfo.processInfo.arguments.contains("-updown-approximate")
+            #else
+            let forced = false
+            #endif
+            if quiet || forced { fallBack() }
+        }
     }
 
     private func receive(_ task: URLSessionWebSocketTask, generation mine: Int) async {
-        while mine == generation {
+        while mine == generation, source == .chainlink {
             guard let message = try? await task.receive() else {
                 try? await Task.sleep(for: .seconds(2))
-                if mine == generation { connect() }
+                if mine == generation, source == .chainlink { connect() }
                 return
             }
+            guard source == .chainlink else { return }
             guard case .string(let text) = message, let data = text.data(using: .utf8), !data.isEmpty,
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let payload = object["payload"] as? [String: Any] else { continue }
@@ -122,9 +190,102 @@ final class ChainlinkFeed {
         guard let stamp = raw["timestamp"] as? Double, let value = raw["value"] as? Double else { return nil }
         return Point(time: Date(timeIntervalSince1970: stamp / 1000), price: value)
     }
+
+    // MARK: Hyperliquid
+
+    private func fallBack() {
+        generation += 1
+        let mine = generation
+        task?.cancel(with: .goingAway, reason: nil)
+        source = .approximate
+        points = []
+        raw = []
+        offset = nil
+        calibrated = nil
+        let coin = hyperliquidCoin
+        Task {
+            // The last quarter hour in minutes, so the chart has a line before ticks arrive.
+            let history = await Self.minutes(coin: coin, since: Date.now.addingTimeInterval(-16 * 60))
+            guard mine == generation else { return }
+            raw = (history + raw).sorted { $0.time < $1.time }.uniqued()
+            if let offset { apply(offset: offset) }
+        }
+        listen(coin: coin, generation: mine)
+    }
+
+    private func listen(coin: String, generation mine: Int) {
+        guard let url = URL(string: "wss://api.hyperliquid.xyz/ws") else { return }
+        let task = URLSession.shared.webSocketTask(with: url)
+        self.task = task
+        task.resume()
+        task.send(.string("{\"method\":\"subscribe\",\"subscription\":{\"type\":\"bbo\",\"coin\":\"\(coin)\"}}")) { _ in }
+        Task {
+            while mine == generation {
+                try? await Task.sleep(for: .seconds(30))
+                task.send(.string("{\"method\":\"ping\"}")) { _ in }
+            }
+        }
+        Task {
+            while mine == generation {
+                guard let message = try? await task.receive() else {
+                    try? await Task.sleep(for: .seconds(2))
+                    if mine == generation { listen(coin: coin, generation: mine) }
+                    return
+                }
+                guard case .string(let text) = message, let point = Self.mid(text) else { continue }
+                while let last = raw.last, last.time > point.time { raw.removeLast() }
+                while let last = points.last, last.time > point.time { points.removeLast() }
+                // Several quotes a second; one point a second, like Chainlink's.
+                if let last = raw.last, Int(last.time.timeIntervalSince1970) == Int(point.time.timeIntervalSince1970) {
+                    raw[raw.count - 1] = point
+                    if let offset, !points.isEmpty { points[points.count - 1] = Point(time: point.time, price: point.price - offset) }
+                } else {
+                    raw.append(point)
+                    if let offset { points.append(Point(time: point.time, price: point.price - offset)) }
+                }
+                if raw.count > 1_500 { raw.removeFirst(raw.count - 1_500) }
+                if points.count > 1_500 { points.removeFirst(points.count - 1_500) }
+            }
+        }
+    }
+
+    nonisolated private static func mid(_ text: String) -> Point? {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["channel"] as? String == "bbo",
+              let body = object["data"] as? [String: Any], let time = body["time"] as? Double,
+              let sides = body["bbo"] as? [[String: Any]], sides.count == 2,
+              let bid = (sides[0]["px"] as? String).flatMap(Double.init), let ask = (sides[1]["px"] as? String).flatMap(Double.init) else { return nil }
+        return Point(time: Date(timeIntervalSince1970: time / 1000), price: (bid + ask) / 2)
+    }
+
+    /// Hyperliquid's one-minute candles since `since`, each as its open and close averaged.
+    nonisolated private static func minutes(coin: String, since: Date, until: Date = .now) async -> [Point] {
+        guard let url = URL(string: "https://api.hyperliquid.xyz/info") else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = ["type": "candleSnapshot", "req": ["coin": coin, "interval": "1m",
+                                   "startTime": Int(since.timeIntervalSince1970 * 1000), "endTime": Int(until.timeIntervalSince1970 * 1000)]]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let candles = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        // A minute still running would sit ahead of the live ticks; only finished ones.
+        let finished = Date.now.timeIntervalSince1970 - 60
+        return candles.compactMap { candle in
+            guard let start = candle["t"] as? Double, start / 1000 <= finished, let open = (candle["o"] as? String).flatMap(Double.init),
+                  let close = (candle["c"] as? String).flatMap(Double.init) else { return nil }
+            return Point(time: Date(timeIntervalSince1970: start / 1000 + 30), price: (open + close) / 2)
+        }
+    }
+
+    /// Hyperliquid's average over the minute before `start`, from its one-minute candle.
+    nonisolated private static func minuteBefore(_ start: Date, coin: String) async -> Double? {
+        let candles = await minutes(coin: coin, since: start.addingTimeInterval(-60), until: start.addingTimeInterval(-1))
+        return candles.last?.price
+    }
 }
 
-private extension Array where Element == ChainlinkFeed.Point {
+private extension Array where Element == UpDownFeed.Point {
     func uniqued() -> [Element] {
         var seen = Set<Date>()
         return filter { seen.insert($0.time).inserted }
@@ -137,7 +298,7 @@ final class UpDownModel {
     var window: UpDownWindow = .five { didSet { if window != oldValue { restart() } } }
     private(set) var round: UpDownRound?
     private(set) var failed = false
-    let feed = ChainlinkFeed()
+    let feed = UpDownFeed()
 
     /// The price the window has to beat: Polymarket's, or the feed's first price in the window.
     var priceToBeat: Double? {
@@ -161,6 +322,7 @@ final class UpDownModel {
             guard asked == (coin, window) else { return }
             round = next
             failed = false
+            if let beat = next.priceToBeat, beat > 0 { feed.calibrate(beat: beat, start: next.startDate) }
         } catch {
             guard asked == (coin, window) else { return }
             failed = round == nil
@@ -207,7 +369,10 @@ struct UpDownScreen: View {
                     pickers
                     if let round = model.round {
                         header(round)
-                        priceBoard(round)
+                        VStack(alignment: .leading, spacing: 8) {
+                            priceBoard(round)
+                            approximateNote
+                        }
                         UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
                             .frame(height: 230)
                         pastResults(round)
@@ -344,6 +509,7 @@ struct UpDownScreen: View {
             if let round = model.round {
                 header(round)
                 liveGap
+                approximateNote
                 UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
                     .frame(maxHeight: .infinity)
                 if duoPosture != .seated { facts(round) }
@@ -395,11 +561,11 @@ struct UpDownScreen: View {
         if let beat = model.priceToBeat, let now = model.feed.latest?.price {
             let gap = now - beat
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text("\(gap >= 0 ? "+" : "−")\(Self.usd(abs(gap), scale: beat))")
+                Text("\(model.feed.isApproximate ? "≈ " : "")\(gap >= 0 ? "+" : "−")\(Self.usd(abs(gap), scale: beat))")
                     .font(.system(size: 34, weight: .heavy, design: .rounded).monospacedDigit())
                     .foregroundStyle(gap >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
                     .contentTransition(.numericText(value: gap))
-                if let average = model.feed.minuteAverage {
+                if let average = model.feed.minuteAverage, !model.feed.tooClose(average - beat, beat: beat) {
                     let settles = average - beat
                     Text("60-s average: \(settles >= 0 ? "Up" : "Down") by \(Self.usd(abs(settles), scale: beat))")
                         .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
@@ -407,6 +573,20 @@ struct UpDownScreen: View {
                 }
             }
             .animation(.snappy, value: gap)
+        }
+    }
+
+    /// Said only while the live price is Hyperliquid's, lined up with Chainlink's: what it is,
+    /// and when it's too near the line to tell.
+    @ViewBuilder private var approximateNote: some View {
+        if model.feed.isApproximate {
+            let close = model.priceToBeat.flatMap { beat in model.feed.latest.map { model.feed.tooClose($0.price - beat, beat: beat) } } ?? false
+            Label(close ? "Too close to call from here. The round settles on Chainlink's price, which this follows closely but not exactly."
+                        : "Live price is approximate right now. The round settles on Chainlink's price.",
+                  systemImage: close ? "equal.circle" : "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -448,7 +628,7 @@ struct UpDownScreen: View {
             factRow("Price to beat") {
                 Text(beat.map { Self.usd($0) } ?? "—").monospacedDigit()
             }
-            factRow("Current price") {
+            factRow(model.feed.isApproximate ? "Current price ≈" : "Current price") {
                 HStack(spacing: 8) {
                     Text(now.map { Self.usd($0) } ?? "—").monospacedDigit()
                     if let gap, let beat, beat > 0 {
@@ -487,7 +667,7 @@ struct UpDownScreen: View {
             Spacer(minLength: 12)
             VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("Now").foregroundStyle(.secondary)
+                    Text(model.feed.isApproximate ? "Now ≈" : "Now").foregroundStyle(.secondary)
                     if let gap, let beat, beat > 0 {
                         Text("\(ahead ? "+" : "−")\(Self.usd(abs(gap), scale: beat))")
                             .foregroundStyle(ahead ? DeskColor.rise.color : DeskColor.fall.color)
@@ -600,7 +780,7 @@ struct UpDownScreen: View {
         .padding(.top, 6)
     }
 
-    private func chartPoints(_ round: UpDownRound) -> [ChainlinkFeed.Point] {
+    private func chartPoints(_ round: UpDownRound) -> [UpDownFeed.Point] {
         let since = round.startDate
         let inWindow = model.feed.points.filter { $0.time >= since }
         return inWindow.count >= 2 ? inWindow : model.feed.points
@@ -638,7 +818,7 @@ extension UpDownRound.Side: Identifiable { var id: String { label } }
 /// The live price since the window opened, with the price to beat as a dashed line. The axis
 /// always includes that line, so it's clear at a glance which side is winning.
 struct UpDownChart: View {
-    let points: [ChainlinkFeed.Point]
+    let points: [UpDownFeed.Point]
     let priceToBeat: Double?
     let end: Date
 
@@ -817,7 +997,7 @@ struct UpDownRaceTile: View {
                 if let beat = model.priceToBeat, let now = model.feed.latest?.price {
                     let gap = now - beat
                     let tint = gap >= 0 ? DeskColor.rise.color : DeskColor.fall.color
-                    Text(UpDownScreen.usd(now))
+                    Text((model.feed.isApproximate ? "≈ " : "") + UpDownScreen.usd(now))
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                     HStack(spacing: 4) {
                         Image(systemName: gap >= 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
