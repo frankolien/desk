@@ -90,13 +90,28 @@ export function tokenRow(t) {
 /// Trending on Solana, or just pump.fun's launches. Thin pools are left out: a memecoin with
 /// a few thousand dollars behind it moves 20% on a $50 buy.
 export async function tokenList({ fetchImpl = fetch, kind }) {
-  const { ok, json } = await getJSON(fetchImpl, `${TOKENS}/toptrending/1h?limit=100`);
-  if (!ok || !Array.isArray(json)) throw new Error("Jupiter's token list is unavailable");
+  // pump.fun's launches are a few of each board, so its list reads several, freshest first.
+  const boards = kind === "pump" ? ["toptrending/5m", "toptrending/1h", "toptraded/1h", "toptrending/6h"] : ["toptrending/1h"];
+  const read = await Promise.all(boards.map((board) => getJSON(fetchImpl, `${TOKENS}/${board}?limit=100`).catch(() => ({ ok: false }))));
+  if (!read.some((r) => r.ok && Array.isArray(r.json))) throw new Error("Jupiter's token list is unavailable");
+  const seen = new Set();
+  const json = read.flatMap((r) => (r.ok && Array.isArray(r.json) ? r.json : [])).filter((t) => t?.id && !seen.has(t.id) && seen.add(t.id));
   const usable = json.filter((t) => solanaAddress(t?.id) && !SKIP.has(t.id) && (num(t.usdPrice) ?? 0) > 0 && readable(t.symbol));
   const picked = kind === "pump"
-    ? usable.filter((t) => t.launchpad === "pump.fun" && (num(t.liquidity) ?? 0) >= 10_000)
+    // Jupiter's organic score marks launches pumped by bots, where scams and worse collect.
+    ? usable.filter((t) => t.launchpad === "pump.fun" && (num(t.liquidity) ?? 0) >= 10_000 && t.organicScoreLabel !== "low")
     : usable.filter((t) => (num(t.liquidity) ?? 0) >= 25_000 && (num(t.mcap) ?? 0) >= 250_000);
   return picked.slice(0, 40).map(tokenRow);
+}
+
+/// Solana tokens matching a name, symbol or mint, from Jupiter's search (pump.fun launches
+/// included, which other indexes miss for their first hours).
+export async function searchTokens({ fetchImpl = fetch, query }) {
+  const text = String(query ?? "").trim();
+  if (!text) return [];
+  const { ok, json } = await getJSON(fetchImpl, `${TOKENS}/search?query=${encodeURIComponent(text)}`);
+  if (!ok || !Array.isArray(json)) return [];
+  return json.filter((t) => solanaAddress(t?.id) && !SKIP.has(t.id) && readable(t.symbol)).slice(0, 12).map(tokenRow);
 }
 
 /// Prices and names for a set of mints, 100 at a time.

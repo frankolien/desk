@@ -3,7 +3,7 @@ import { chainName, isBuyable, isQuotable, nativeToken, CHAINS } from "./_chains
 import { redisStore } from "./_store.mjs";
 import { lastGood } from "./_swr.mjs";
 import { withPoolDepth } from "./_pools.mjs";
-import { tokenList } from "./_solana-tokens.mjs";
+import { searchTokens as searchSolana, tokenList } from "./_solana-tokens.mjs";
 
 function authHeaders(timestamp, requestPath) {
   const signature = crypto.createHmac("sha256", process.env.OKX_SECRET_KEY)
@@ -187,7 +187,7 @@ export default async function handler(req, res) {
   const sort = String(req.query.sort ?? "");
   try {
     if (!query && (sort === "solana" || sort === "pump")) {
-      const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter:${sort}`, { freshMs: 30_000, keepS: 86_400 },
+      const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter2:${sort}`, { freshMs: 30_000, keepS: 86_400 },
         async () => ({ mode: sort, observedAt: Date.now(), tokens: await tokenList({ kind: sort }) }));
       res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=30, stale-while-revalidate=90");
       return res.status(200).json(stale ? { ...value, refreshing: true } : value);
@@ -214,8 +214,16 @@ export default async function handler(req, res) {
       return { mode: query ? "search" : "trending", observedAt: Date.now(), tokens };
     };
     if (query) {
+      // Solana's tokens come from Jupiter, which knows pump.fun's launches and how they're held;
+      // other chains from OKX. A mint answers from Jupiter alone.
+      const mint = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query);
+      const [solana, others] = await Promise.all([
+        searchSolana({ query }).catch(() => []),
+        mint ? Promise.resolve(null) : build().catch(() => null),
+      ]);
+      const rest = (others?.tokens ?? []).filter((t) => t.chainIndex !== "501");
       res.setHeader("Cache-Control", "s-maxage=10, stale-while-revalidate=30");
-      return res.status(200).json(await build());
+      return res.status(200).json({ mode: "search", observedAt: Date.now(), tokens: [...solana, ...rest] });
     }
     const { value, stale } = await lastGood(redisStore(), `swr:discovery:${listChain || "all"}:${sort || "trending"}`,
       { freshMs: 30_000, keepS: 86_400 }, build);
