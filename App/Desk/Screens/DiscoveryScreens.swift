@@ -592,6 +592,8 @@ final class TokenDiscoveryModel: ObservableObject {
             list.first { $0.chainIndex == target.chainIndex && $0.contract.caseInsensitiveCompare(target.contract) == .orderedSame }
         }
         if let known = match(trending) { return known }
+        // A search's answer is kept only while it's still the latest asked for.
+        latestQuery = target.contract
         await load(query: target.contract, intoSearch: true)
         if let found = match(searchResults) { return found }
         return TrendingSpotToken(
