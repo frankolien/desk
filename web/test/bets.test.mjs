@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS, sponsorCanPay } from "../api/_bets.mjs";
 import { predictionsTopUpKey } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
@@ -295,4 +295,21 @@ test("a price that moved against the person while their money moved isn't taken"
   assert.equal(out.body.reason, "moved");
   assert.match(out.body.error, /12¢ to 19¢/);
   assert.equal((await order({ fetchImpl: jupiter({ usdc: 20 }).fetchImpl, ...bet, seen: 0.19 })).status, 200);
+});
+
+test("an empty sponsor isn't promised: setup is said to cost, not said to be free", async () => {
+  const signer = { address: "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re", sign: () => Buffer.alloc(64) };
+  const errors = [];
+  const original = console.error;
+  console.error = (line) => errors.push(line);
+  try {
+    // The sponsor on 20 Nov 2026: 0.0079 SOL against a 0.012 SOL gift.
+    assert.equal(await sponsorCanPay({ rpc: async () => ({ value: 7_871_256 }), signer }), false);
+    assert.match(errors[0], /is low/);
+    assert.equal(await sponsorCanPay({ rpc: async () => ({ value: 500_000_000 }), signer }), true);
+    assert.equal(await sponsorCanPay({ rpc: async () => { throw new Error("rpc down"); }, signer }), true, "a slow RPC charges nobody");
+    assert.equal(await sponsorCanPay({ rpc: async () => ({ value: 1 }), signer: null }), false);
+  } finally {
+    console.error = original;
+  }
 });

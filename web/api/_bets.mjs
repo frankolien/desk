@@ -149,14 +149,32 @@ export async function overview({ fetchImpl = fetch, owner, store = redisStore(),
   const held = await holdings({ fetchImpl, owner });
   if (!held) return refusal(502, "Your predictions balance could not be read right now.", "unavailable");
   // The first time a side Desk funded holds a bet's worth, Desk pays its network costs, so the
-  // person is never asked for SOL or a setup charge.
-  if (signer && held.sol < MIN_SOL && held.usdc + held.jupusd >= MIN_USD) {
+  // person is never asked for SOL or a setup charge. A sponsor too low to pay isn't promised:
+  // on 20 Nov 2026 an empty one failed every gift and new bettors paid the setup themselves
+  // while the app was told it was free.
+  const ready = await sponsorCanPay({ rpc, signer });
+  if (ready && held.sol < MIN_SOL && held.usdc + held.jupusd >= MIN_USD) {
     const landed = await sponsor({ store, rpc, signer, owner, ...(sleep ? { sleep } : {}) }).catch(() => false);
     if (landed) held.sol += Number(SPONSOR_LAMPORTS) / 1e9;
   }
   const open = await positions({ fetchImpl, owner });
   if (open.status !== 200) return open;
-  return { status: 200, body: { observedAt: Date.now(), balance: balanceOf(held), minimum: MIN_USD, fuel: signer ? 0 : FUEL_USD, bets: open.body.positions } };
+  return { status: 200, body: { observedAt: Date.now(), balance: balanceOf(held), minimum: MIN_USD, fuel: ready ? 0 : FUEL_USD, bets: open.body.positions } };
+}
+
+/// Whether Desk's sponsor holds enough SOL for one more gift and its fee. An unreadable balance
+/// counts as enough, so a slow RPC doesn't charge anyone; an empty sponsor is said loudly.
+export async function sponsorCanPay({ rpc, signer }) {
+  if (!signer) return false;
+  try {
+    const lamports = Number((await rpc("getBalance", [signer.address, { commitment: "confirmed" }]))?.value);
+    if (!Number.isFinite(lamports)) return true;
+    const enough = lamports >= Number(SPONSOR_LAMPORTS) + 50_000;
+    if (!enough) console.error(`solana sponsor ${signer.address} is low: ${lamports / 1e9} SOL; new bettors now pay their own setup`);
+    return enough;
+  } catch {
+    return true;
+  }
 }
 
 /// A bet closer to its market's close than this isn't placed: the money takes seconds to move
