@@ -288,8 +288,9 @@ final class PredictionsAccount {
 
     /// Relay's cut is a few cents whatever the size, so less than this loses more than Desk allows.
     nonisolated static let minimumTopUp = 5.0
-    /// What a top-up carries beyond the bet, when the wallet has it.
-    nonisolated static let float = 20.0
+    /// What a top-up carries beyond the bet. None: a $5 bet that moved $25 left $20 where people
+    /// couldn't see it, and they took it for lost (20 Nov 2026).
+    nonisolated static let float = 0.0
     /// A first bet's one-off, before the balance has said what it is.
     static let setUpGuess = 1.5
 
