@@ -199,13 +199,23 @@ final class PredictionsAccount {
     }
 
     /// Keeps the predictions side in the one balance while a screen that shows it is open.
-    func keepFresh(wallet: String?) async {
+    /// With `model`, wins are collected as they come while a trading session is open, so a
+    /// winning bet turns into money in the balance without a tap (outside a session they wait
+    /// for the next bet or a Collect, which needs Face ID).
+    func keepFresh(wallet: String?, model: AppModel? = nil) async {
         bind(wallet: wallet)
         while !Task.isCancelled {
             await refresh()
+            if let model, model.isTradingSessionOpen, !isCollecting, bets.contains(where: { $0.claimable && !$0.claimed }) {
+                isCollecting = true
+                _ = try? await collectAll(model: model) { _ in }
+                isCollecting = false
+            }
             try? await Task.sleep(for: .seconds(30))
         }
     }
+
+    private var isCollecting = false
 
     func refresh() async {
         #if DEBUG
