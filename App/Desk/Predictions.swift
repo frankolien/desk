@@ -115,8 +115,12 @@ enum BetsAPI {
         return try await call("bet-order", post: body)
     }
 
-    static func sell(owner: String, position: String) async throws -> BetOrder {
-        try await call("bet-sell", post: ["owner": owner, "position": position])
+    /// `value` is what the person was shown the bet would fetch: the server won't sell it for
+    /// noticeably less.
+    static func sell(owner: String, position: String, value: Double? = nil) async throws -> BetOrder {
+        var body: [String: Any] = ["owner": owner, "position": position]
+        if let value { body["value"] = value }
+        return try await call("bet-sell", post: body)
     }
 
     static func claim(owner: String, position: String) async throws -> String {
@@ -395,14 +399,18 @@ final class PredictionsAccount {
         return status
     }
 
-    /// Sells an open bet at the market and sends what it fetched, with anything else on the
-    /// predictions side, back to the wallet as AUSD, under one Face ID. Returns what arrived.
+    /// Sells an open bet at the market, and nothing else: what it fetches stays in the one
+    /// balance, ready for the next bet. Refused, with nothing sold, if the bet's worth has
+    /// dropped noticeably since the person tapped. Returns what the sale was worth.
+    ///
+    /// Until 20 Nov 2026 this also sent everything back to the wallet on Monad. That took three
+    /// steps and two fees, the price moved underneath, and the next bet paid to send it back.
     func cashOut(_ bet: Bet, model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
-        guard let owner, let wallet = model.address else { return nil }
-        let to = wallet.checksummed
-        let moved = try await model.withSolana { [self] key in
+        guard let owner else { return nil }
+        let shown = bet.value
+        try await model.withSolana { [self] key in
             await progress("Selling your bet…")
-            let sale = try await BetsAPI.sell(owner: owner, position: bet.id)
+            let sale = try await BetsAPI.sell(owner: owner, position: bet.id, value: shown)
             let signed = try Self.read(sale.transaction).signed(by: key, allowing: SolanaPrograms.prediction)
             try await BetsAPI.send(signed)
             var status = "pending"
@@ -416,14 +424,9 @@ final class PredictionsAccount {
             if status == "failed" {
                 throw BetsAPI.Failure(sentence: "Nobody was buying at that moment, so the bet is still yours. Try again in a few seconds.", reason: "unfilled")
             }
-            await self.refresh()
-            return try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress)
         }
-        await progress("Arriving in your wallet…")
-        try await Self.followCash(moved.id)
-        await model.refreshBalances()
         await refresh()
-        return moved.arrives
+        return shown
     }
 
     /// AUSD from the wallet to the predictions side: an any-chain send Desk pays the gas for,
@@ -520,21 +523,17 @@ final class PredictionsAccount {
         return moved.arrives
     }
 
-    /// Every win, and whatever else sits on the predictions side, back in the wallet as AUSD,
-    /// under one Face ID: each winning bet is claimed, then the side is cashed out. Bets still
-    /// running stay where they are. Returns what arrived.
+    /// Every win collected into the one balance, under one Face ID, and nothing moved: the money
+    /// stays ready for the next bet. Moving it to the wallet is its own choice (`cashOut(model:)`).
+    /// Returns what the wins paid.
     func collectAll(model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Double? {
-        guard let owner, let wallet = model.address else { return nil }
-        let to = wallet.checksummed
-        let moved = try await model.withSolana { [self] key in
+        guard let owner else { return nil }
+        let paid = bets.filter { $0.claimable && !$0.claimed }.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
+        try await model.withSolana { [self] key in
             try await self.claimWins(owner: owner, key: key, progress: progress)
-            return try await Self.cashSteps(owner: owner, to: to, key: key, progress: progress)
         }
-        await progress("Arriving in your wallet…")
-        try await Self.followCash(moved.id)
-        await model.refreshBalances()
         await refresh()
-        return moved.arrives
+        return paid
     }
 
     /// Claims every winning bet with the key already open and waits for the payouts to land.

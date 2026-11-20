@@ -222,12 +222,29 @@ export async function order({ fetchImpl = fetch, owner, event, market, side, usd
   return { status: 200, body: { ...built.body, side: picked.label, price: picked.buy } };
 }
 
-/// Cashing a bet out before its round ends: the whole position sold at the market.
-export async function sell({ fetchImpl = fetch, owner, position }) {
+/// What a bet's sale would fetch now against what the person saw on the button: lower by more
+/// than a tenth, and by more than 2c a share, and it isn't sold.
+export function soldTooLow(seen, now, shares) {
+  if (!(seen > 0) || !(now >= 0)) return false;
+  return seen - now > Math.max(seen * 0.1, (shares || 0) * 0.02);
+}
+
+/// Cashing a bet out before its round ends: the whole position sold at the market. Jupiter
+/// takes no limit on a sale, so the bet's value is read again right before building it, and a
+/// sale that would fetch noticeably less than the person was shown isn't made.
+export async function sell({ fetchImpl = fetch, owner, position, seen = null }) {
+  const open = await positions({ fetchImpl, owner });
+  const bet = open.status === 200 ? open.body.positions.find((p) => p.id === position) : null;
+  if (open.status === 200 && !bet) return refusal(404, "That bet isn't open any more.", "missing");
+  if (bet?.claimable) return refusal(409, "This bet has already won. Collect it instead of selling it.", "claimable");
+  if (bet && soldTooLow(Number(seen), bet.value ?? 0, bet.shares)) {
+    const now = (bet.value ?? 0).toFixed(2), was = Number(seen).toFixed(2);
+    return refusal(409, "Your bet is worth $" + now + " now, down from $" + was + " when you tapped, so it wasn't sold. Nothing changed; try again if you still want out.", "moved");
+  }
   const built = await buildSell({ fetchImpl, owner, positionId: position });
   if (built.status !== 200) return built;
   if (!addressedTo(built.body.transaction, owner)) return refusal(502, "This bet can't be cashed out right now.", "unavailable");
-  return built;
+  return { status: 200, body: { ...built.body, value: bet?.value ?? null } };
 }
 
 export async function claim({ fetchImpl = fetch, owner, position }) {
@@ -345,12 +362,8 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
       out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd, seen: body.price ?? null });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: body.purpose === "protect" ? "protect" : "bet", owner: body.owner, usd: body.usd });
     } else if (view === "bet-sell") {
-      out = await sell({ fetchImpl, owner: body.owner, position: body.position });
-      if (out.status === 200) {
-        const held = await positions({ fetchImpl, owner: body.owner }).catch(() => null);
-        const value = held?.body?.positions?.find((p) => p.id === body.position)?.value;
-        await expect({ transaction: out.body.transaction, kind: "cash-out", owner: body.owner, usd: value });
-      }
+      out = await sell({ fetchImpl, owner: body.owner, position: body.position, seen: body.value ?? null });
+      if (out.status === 200) await expect({ transaction: out.body.transaction, kind: "cash-out", owner: body.owner, usd: out.body.value });
     }
     else if (view === "bet-claim") out = await claim({ fetchImpl, owner: body.owner, position: body.position });
     else if (view === "bet-send") {

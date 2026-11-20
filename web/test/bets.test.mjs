@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS, sponsorCanPay } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS, sponsorCanPay, sell, soldTooLow } from "../api/_bets.mjs";
 import { predictionsTopUpKey } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
@@ -312,4 +312,27 @@ test("an empty sponsor isn't promised: setup is said to cost, not said to be fre
   } finally {
     console.error = original;
   }
+});
+
+test("a cash-out that would fetch noticeably less than shown isn't sold", async () => {
+  assert.equal(soldTooLow(10, 9.5, 20), false, "5% down is fine");
+  assert.equal(soldTooLow(10, 8.5, 20), true, "15% down, 1.50 on 20 shares");
+  assert.equal(soldTooLow(1, 0.85, 20), false, "under 2c a share is noise");
+  assert.equal(soldTooLow(null, 1, 10), false, "an older app sends nothing to compare");
+  const position = (value, claimable = false) => ({ pubkey: "Pos1111111111111111111111111111111111111111", marketId: "POLY-7092085-0", isYes: true, contractsDecimal: "20", valueUsd: String(value * 1e6), claimable });
+  const world = (pos) => async (url) => {
+    if (String(url).includes("/positions?")) return new Response(JSON.stringify({ data: pos ? [pos] : [] }));
+    if (String(url).includes("/positions/")) return new Response(JSON.stringify({ transaction: transaction(OWNER), order: { orderPubkey: "Ord1111111111111111111111111111111111111111" } }));
+    return new Response("{}", { status: 404 });
+  };
+  const id = "Pos1111111111111111111111111111111111111111";
+  const dropped = await sell({ fetchImpl: world(position(8)), owner: OWNER, position: id, seen: 10 });
+  assert.equal(dropped.status, 409);
+  assert.equal(dropped.body.reason, "moved");
+  assert.match(dropped.body.error, /\$8\.00 now, down from \$10\.00/);
+  const held = await sell({ fetchImpl: world(position(9.8)), owner: OWNER, position: id, seen: 10 });
+  assert.equal(held.status, 200);
+  assert.equal(held.body.value, 9.8);
+  assert.equal((await sell({ fetchImpl: world(position(20, true)), owner: OWNER, position: id, seen: 20 })).body.reason, "claimable");
+  assert.equal((await sell({ fetchImpl: world(null), owner: OWNER, position: id })).body.reason, "missing");
 });

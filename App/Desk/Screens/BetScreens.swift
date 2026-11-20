@@ -484,7 +484,7 @@ struct YourBets: View {
         Task {
             do {
                 let arrived = try await account.cashOut(bet, model: app) { working = $0 }
-                announce(String(format: "%.2f AUSD added to your balance", arrived ?? bet.value ?? 0))
+                announce(String(format: "Sold. %.2f AUSD is in your balance", arrived ?? bet.value ?? 0))
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
             }
@@ -502,7 +502,7 @@ struct YourBets: View {
             do {
                 let total = won.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
                 let arrived = try await account.collectAll(model: app) { working = $0 }
-                announce(String(format: "%.2f AUSD added to your balance", arrived ?? total))
+                announce(String(format: "Collected. %.2f AUSD is in your balance", arrived ?? total))
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
             }
