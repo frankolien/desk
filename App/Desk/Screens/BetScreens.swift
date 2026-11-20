@@ -346,10 +346,13 @@ struct BetTicketSheet: View {
         guard let market = ticket.market else { return }
         let usd = stake
         let side = isFirst ? 0 : 1
+        // The price on screen when the person tapped: the bet is refused if it's worse by the
+        // time their money has crossed over.
+        let seen = picked.price
         phase = .working("Confirm with Face ID")
         Task {
             do {
-                let placed = try await account.bet(event: ticket.event, market: market, side: side, usd: usd, model: app) { phase = .working($0) }
+                let placed = try await account.bet(event: ticket.event, market: market, side: side, usd: usd, price: seen, model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 withAnimation(.snappy) { phase = .placed(placed.order, filled: false) }
                 let settled = await account.settle(placed.order)

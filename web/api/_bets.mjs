@@ -159,7 +159,21 @@ export async function overview({ fetchImpl = fetch, owner, store = redisStore(),
   return { status: 200, body: { observedAt: Date.now(), balance: balanceOf(held), minimum: MIN_USD, fuel: signer ? 0 : FUEL_USD, bets: open.body.positions } };
 }
 
-export async function order({ fetchImpl = fetch, owner, event, market, side, usd }) {
+/// A bet closer to its market's close than this isn't placed: the money takes seconds to move
+/// and the order seconds to fill, and in that time a round can be decided.
+export const LAST_CALL_SECONDS = 30;
+/// A side priced at or under 2c, or at or over 98c, has all but been decided. Buying the cheap
+/// one is near-certain to lose; buying the dear one can't pay after fees.
+export const DECIDED = 0.02;
+
+/// The price a bet would fill at against the one the person saw: worse by more than 2c, or by
+/// more than a tenth, and it isn't placed.
+export function movedAgainst(seen, now) {
+  if (!(seen > 0) || !(now > 0)) return false;
+  return now - seen > Math.max(0.02, seen * 0.1);
+}
+
+export async function order({ fetchImpl = fetch, owner, event, market, side, usd, seen = null, now = Date.now() }) {
   const index = Number(side);
   if (index !== 0 && index !== 1) return refusal(400, "Pick a side.", "invalid");
   const amount = Number(usd);
@@ -173,6 +187,17 @@ export async function order({ fetchImpl = fetch, owner, event, market, side, usd
   const picked = listed ? resolveSide(listed, market, index) : null;
   if (!picked) return refusal(404, "That market can't be bet on yet.", "unlisted");
   if (!picked.open) return refusal(409, "That market has closed.", "closed");
+  // Checked here, after any top-up has landed, not only when the person tapped.
+  const close = Number((listed.markets ?? []).find((m) => String(m?.marketId ?? "").startsWith(`POLY-${market}`))?.closeTime);
+  if (Number.isFinite(close) && close > 0 && close - now / 1000 < LAST_CALL_SECONDS) {
+    return refusal(409, "This round closes in seconds, so no bet was placed. Nothing was spent; try the next round.", "closing");
+  }
+  if (picked.buy != null && (picked.buy <= DECIDED || picked.buy >= 1 - DECIDED)) {
+    return refusal(409, `${picked.label} is at ${Math.round(picked.buy * 100)}¢: this is all but decided, so no bet was placed.`, "decided");
+  }
+  if (movedAgainst(Number(seen), picked.buy)) {
+    return refusal(409, `The price moved from ${Math.round(Number(seen) * 100)}¢ to ${Math.round(picked.buy * 100)}¢ while your money was moving, so no bet was placed. Nothing was spent.`, "moved");
+  }
   const built = await buildOrder({ fetchImpl, owner, marketId: picked.marketId, isYes: picked.isYes, usd: amount, mint });
   if (built.status !== 200) return built;
   if (!addressedTo(built.body.transaction, owner)) return refusal(502, "Jupiter could not build this bet.", "unavailable");
@@ -299,7 +324,7 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
     let out;
     if (view === "bets") out = await overview({ fetchImpl, owner: req.query.owner });
     else if (view === "bet-order") {
-      out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd });
+      out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd, seen: body.price ?? null });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: body.purpose === "protect" ? "protect" : "bet", owner: body.owner, usd: body.usd });
     } else if (view === "bet-sell") {
       out = await sell({ fetchImpl, owner: body.owner, position: body.position });

@@ -106,9 +106,12 @@ enum BetsAPI {
     }
 
     /// `purpose` "protect" marks a bet bought to protect a perp trade, for Desk's usage count.
-    static func order(owner: String, event: String, market: String, side: Int, usd: Double, purpose: String? = nil) async throws -> BetOrder {
+    /// `price` is the side's price the person saw: the server won't fill one that has moved
+    /// against them while their money crossed over.
+    static func order(owner: String, event: String, market: String, side: Int, usd: Double, price: Double? = nil, purpose: String? = nil) async throws -> BetOrder {
         var body: [String: Any] = ["owner": owner, "event": event, "market": market, "side": side, "usd": usd]
         if let purpose { body["purpose"] = purpose }
+        if let price { body["price"] = price }
         return try await call("bet-order", post: body)
     }
 
@@ -303,7 +306,7 @@ final class PredictionsAccount {
     /// One bet, paid from wherever the money is, under one Face ID: the predictions side is
     /// topped up from the wallet if it's short, set up if this is the first bet, and then the
     /// bet is placed. Returns the bet and how its fill ended: filled, failed or pending.
-    func bet(event: String, market: String, side: Int, usd: Double, model: AppModel,
+    func bet(event: String, market: String, side: Int, usd: Double, price: Double? = nil, model: AppModel,
              progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> (order: BetOrder, status: String) {
         guard let wallet = model.address else { throw BetsAPI.Failure(sentence: "Sign in to bet.", reason: "off") }
         let inWallet = model.walletAUSD.value ?? .zero
@@ -317,7 +320,7 @@ final class PredictionsAccount {
                                 walletKey: walletKey, solana: solana, progress: progress) { await self.shortfall(for: usd) <= 0.005 }
 
             await progress("Placing your bet…")
-            let order = try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd)
+            let order = try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd, price: price)
             let signed = try Self.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
             try await BetsAPI.send(signed)
             return order

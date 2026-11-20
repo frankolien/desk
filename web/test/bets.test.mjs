@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS } from "../api/_bets.mjs";
 import { predictionsTopUpKey } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
@@ -259,4 +259,40 @@ test("Desk opens a new recipient's USDC account before its first top-up, once pe
   assert.equal(await openUsdcAccount({ store, rpc, signer, owner: MAKER, funder: DESK_WALLET, sleep: quick }), true, "already open: nothing sent");
   assert.equal(await openUsdcAccount({ store, rpc, signer, owner: OWNER, funder: DESK_WALLET, sleep: quick }), false, "one per Desk wallet");
   assert.equal(sent.length, 1);
+});
+
+test("no bet in a round's last 30 seconds, checked after the money has moved", async () => {
+  const close = 1_795_209_900;
+  const closing = { ...up, closeTime: close };
+  const world = jupiter({ usdc: 20, markets: [closing, down] });
+  const late = await order({ fetchImpl: world.fetchImpl, ...bet, now: (close - 14) * 1000 });
+  assert.equal(late.status, 409);
+  assert.equal(late.body.reason, "closing");
+  const early = await order({ fetchImpl: jupiter({ usdc: 20, markets: [closing, down] }).fetchImpl, ...bet, now: (close - LAST_CALL_SECONDS - 5) * 1000 });
+  assert.equal(early.status, 200);
+});
+
+test("a side at 2c or less, or 98c or more, is all but decided and isn't bought", async () => {
+  // The $7 bet of 20 Nov 2026: Down at a tenth of a cent, 14 seconds before the round closed.
+  const dead = { ...down, pricing: { buyYesPriceUsd: 1000, sellYesPriceUsd: 0 } };
+  const out = await order({ fetchImpl: jupiter({ usdc: 20, markets: [up, dead] }).fetchImpl, ...bet, side: 1 });
+  assert.equal(out.status, 409);
+  assert.equal(out.body.reason, "decided");
+  assert.match(out.body.error, /0¢/);
+  const sure = { ...up, pricing: { buyYesPriceUsd: 985000, sellYesPriceUsd: 980000 } };
+  assert.equal((await order({ fetchImpl: jupiter({ usdc: 20, markets: [sure, down] }).fetchImpl, ...bet })).body.reason, "decided");
+});
+
+test("a price that moved against the person while their money moved isn't taken", async () => {
+  assert.equal(movedAgainst(0.19, 0.20), false, "a cent is fine");
+  assert.equal(movedAgainst(0.19, 0.22), true, "3c on 19c is too far");
+  assert.equal(movedAgainst(0.60, 0.65), false, "5c on 60c is within a tenth");
+  assert.equal(movedAgainst(0.60, 0.70), true);
+  assert.equal(movedAgainst(0.60, 0.40), false, "cheaper is never refused");
+  assert.equal(movedAgainst(null, 0.5), false, "an older app sends no price");
+  const out = await order({ fetchImpl: jupiter({ usdc: 20 }).fetchImpl, ...bet, seen: 0.12 });
+  assert.equal(out.status, 409);
+  assert.equal(out.body.reason, "moved");
+  assert.match(out.body.error, /12¢ to 19¢/);
+  assert.equal((await order({ fetchImpl: jupiter({ usdc: 20 }).fetchImpl, ...bet, seen: 0.19 })).status, 200);
 });
