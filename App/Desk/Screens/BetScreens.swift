@@ -298,7 +298,8 @@ struct BetTicketSheet: View {
             } else if closing {
                 primary("This round is closing", disabled: true) {}
             } else {
-                primary("Bet $\(amount) on \(name)") { place() }
+                // Held, not tapped: inside a trading session there's no Face ID to stop a slip.
+                HoldToConfirm(title: "Hold to bet $\(amount) on \(name)", tint: isFirst ? DeskColor.rise : DeskColor.fall, duration: .milliseconds(600)) { place() }
             }
         }
     }
@@ -349,7 +350,7 @@ struct BetTicketSheet: View {
         // The price on screen when the person tapped: the bet is refused if it's worse by the
         // time their money has crossed over.
         let seen = picked.price
-        phase = .working("Confirm with Face ID")
+        phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
         Task {
             do {
                 let placed = try await account.bet(event: ticket.event, market: market, side: side, usd: usd, price: seen, model: app) { phase = .working($0) }
@@ -479,7 +480,7 @@ struct YourBets: View {
     private func cashOut(_ bet: Bet) {
         guard working == nil else { return }
         acting = [bet.id]
-        working = "Confirm with Face ID"
+        working = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
         problem = nil
         Task {
             do {
@@ -496,7 +497,7 @@ struct YourBets: View {
         guard working == nil else { return }
         let won = account.bets.filter { $0.claimable && !$0.claimed }
         acting = Set(won.map(\.id))
-        working = "Confirm with Face ID"
+        working = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
         problem = nil
         Task {
             do {
@@ -640,7 +641,7 @@ struct PredictionsTopUpSheet: View {
         problem = nil
         Task {
             if source == .trading {
-                progress = "Confirm with Face ID"
+                progress = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
                 await app.withdraw(requested, from: .trading, to: nil)
                 if case .failed(let sentence) = app.withdrawal {
                     problem = sentence
@@ -721,7 +722,7 @@ struct PredictionsCashOutSheet: View {
     }
 
     private func cashOut() {
-        progress = "Confirm with Face ID"
+        progress = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
         problem = nil
         Task {
             do {

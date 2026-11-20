@@ -525,7 +525,7 @@ struct SolanaPerpDetailScreen: View {
     private func close(_ position: SolanaPerpPosition) {
         guard working == nil else { return }
         acting = position.id
-        working = "Confirm with Face ID"
+        working = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
         problem = nil
         Task {
             do {

@@ -265,10 +265,11 @@ struct SolanaTokenTicket: View {
                 } else if !affordable {
                     primary("Add funds") { showsFunds = true }
                 } else {
-                    primary("Buy \(token.symbol) · $\(amount)") { buy() }
+                    HoldToConfirm(title: "Hold to buy \(token.symbol) · $\(amount)", tint: DeskColor.rise, duration: .milliseconds(600)) { buy() }
                 }
             } else if held != nil {
-                primary(share == 1 ? "Sell all \(token.symbol)" : "Sell \(Int(share * 100))% of \(token.symbol)") { sell() }
+                HoldToConfirm(title: share == 1 ? "Hold to sell all \(token.symbol)" : "Hold to sell \(Int(share * 100))% of \(token.symbol)",
+                              tint: DeskColor.fall, duration: .milliseconds(600)) { sell() }
             }
         }
     }
@@ -300,7 +301,7 @@ struct SolanaTokenTicket: View {
 
     private func buy() {
         let usd = stake
-        phase = .working("Confirm with Face ID")
+        phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
         Task {
             do {
                 _ = try await account.buy(token, usd: usd, model: app) { phase = .working($0) }
@@ -316,7 +317,7 @@ struct SolanaTokenTicket: View {
     private func sell() {
         guard let held else { return }
         let fraction = share
-        phase = .working("Confirm with Face ID")
+        phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
         Task {
             do {
                 let got = try await account.sell(held, fraction: fraction, model: app) { phase = .working($0) }

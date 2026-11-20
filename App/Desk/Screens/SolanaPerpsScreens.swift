@@ -322,7 +322,8 @@ struct SolanaPerpTicketSheet: View {
             } else if !affordable {
                 primary("Add funds") { showsFunds = true }
             } else {
-                primary("\(long ? "Long" : "Short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + protect" : "")") { open() }
+                HoldToConfirm(title: "Hold to \(long ? "long" : "short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + protect" : "")",
+                              tint: long ? DeskColor.rise : DeskColor.fall, duration: .milliseconds(600)) { open() }
             }
         }
     }
@@ -374,7 +375,7 @@ struct SolanaPerpTicketSheet: View {
     private func open() {
         let usd = stake, side = long, lev = leverage
         let covering = protecting ? protection : nil, amount = cover
-        phase = .working("Confirm with Face ID")
+        phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
         Task {
             do {
                 let done = try await account.open(market: symbol, long: side, usd: usd, leverage: lev, protection: covering, cover: amount,
@@ -549,7 +550,7 @@ struct SolanaPerpsShelf: View {
     private func close(_ position: SolanaPerpPosition) {
         guard working == nil else { return }
         acting = position.id
-        working = "Confirm with Face ID"
+        working = app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
         problem = nil
         Task {
             do {

@@ -246,21 +246,57 @@ final class AppModel {
     /// One Face ID for a flow that signs more than once with the wallet (Auto-Copy on the
     /// server signs a request, Perpl's registration and a grant); the key is gone after.
     func withWallet<T: Sendable>(_ body: @escaping @Sendable (WalletKey) async throws -> T) async throws -> T {
+        if let held = sessionKeys() { return try await body(held.wallet) }
         let passkey = passkey
-        return try await passkey.withKeys { wallet, _ in try await body(wallet) }
+        return try await passkey.withKeys { wallet, keys in
+            await self.keep(wallet, try keys.solanaKey())
+            return try await body(wallet)
+        }
     }
 
-    /// One Face ID for both keys a bet from the wallet needs: the wallet key to move AUSD across
-    /// and the Solana key to bet with. Both are gone after.
+    /// Both keys a trade from the one balance needs: the wallet key to move AUSD across and the
+    /// Solana key to trade with. One Face ID opens a trading session; inside it, nothing asks
+    /// again (see `sessionKeys`).
     func withWalletAndSolana<T: Sendable>(_ body: @escaping @Sendable (WalletKey, SolanaKey) async throws -> T) async throws -> T {
+        if let held = sessionKeys() { return try await body(held.wallet, held.solana) }
         let passkey = passkey
-        return try await passkey.withKeys { wallet, keys in try await body(wallet, try keys.solanaKey()) }
+        return try await passkey.withKeys { wallet, keys in
+            let solana = try keys.solanaKey()
+            await self.keep(wallet, solana)
+            return try await body(wallet, solana)
+        }
     }
 
-    /// One Face ID for the key the predictions balance lives under; the key is gone after.
+    /// The key the predictions balance lives under, from the trading session or one Face ID.
     func withSolana<T: Sendable>(_ body: @escaping @Sendable (SolanaKey) async throws -> T) async throws -> T {
+        if let held = sessionKeys() { return try await body(held.solana) }
         let passkey = passkey
-        return try await passkey.withKeys { _, keys in try await body(try keys.solanaKey()) }
+        return try await passkey.withKeys { wallet, keys in
+            let solana = try keys.solanaKey()
+            await self.keep(wallet, solana)
+            return try await body(solana)
+        }
+    }
+
+    /// How long one Face ID keeps trading open. Locking, the screen locking, or five minutes in
+    /// the background end it sooner, all through `lock()`.
+    static let tradingSessionLength: Duration = .seconds(30 * 60)
+
+    /// The wallet and Solana keys, kept after a Face ID so trades within a session are a hold,
+    /// not a prompt each (asked for on 20 Nov 2026: by the time Face ID and its checks were
+    /// done, live prices had moved). Memory only, never stored.
+    private var moneyKeys: (wallet: WalletKey, solana: SolanaKey, until: ContinuousClock.Instant)?
+
+    var isTradingSessionOpen: Bool { sessionKeys() != nil }
+
+    private func sessionKeys() -> (wallet: WalletKey, solana: SolanaKey)? {
+        guard let held = moneyKeys else { return nil }
+        guard ContinuousClock.now < held.until else { moneyKeys = nil; return nil }
+        return (held.wallet, held.solana)
+    }
+
+    private func keep(_ wallet: WalletKey, _ solana: SolanaKey) {
+        moneyKeys = (wallet, solana, ContinuousClock.now + Self.tradingSessionLength)
     }
 
     func saveProfile(name: String, image: Data?, tag: String? = nil) async throws -> String? {
@@ -1391,6 +1427,7 @@ final class AppModel {
     }
 
     func lock() async {
+        moneyKeys = nil
         await session.end()
         isKeyUnlocked = false
         // An authenticated socket keeps accepting orders with no key behind it, so locking closes
