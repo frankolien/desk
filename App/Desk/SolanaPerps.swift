@@ -161,6 +161,107 @@ enum SolanaPerpsAPI {
     }
 }
 
+/// Live prices for Jupiter's markets. Jupiter publishes no stream, only a price read every few
+/// seconds, so this follows Hyperliquid's best bid and ask for the same coin (several a second)
+/// scaled by the ratio between the two, re-measured on every Jupiter read. What's shown moves
+/// live; trades still fill at Jupiter's own price.
+@MainActor @Observable
+final class SolanaPerpLive {
+    static let shared = SolanaPerpLive()
+    static let coins = ["BTC", "ETH", "SOL"]
+
+    /// Jupiter-scaled live prices, by symbol.
+    private(set) var prices: [String: Double] = [:]
+    @ObservationIgnored private var mids: [String: Double] = [:]
+    @ObservationIgnored private var ratios: [String: Double] = [:]
+    @ObservationIgnored private var published: [String: Date] = [:]
+    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var watchers = 0
+    @ObservationIgnored private var generation = 0
+
+    /// Jupiter's latest price for each market against Hyperliquid's mid right now. The ratio is
+    /// smoothed, so a re-measure nudges the price instead of jumping it.
+    func anchor(_ markets: [SolanaPerpMarket]) {
+        for market in markets {
+            guard let price = market.price, price > 0, let mid = mids[market.symbol], mid > 0 else { continue }
+            let ratio = price / mid
+            // Further apart than 1% means the two aren't the same thing right now: show Jupiter's.
+            guard abs(ratio - 1) < 0.01 else { ratios[market.symbol] = nil; prices[market.symbol] = nil; continue }
+            ratios[market.symbol] = ratios[market.symbol].map { $0 * 0.6 + ratio * 0.4 } ?? ratio
+        }
+    }
+
+    /// Streams while at least one caller is watching; returns when the caller's task is cancelled.
+    func watch() async {
+        watchers += 1
+        if watchers == 1 { connect() }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)) }
+        watchers -= 1
+        if watchers == 0 {
+            generation += 1
+            socket?.cancel(with: .goingAway, reason: nil)
+            socket = nil
+            prices = [:]
+        }
+    }
+
+    private func connect() {
+        generation += 1
+        let mine = generation
+        guard let url = URL(string: "wss://api.hyperliquid.xyz/ws") else { return }
+        let task = URLSession.shared.webSocketTask(with: url)
+        socket = task
+        task.resume()
+        for coin in Self.coins {
+            task.send(.string("{\"method\":\"subscribe\",\"subscription\":{\"type\":\"bbo\",\"coin\":\"\(coin)\"}}")) { _ in }
+        }
+        Task {
+            while mine == generation {
+                try? await Task.sleep(for: .seconds(30))
+                task.send(.string("{\"method\":\"ping\"}")) { _ in }
+            }
+        }
+        Task {
+            while mine == generation {
+                guard let message = try? await task.receive() else {
+                    try? await Task.sleep(for: .seconds(2))
+                    if mine == generation, watchers > 0 { connect() }
+                    return
+                }
+                guard case .string(let text) = message, let (coin, mid) = Self.mid(text) else { continue }
+                mids[coin] = mid
+                if ratios[coin] == nil, let read = SolanaPerpsAccount.shared.overview?.markets.first(where: { $0.symbol == coin }) { anchor([read]) }
+                guard let ratio = ratios[coin] else { continue }
+                // Several quotes a second; the screen moves at most four times a second.
+                if let last = published[coin], Date.now.timeIntervalSince(last) < 0.25 { continue }
+                published[coin] = .now
+                prices[coin] = mid * ratio
+            }
+        }
+    }
+
+    nonisolated private static func mid(_ text: String) -> (String, Double)? {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["channel"] as? String == "bbo",
+              let body = object["data"] as? [String: Any], let coin = body["coin"] as? String,
+              let sides = body["bbo"] as? [[String: Any]], sides.count == 2,
+              let bid = (sides[0]["px"] as? String).flatMap(Double.init), let ask = (sides[1]["px"] as? String).flatMap(Double.init) else { return nil }
+        return (coin, (bid + ask) / 2)
+    }
+}
+
+extension SolanaPerpPosition {
+    /// The position marked at `price` instead of Jupiter's last read: profit, its share of the
+    /// margin and what closing would pay all move by the same dollars.
+    func marked(at price: Double?) -> SolanaPerpPosition {
+        guard let price, let mark, mark > 0 else { return self }
+        let moved = size * (price - mark) / mark * (isLong ? 1 : -1)
+        return SolanaPerpPosition(id: id, market: market, side: side, size: size, collateral: collateral, leverage: leverage,
+                                  entry: entry, mark: price, liquidation: liquidation, pnl: pnl + moved,
+                                  pnlPercent: collateral > 0 ? pnlPercent + moved / collateral * 100 : pnlPercent, value: value + moved)
+    }
+}
+
 /// Perps on Solana, paid from the same balance as bets: the USDC on the Solana side, topped up
 /// from the wallet's AUSD inside the same Face ID when it's short. A close pays back there.
 @MainActor @Observable
@@ -175,8 +276,19 @@ final class SolanaPerpsAccount {
     /// Protection bought with trades, by market and side ("SOL-long").
     private(set) var covers: [String: SolanaPerpCover] = [:]
 
-    var markets: [SolanaPerpMarket] { overview?.markets ?? [] }
-    var positions: [SolanaPerpPosition] { overview?.positions ?? [] }
+    /// Markets and positions at the live price where there is one (see `SolanaPerpLive`).
+    var markets: [SolanaPerpMarket] {
+        let live = SolanaPerpLive.shared.prices
+        return (overview?.markets ?? []).map { market in
+            guard let price = live[market.symbol] else { return market }
+            return SolanaPerpMarket(symbol: market.symbol, name: market.name, price: price, change: market.change,
+                                    high: market.high, low: market.low, volume: market.volume)
+        }
+    }
+    var positions: [SolanaPerpPosition] {
+        let live = SolanaPerpLive.shared.prices
+        return (overview?.positions ?? []).map { $0.marked(at: live[$0.market]) }
+    }
     var usdc: Double { overview?.usdc ?? 0 }
     var maxLeverage: Double { overview?.maxLeverage ?? 50 }
     var minimum: Double { overview?.minimum ?? 10 }
@@ -219,7 +331,10 @@ final class SolanaPerpsAccount {
         #endif
         let owner = PredictionsAccount.shared.owner
         if covers.isEmpty { loadCovers(owner) }
-        if let fresh = try? await SolanaPerpsAPI.overview(owner: owner), owner == PredictionsAccount.shared.owner { overview = fresh }
+        if let fresh = try? await SolanaPerpsAPI.overview(owner: owner), owner == PredictionsAccount.shared.owner {
+            overview = fresh
+            SolanaPerpLive.shared.anchor(fresh.markets)
+        }
     }
 
     /// Keeps prices and positions fresh while a screen that shows them is open.

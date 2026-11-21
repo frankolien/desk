@@ -60,6 +60,13 @@ final class SolanaPerpChart {
         failed = false
     }
 
+    /// The newest candle follows the live price between loads.
+    func follow(_ price: Double?) {
+        guard let price, let newest = candles.last else { return }
+        candles[candles.count - 1] = ChartCandle(open: newest.open, high: max(newest.high, price), low: min(newest.low, price), close: price,
+                                                 volume: newest.volume, time: newest.time)
+    }
+
     /// Hyperliquid's candles moved onto Jupiter's price, the last one closing at it.
     nonisolated static func aligned(_ raw: [ChartCandle], to price: Double?) -> [ChartCandle] {
         guard let price, let last = raw.last, last.close > 0 else { return raw }
@@ -144,6 +151,8 @@ struct SolanaPerpDetailScreen: View {
         .statusBarHidden(scrubbing)
         .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
         .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
+        .task { await SolanaPerpLive.shared.watch() }
+        .onChange(of: market?.price) { _, price in chart.follow(price) }
         .navigationDestination(item: $openTrader) { address in
             TrackedWalletProfile(address: address, model: app)
                 .toolbar(.hidden, for: .navigationBar)

@@ -297,6 +297,8 @@ struct HomeScreen: View {
             await BetHistoryStore.shared.load(owner: PredictionsAccount.shared.owner)
         }
         .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
+        // Live marks only while there's a Solana position to mark.
+        .task(id: solanaPerps.isEmpty) { if !solanaPerps.isEmpty { await SolanaPerpLive.shared.watch() } }
         .task(id: model.address) { await SolanaTokensAccount.shared.keepFresh(wallet: model.address?.checksummed) }
         .task(id: model.address) {
             if let address = model.address { await IdentityDirectory.shared.resolve([address.checksummed]) }

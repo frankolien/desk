@@ -526,6 +526,7 @@ struct SolanaPerpsShelf: View {
             }
         }
         .task(id: app.address?.checksummed) { await account.keepFresh(wallet: app.address?.checksummed) }
+        .task { await SolanaPerpLive.shared.watch() }
         .sheet(item: $ticket) { ticket in
             SolanaPerpTicketSheet(app: app, symbol: ticket.symbol, long: ticket.long)
         }
