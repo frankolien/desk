@@ -155,9 +155,9 @@
   
   if (car) {
     var cslides = [
-      { title: "No server can trade for anyone.", text: "Including ours. Your keys stay on your iPhone. The wallet key is made fresh for each transaction and never stored, and the order key is sealed to your Face ID. Our server pushes notifications and reads public chain data. Nothing it holds could move your money." },
+      { title: "Your keys stay on your iPhone.", text: "The keys that move your money are made on your iPhone for each Face ID and never stored. Desk’s server reads public prices and sends alerts. The one exception is Auto-Copy’s copy wallet, which you choose to switch on and fund, within limits you sign." },
       { title: "Rounding goes against you.", text: "Every figure rounds in the direction that costs you rather than the one that flatters you, and the arithmetic lives in a module that cannot reach the network by construction." },
-      { title: "Unreadable is never empty.", text: "A position book that cannot be read is never treated as an empty one, because that would announce closes that never happened." }
+      { title: "Unreadable is never empty.", text: "A price or a position that can’t be read is shown as unknown, never as zero, because zero would announce losses and closes that never happened." }
     ];
     var cbars = $$(".site-carousel-bar", car);
     var visuals = $$(".site-security-visual", car);
@@ -250,32 +250,35 @@
     setTimeout(land, D + 400);
   }
 
-  function renderTicker(markets) {
+  // Trending lists are open to anyone's token name; a public page shows symbols only, and not these.
+  var BLOCKED = /nig|fag|retard|hitler|nazi|kkk|rape|porn|cum\b|pussy|dick|cock/i;
+
+  function price(n) {
+    if (n >= 1000) return "$" + commas(n);
+    if (n >= 1) return "$" + n.toFixed(2);
+    return "$" + n.toPrecision(3);
+  }
+
+  function renderTicker(majors, trending) {
     var track = $(".site-ticker-track");
-    if (!track || !markets.length) return;
-    var items = markets.map(function (m) {
-      var share = m.longShareBps == null ? null : Math.round(m.longShareBps / 100);
-      var lean = share == null ? "" : (share >= 50
-        ? '<span class="is-long">' + share + "% long</span>"
-        : '<span class="is-short">' + (100 - share) + "% short</span>");
-      var oi = Number(m.longValue) + Number(m.shortValue);
-      return '<span class="site-ticker-item"><span class="site-dot"></span><b>' + m.market + "</b>" +
-        '<span class="site-muted">' + m.traders + " traders</span>" + lean +
-        '<span class="site-muted">' + money(oi) + " open</span></span>";
-    }).join("");
+    if (!track || !(majors.length + trending.length)) return;
+    function item(symbol, p, change) {
+      var c = change == null ? "" : '<span class="' + (change >= 0 ? "is-long" : "is-short") + '">' + (change >= 0 ? "▲ " : "▼ ") + Math.abs(change).toFixed(1) + "%</span>";
+      return '<span class="site-ticker-item"><span class="site-dot"></span><b>' + symbol + "</b>" +
+        '<span class="site-muted">' + (p == null ? "—" : price(p)) + "</span>" + c + "</span>";
+    }
+    var items = majors.map(function (m) { return item(m.symbol, m.price, m.change); }).join("") +
+      trending.map(function (t) { return item(t.symbol, t.price, t.change); }).join("");
     track.innerHTML = items + items;
     $(".site-ticker").style.setProperty("--duration", Math.max(30, Math.round(track.scrollWidth / 2 / 90)) + "s");
   }
 
-  function renderStats(markets) {
-    var positions = 0, oi = 0;
-    markets.forEach(function (m) { positions += m.traders; oi += Number(m.longValue) + Number(m.shortValue); });
-    var targets = { positions: positions, oi: oi, markets: markets.length };
-    var formats = { positions: commas, oi: money, markets: commas };
+  function renderStats() {
     var cells = $$("[data-count]");
-    var note = $("[data-stats-note]");
-    if (note) note.textContent = "Summed across " + markets.length + " markets, read live from Perpl’s exchange contract on Monad.";
-    function fire(el) { var k = el.getAttribute("data-count"); countUp(el, targets[k], formats[k]); }
+    function fire(el) {
+      var target = Number(el.getAttribute("data-target")), suffix = el.getAttribute("data-suffix") || "";
+      countUp(el, target, function (n) { return commas(n) + suffix; });
+    }
     if ("IntersectionObserver" in window) {
       var sio = new IntersectionObserver(function (entries) {
         entries.forEach(function (e) { if (e.isIntersecting) { fire(e.target); sio.unobserve(e.target); } });
@@ -287,21 +290,18 @@
   function renderTraders(traders) {
     var s = $("[data-slider]");
     if (!s) return;
-    if (!traders.length) { s.innerHTML = '<div class="site-trader is-empty">The leaderboard is empty right now.</div>'; return; }
+    if (!traders.length) { s.innerHTML = '<div class="site-trader is-empty">This week’s leaderboard isn’t answering right now.</div>'; return; }
     s.innerHTML = traders.slice(0, 12).map(function (t, i) {
       var pnl = Number(t.pnl);
-      var pos = (t.positions || []).slice(0, 3).map(function (p) {
-        return '<span class="site-chip"><span class="site-side is-' + p.side + '"></span>' +
-          (p.side === "long" ? "Long" : "Short") + " " + p.market + " " + Number(p.leverage).toFixed(p.leverage % 1 ? 1 : 0) + "×</span>";
-      }).join("");
-      var h = hue(t.address || t.accountId || "");
+      var markets = (t.markets || []).slice(0, 3).map(function (m) { return '<span class="site-chip">' + m + "</span>"; }).join("");
+      var h = hue(t.owner || "");
       return '<article class="site-trader">' +
         '<div class="site-trader-head"><span class="site-avatar" style="--a:' + (h * 2 % 360) + 'deg;--c1:hsl(' + h + ' 70% 55%);--c2:hsl(' + ((h + 60) % 360) + ' 80% 45%)"></span>' +
-        '<span class="site-trader-addr">' + shortAddr(t.address) + "</span>" +
+        '<span class="site-trader-addr">' + shortAddr(t.owner) + "</span>" +
         '<span class="site-trader-rank">#' + (i + 1) + "</span></div>" +
         '<div class="site-trader-pnl ' + (pnl < 0 ? "is-down" : "is-up") + '">' + (pnl < 0 ? "−" : "+") + "$" + commas(Math.abs(pnl)) + "</div>" +
-        '<p class="site-trader-l">unrealised, across ' + (t.positions || []).length + (t.positions && t.positions.length === 1 ? " position" : " positions") + "</p>" +
-        '<div class="site-trader-pos">' + pos + "</div></article>";
+        '<p class="site-trader-l">this week, on ' + money(Number(t.volume) || 0) + " traded</p>" +
+        '<div class="site-trader-pos">' + markets + "</div></article>";
     }).join("");
   }
 
@@ -312,17 +312,20 @@
     });
   }
 
-  fetchJSON("/api/traders?view=crowd").then(function (d) {
-    var markets = (d && d.markets) || [];
-    renderTicker(markets);
-    renderStats(markets);
-  }).catch(function () {
-    var note = $("[data-stats-note]");
-    if (note) note.textContent = "Perpl isn’t answering right now. The figures return when it does.";
+  renderStats();
+
+  Promise.all([
+    fetchJSON("/api/market-snapshot?view=perps").then(function (d) { return (d && d.markets) || []; }).catch(function () { return []; }),
+    fetchJSON("/api/token-discovery?sort=trending").then(function (d) { return (d && d.tokens) || []; }).catch(function () { return []; }),
+  ]).then(function (both) {
+    var trending = both[1].filter(function (t) {
+      return t.symbol && t.symbol.length <= 10 && !BLOCKED.test(t.symbol) && !BLOCKED.test(t.name || "") && Number(t.marketCap) >= 1e6;
+    }).slice(0, 10);
+    renderTicker(both[0], trending);
   });
 
-  fetchJSON("/api/traders").then(function (d) {
-    renderTraders((d && d.traders) || []);
+  fetchJSON("/api/market-snapshot?view=perp-leaders").then(function (d) {
+    renderTraders(((d && d.traders) || []).filter(function (t) { return Number(t.pnl) > 0; }));
   }).catch(function () {
     renderTraders([]);
   });
