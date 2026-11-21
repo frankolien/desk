@@ -21,10 +21,13 @@ struct Bet: Decodable, Identifiable, Equatable {
     /// Polymarket's event id and picture, for finding and showing bets per event.
     var event: String? = nil
     var image: String? = nil
+    /// When the round ends (unix seconds).
+    var closes: Double? = nil
 
     /// The side as a person reads it: "Jon Ossoff · Yes", or just "Up".
     var pick: String { outcome.map { $0.isEmpty ? side : "\($0) · \(side)" } ?? side }
     var isUpDown: Bool { title.contains("Up or Down") }
+    var closeDate: Date? { closes.map { Date(timeIntervalSince1970: $0) } }
 }
 
 struct BetsOverview: Decodable, Equatable {

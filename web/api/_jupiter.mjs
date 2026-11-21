@@ -188,6 +188,8 @@ export function summarizePosition(position) {
     payout: micro(position?.payoutUsd),
     claimable: Boolean(position?.claimable),
     claimed: Boolean(position?.claimed),
+    // When the round ends (unix seconds), so a bet that's losing stays listed until then.
+    closes: Number(position?.marketMetadata?.closeTime ?? position?.eventMetadata?.closeTime) || null,
   };
 }
 

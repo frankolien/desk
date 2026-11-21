@@ -764,7 +764,7 @@ struct HomeScreen: View {
 
     /// Bets still running or won and waiting, as Your bets lists them.
     private var openBets: [Bet] {
-        PredictionsAccount.shared.bets.filter { !$0.claimed && ($0.claimable || ($0.value ?? 0) >= 0.01) }
+        PredictionsAccount.shared.bets.filter { !$0.claimed }
     }
 
     private func solanaSubtitle(_ position: SolanaPerpPosition) -> String {

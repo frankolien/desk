@@ -427,7 +427,7 @@ struct MarketScreen: View {
                 tokenRows
             case .predictions:
                 // Open bets and wins to collect, from any event, before the next one is picked.
-                if PredictionsAccount.shared.bets.contains(where: { $0.claimable || ($0.value ?? 0) >= 0.01 }) {
+                if PredictionsAccount.shared.bets.contains(where: { !$0.claimed }) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Your bets")
                             .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -1010,6 +1010,7 @@ struct PerpDetailScreen: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .perpsIntro()
         .statusBarHidden(scrubbing)
         .task(id: market.symbol) { await holders.run(symbol: market.symbol) }
         .task(id: market.symbol) { await chat.run(symbol: market.symbol) }

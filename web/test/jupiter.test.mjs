@@ -56,9 +56,9 @@ test("an empty wallet is told so, and other refusals pass Jupiter's words on", a
 });
 
 test("positions come back in dollars", async () => {
-  const row = { pubkey: "pos", marketId: "POLY-7087575-0", isYes: true, contracts: "16", totalCostUsd: "4800000", valueUsd: "5600000", pnlUsd: "800000", payoutUsd: "16000000", claimable: false, claimed: false, eventId: "POLY-1408030", eventMetadata: { title: "Bitcoin Up or Down", imageUrl: "https://img/btc.png" }, marketMetadata: { title: "Up" } };
+  const row = { pubkey: "pos", marketId: "POLY-7087575-0", isYes: true, contracts: "16", totalCostUsd: "4800000", valueUsd: "5600000", pnlUsd: "800000", payoutUsd: "16000000", claimable: false, claimed: false, eventId: "POLY-1408030", eventMetadata: { title: "Bitcoin Up or Down", imageUrl: "https://img/btc.png" }, marketMetadata: { title: "Up", closeTime: 1795209600 } };
   const out = await positions({ fetchImpl: answering(200, { data: [row] }), owner: OWNER });
-  assert.deepEqual(out.body.positions, [{ id: "pos", marketId: "POLY-7087575-0", isYes: true, title: "Bitcoin Up or Down", side: "Up", outcome: "", event: "1408030", image: "https://img/btc.png", shares: 16, cost: 4.8, value: 5.6, pnl: 0.8, payout: 16, claimable: false, claimed: false }]);
+  assert.deepEqual(out.body.positions, [{ id: "pos", marketId: "POLY-7087575-0", isYes: true, title: "Bitcoin Up or Down", side: "Up", outcome: "", event: "1408030", image: "https://img/btc.png", shares: 16, cost: 4.8, value: 5.6, pnl: 0.8, payout: 16, claimable: false, claimed: false, closes: 1795209600 }]);
   assert.equal((await positions({ fetchImpl: answering(200, {}), owner: "nope" })).status, 400);
   const filled = await positions({ fetchImpl: answering(200, { data: [{ ...row, contracts: "5", contractsDecimal: "5.03" }] }), owner: OWNER });
   assert.equal(filled.body.positions[0].shares, 5.03);

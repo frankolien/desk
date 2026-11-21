@@ -384,27 +384,43 @@ struct BetRow: View {
     private var worth: Double { bet.claimable ? (bet.payout ?? bet.value ?? 0) : (bet.value ?? 0) }
 
     var body: some View {
-        LabeledContent {
-            if bet.claimable {
-                pill(String(format: "Collect %.2f", worth), tint: DeskColor.rise.color, action: collect)
-            } else if worth >= 1 {
-                pill(String(format: "Cash out %.2f", worth), tint: (bet.pnl ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.action.color, action: cashOut)
-            } else {
-                Text(String(format: "%.2f AUSD", worth)).foregroundStyle(.secondary)
-            }
-        } label: {
-            Text(bet.title).lineLimit(2)
-            if let progress {
-                Text(progress)
-            } else if let pnl = bet.pnl, !bet.claimable {
-                Text(String(format: "%@ · %.2f shares · ", bet.pick, bet.shares))
-                    + Text(String(format: "%+.2f", pnl)).foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
-            } else {
-                Text(String(format: "%@ · %.2f shares", bet.pick, bet.shares))
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let left = bet.closeDate.map { $0.timeIntervalSince(context.date) }
+            LabeledContent {
+                if bet.claimable {
+                    pill(String(format: "Collect %.2f", worth), tint: DeskColor.rise.color, action: collect)
+                } else if worth >= 1 && (left ?? 1) > 0 {
+                    pill(String(format: "Cash out %.2f", worth), tint: (bet.pnl ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.action.color, action: cashOut)
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(String(format: "$%.2f", worth))
+                        Text("now").font(.caption2)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            } label: {
+                Text(bet.title).lineLimit(2)
+                if let progress {
+                    Text(progress)
+                } else if bet.claimable {
+                    Text("\(bet.pick) won · \(String(format: "$%.2f", worth)) to collect").foregroundStyle(DeskColor.rise.color)
+                } else if let left, left <= 0 {
+                    // The round is over; Jupiter settles it a few minutes later.
+                    Text("\(bet.pick) · round over · settling…")
+                } else {
+                    // Still running, however it's going: it stays here until the round ends.
+                    Text("\(bet.pick) · pays \(String(format: "$%.2f", bet.shares)) if right")
+                        + (left.map { Text(" · ends in \(Self.clock($0))").foregroundStyle(DeskColor.action.color) } ?? Text(""))
+                }
             }
         }
         .monospacedDigit()
         .padding(.vertical, 6)
+    }
+
+    static func clock(_ seconds: TimeInterval) -> String {
+        let whole = max(0, Int(seconds))
+        return whole >= 3_600 ? "\(whole / 3_600)h \(whole % 3_600 / 60)m" : String(format: "%d:%02d", whole / 60, whole % 60)
     }
 
     private func pill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -435,10 +451,12 @@ struct YourBets: View {
     @State private var said: String?
 
     private var account: PredictionsAccount { .shared }
-    /// A lost bet is worth nothing and needs nothing from anyone, so it isn't listed. Wins come
-    /// first: they're the rows with something to do.
+    /// Every bet Jupiter still holds, however little it's worth right now: a side that's losing
+    /// with a minute left is still live, and hiding it read as the money vanishing (21 Nov 2026).
+    /// Settled losers leave Jupiter's list on their own and turn up in the history as lost.
+    /// Wins first: they're the rows with something to do.
     private var shown: [Bet] {
-        account.bets.filter { including($0) && ($0.claimable || ($0.value ?? 0) >= 0.01) }
+        account.bets.filter { including($0) && !$0.claimed }
             .sorted { ($0.claimable ? 0 : 1) < ($1.claimable ? 0 : 1) }
     }
 
