@@ -64,7 +64,7 @@ struct AccountScreen: View {
                                     icon: "chart.line.uptrend.xyaxis",
                                     tint: .green,
                                     title: "Share your record",
-                                    subtitle: "Your Perpl PnL and win rate, as a card to post",
+                                    subtitle: "Your profit and win rate, as a card to post",
                                     action: { showsRecord = true }
                                 )
 
@@ -127,7 +127,7 @@ struct AccountScreen: View {
                                 tint: .green,
                                 title: "Deposit alerts",
                                 subtitle: TradeAlerts.shared.permission == .denied
-                                    ? "Notifications are off for Desk in Settings" : "When MON or AUSD lands in your wallet",
+                                    ? "Notifications are off for Desk in Settings" : "When money lands in your wallet",
                                 toggle: Binding(
                                     get: { TradeAlerts.shared.depositAlerts && TradeAlerts.shared.permission == .allowed },
                                     set: { on in Task { await TradeAlerts.shared.setDepositAlerts(on) } })
@@ -140,7 +140,7 @@ struct AccountScreen: View {
                                 tint: model.network.holdsRealFunds ? .orange : .purple,
                                 title: "Network",
                                 subtitle: model.network.holdsRealFunds ? "Real funds" : "Test funds only",
-                                value: model.network.name,
+                                value: model.network.holdsRealFunds ? "Mainnet" : "Testnet",
                                 action: { showsNetwork = true }
                             )
                         }
@@ -286,13 +286,13 @@ struct AccountScreen: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("ACTIVE WALLET")
+                    Text("YOUR ACCOUNT")
                         .font(.caption2.weight(.bold))
                         .tracking(1)
                         .foregroundStyle(.secondary)
 
-                    Text(model.addressShort)
-                        .font(.subheadline.weight(.semibold).monospaced())
+                    Text(accountName)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
 
                     HStack(spacing: 6) {
@@ -319,7 +319,7 @@ struct AccountScreen: View {
             .deskGlass(interactive: true, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Copies wallet address")
+        .accessibilityHint("Copies your deposit address")
     }
 
     private var footer: some View {
@@ -400,6 +400,13 @@ struct AccountScreen: View {
         } else {
             Task { _ = await model.unlock() }
         }
+    }
+
+    /// The name people know you by; the chain address is one tap away (this card copies it).
+    private var accountName: String {
+        guard let address = model.address?.checksummed else { return "Your account" }
+        let identity = IdentityDirectory.shared.identity(for: address)
+        return identity?.name ?? identity?.handle ?? "Your account"
     }
 
     private var walletBalanceText: String {

@@ -1846,7 +1846,7 @@ private struct SpotBuyTicket: View {
             MarketTokenLogo(symbol: token.symbol, size: 42, remoteURL: token.artworkURL)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Buy \(token.symbol)").font(.system(size: 22, weight: .heavy, design: .rounded))
-                Text(token.isOnMonad ? "Swapped on Monad through 0x" : "Delivered on \(token.displayChainName)")
+                Text("Paid from your balance")
                     .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -1938,10 +1938,8 @@ private struct SpotBuyTicket: View {
     private var progress: some View {
         VStack(alignment: .leading, spacing: 12) {
             step("Signed with Face ID", state: purchase.phase.stepState(0))
-            step(token.isOnMonad
-                ? (paysAUSD ? "AUSD approved and swapped through 0x" : "Swapped through 0x on Monad")
-                : "\(paysAUSD ? "AUSD" : "MON") deposited on Monad · not filled yet", state: purchase.phase.stepState(1))
-            step(token.isOnMonad ? "\(token.symbol) in your wallet" : "Filled on \(token.displayChainName)", state: purchase.phase.stepState(2))
+            step(token.isOnMonad ? "Swapped" : "Sent · not filled yet", state: purchase.phase.stepState(1))
+            step("\(token.symbol) in your wallet", state: purchase.phase.stepState(2))
             switch purchase.phase {
             case .filled:
                 TradeReceiptCard(
@@ -2181,7 +2179,7 @@ private struct SpotSellTicket: View {
             MarketTokenLogo(symbol: token.symbol, size: 42, remoteURL: token.artworkURL)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sell \(token.symbol)").font(.system(size: 22, weight: .heavy, design: .rounded))
-                Text("Swapped for \(receives.rawValue) on Monad through 0x")
+                Text("Sold for \(receives.rawValue)")
                     .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -2285,7 +2283,7 @@ private struct SpotSellTicket: View {
         VStack(alignment: .leading, spacing: 12) {
             step("Signed with Face ID", state: sale.phase.stepState(0))
             step("Approved \(token.symbol) for exactly this swap", state: sale.phase.stepState(1))
-            step("Swapped for \(receives.rawValue) on Monad", state: sale.phase.stepState(2))
+            step("Swapped for \(receives.rawValue)", state: sale.phase.stepState(2))
             switch sale.phase {
             case .sold(let hash, let received):
                 TradeReceiptCard(

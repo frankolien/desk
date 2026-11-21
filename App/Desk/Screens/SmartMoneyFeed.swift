@@ -92,7 +92,7 @@ struct SmartMoneyFeedView: View {
                 }
             }
             if !feed.monad.isEmpty {
-                sectionTitle("On Monad", detail: "Wallets that made money on Monad over the last 30 days")
+                sectionTitle("Profitable wallets", detail: "Wallets that made money over the last 30 days")
                 ForEach(feed.monad) { trade in row(trade) }
             }
             if !feed.trades.isEmpty {

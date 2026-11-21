@@ -289,7 +289,7 @@ struct FollowingFeed: View {
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                     guideStep("1", "Follow a wallet you want to learn from")
-                    guideStep("2", "Desk shows their trades on Monad and their perps on Perpl")
+                    guideStep("2", "Desk shows their token trades and their perps")
                     guideStep("3", "Inspect the movement, then decide whether to trade")
                     Button(action: onAdd) {
                         Label("Follow your first wallet", systemImage: "plus")
