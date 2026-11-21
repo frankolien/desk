@@ -404,6 +404,8 @@ final class PredictionsAccount {
     func bet(event: String, market: String, side: Int, usd: Double, price: Double? = nil, model: AppModel,
              progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> (order: BetOrder, status: String) {
         guard let wallet = model.address else { throw BetsAPI.Failure(sentence: "Sign in to bet.", reason: "off") }
+        let short = shortfall(for: usd)
+        if short > 0 { try await model.coverFromTrading(short * 1.012 + 0.05, progress: progress) }
         let inWallet = model.walletAUSD.value ?? .zero
         let order: BetOrder = try await model.withWalletAndSolana { [self] walletKey, solana in
             let owner = solana.address

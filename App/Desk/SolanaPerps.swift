@@ -355,10 +355,12 @@ final class SolanaPerpsAccount {
     func open(market: String, long: Bool, usd: Double, leverage: Double, protection: SolanaPerpProtection? = nil, cover: Double = 0,
               model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Opened {
         guard let wallet = model.address else { throw BetsAPI.Failure(sentence: "Sign in to trade.", reason: "off") }
-        let inWallet = model.walletAUSD.value ?? .zero
         let predictions = PredictionsAccount.shared
         let protecting = protection != nil && cover > 0
         let total = usd + (protecting ? cover : 0)
+        let short = max(0, total + predictions.setUp - usdc)
+        if short > 0 { try await model.coverFromTrading(short * 1.012 + 0.05, progress: progress) }
+        let inWallet = model.walletAUSD.value ?? .zero
         // Jupiter keeps one position per market and side, so a second trade grows the first.
         let before = Dictionary(positions.map { ($0.id, $0.size) }, uniquingKeysWith: { a, _ in a })
         let protected: Bool? = try await model.withWalletAndSolana { [self] walletKey, solana in

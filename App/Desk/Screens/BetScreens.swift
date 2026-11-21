@@ -67,7 +67,8 @@ struct BetTicketSheet: View {
     private var perShare: Double { picked.price * (1 + Self.jupiterFee) + ticket.feeRate * picked.price * (1 - picked.price) }
     private var shares: Double { picked.price > 0 ? stake / perShare : 0 }
     private var fees: Double { max(0, stake - shares * picked.price) }
-    private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
+    /// The wallet and the trading balance: a trade pulls from trading when the wallet is short.
+    private var inWallet: Double { app.spendableDollars }
     /// Everything the bet can draw on: the wallet, the predictions side and uncollected wins.
     private var balance: Double { inWallet + account.dollars + account.winnings }
     /// The most one bet can be: the balance less a first bet's one-off, and less Relay's few

@@ -43,7 +43,8 @@ struct SolanaPerpTicketSheet: View {
     private var liquidation: Double? {
         price.map { long ? $0 * (1 - 1 / leverage + 0.0027) : $0 * (1 + 1 / leverage - 0.0027) }
     }
-    private var inWallet: Double { (app.walletAUSD.value?.raw).map { Double($0) / 1_000_000 } ?? 0 }
+    /// The wallet and the trading balance: a trade pulls from trading when the wallet is short.
+    private var inWallet: Double { app.spendableDollars }
     private var balance: Double { inWallet + account.usdc }
     private var spendable: Double {
         let onHand = account.usdc - predictions.setUp - protectionCost

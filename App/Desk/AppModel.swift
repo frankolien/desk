@@ -1262,7 +1262,7 @@ final class AppModel {
 
             let rpc = MonadRPC(configuration: try network.rpc())
             let sender = TransactionSender(rpc: rpc)
-            let hashes = try await passkey.withKeys { [weak self] wallet, _ in
+            let hashes = try await withWallet { [weak self] wallet in
                 var hashes: [String] = []
                 if source == .trading {
                     await MainActor.run { self?.withdrawal = .withdrawing }
@@ -1305,6 +1305,35 @@ final class AppModel {
     }
 
     func clearWithdrawal() { withdrawal = .idle }
+
+    /// AUSD the person can spend on anything: the wallet and Perpl's trading balance together.
+    var spendableDollars: Double {
+        let dollars = { (money: Money?) in (money?.raw).map { Double($0) / 1_000_000 } ?? 0 }
+        return dollars(walletAUSD.value) + dollars(collateral.value)
+    }
+
+    /// Before a Solana trade or bet that needs `needed` dollars from the wallet: whatever the
+    /// wallet is short comes out of Perpl's trading balance first (rounded up to the dollar), so
+    /// the whole balance can be spent without moving it by hand. Does nothing when the wallet
+    /// covers it, or when trading can't either (the trade's own check says so).
+    func coverFromTrading(_ needed: Double, progress: @escaping @MainActor @Sendable (String) -> Void) async throws {
+        let dollars = { (money: Money?) in (money?.raw).map { Double($0) / 1_000_000 } ?? 0 }
+        let gap = needed - dollars(walletAUSD.value)
+        let inTrading = dollars(collateral.value)
+        guard gap > 0.005, inTrading >= gap else { return }
+        // Perpl's withdrawal is a Monad transaction, paid in MON.
+        guard (walletMON.value?.raw ?? .max) >= 20_000_000_000_000_000 else {
+            throw BetsAPI.Failure(sentence: "Moving money out of your trading balance needs a little MON for the network fee. Add funds to your wallet instead.", reason: "gas")
+        }
+        guard let ask = Money(text: String(format: "%.2f", min(inTrading, gap.rounded(.up)))) else { return }
+        progress("Moving from your trading balance…")
+        await withdraw(ask, from: .trading, to: nil)
+        if case .failed(let sentence) = withdrawal {
+            clearWithdrawal()
+            throw BetsAPI.Failure(sentence: sentence + " Nothing was traded.", reason: "trading")
+        }
+        clearWithdrawal()
+    }
 
     /// The two signatures an any-chain send needs, from one Face ID: the Send that pins the
     /// calls, and AUSD's permit for the DeskSend contract. Both digests come through the
