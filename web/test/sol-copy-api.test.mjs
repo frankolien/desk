@@ -205,3 +205,22 @@ test("live can be chosen once Desk switches it on", async () => {
   assert.equal(live.status, 200);
   assert.equal(live.body.copier.rules.mode, "live");
 });
+
+test("the app asks whether to show Auto-Copy, and only invited owners are told yes", async () => {
+  const invited = setup();
+  assert.deepEqual((await invited.call("sol-access", { body: { owner: invited.owner.address } })).body, { invited: true, on: false });
+  await invited.turnOn();
+  assert.deepEqual((await invited.call("sol-access", { body: { owner: invited.owner.address } })).body, { invited: true, on: true });
+  const outsider = setup({ invited: false });
+  assert.deepEqual((await outsider.call("sol-access", { body: { owner: outsider.owner.address } })).body, { invited: false, on: false });
+});
+
+test("a shadow run can be turned on with no budget: nothing is sent and nothing is held", async () => {
+  const { turnOn, store, rpc } = setup();
+  const { enabled } = await turnOn({ amount: 0, tamper: (b) => ({ ...b, amount: 0, funding: undefined }) });
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  assert.equal(enabled.body.copier.budget, 0);
+  assert.equal(enabled.body.copier.rules.mode, "shadow");
+  assert.equal(rpc.sent.length, 0);
+  assert.equal(await store.get(SC.custody), null);
+});

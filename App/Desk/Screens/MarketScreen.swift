@@ -161,6 +161,7 @@ struct MarketScreen: View {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("-explore-tokens") { shelf = .tokens }
                 if arguments.contains("-explore-trending") { shelf = .tokens; tokenShelf = .trending }
+                if let index = arguments.firstIndex(of: "-open-wallet"), index + 1 < arguments.count { openWallet = arguments[index + 1] }
             }
             .task {
                 let arguments = ProcessInfo.processInfo.arguments

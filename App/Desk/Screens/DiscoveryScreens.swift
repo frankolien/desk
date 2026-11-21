@@ -3742,6 +3742,7 @@ private struct WalletProfileScreen: View {
 
                     if isSolana {
                         SolanaPerpRecordCard(address: wallet.address).padding(.top, 12)
+                        SolanaCopyEntry(leader: wallet.address, name: identity?.name, model: model)
                     }
 
                     // Token trades are copied from Desk's server behind a key fenced on-chain

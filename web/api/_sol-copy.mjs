@@ -165,8 +165,13 @@ export async function moveCustody(store, delta, ceiling = BETA.custody) {
 /// solCopyLive (whether live mode may be chosen), kmsCommands (tests).
 export async function handleSolCopy({ action, req, deps, text, now, header }) {
   const { store } = deps;
-  if (!deps.kms || !deps.solanaRpc) refuse(503, "Solana Auto-Copy isn't switched on yet.");
   const body = () => parse(text) ?? (typeof req.body === "object" && req.body ? req.body : {});
+  if (action !== "sol-access" && (!deps.kms || !deps.solanaRpc)) refuse(503, "Solana Auto-Copy isn't switched on yet.");
+  // Whether to show Auto-Copy at all: only invited owners see it. Says nothing else.
+  if (action === "sol-access") {
+    const owner = String(body().owner ?? "");
+    return { invited: isAddress(owner) && Boolean(deps.solCopyOwners?.has(owner)), on: Boolean(isAddress(owner) && (await current(store, owner))) };
+  }
   if (action === "sol-prepare") return prepare({ store, deps, now, body: body() });
   if (action === "sol-funding") return funding({ store, deps, now, body: body() });
   if (action === "sol-enable") return enable({ store, deps, now, body: body() });
@@ -248,10 +253,29 @@ async function enable({ store, deps, now, body }) {
   if (grant.copyWallet !== pending.copyWallet) refuse(400, "The grant names another copy wallet.");
   if (Math.abs(now() - grant.issuedAt) > GRANT_SKEW_MS) refuse(400, "The grant is too old. Start again.");
   try { deviceKeyObject(grant.deviceKey); } catch { refuse(400, "The device key isn't a P-256 public key."); }
-  const amount = budgetOf(body.amount);
-  const signed = checkFunding(body.funding, { owner, copyWallet: pending.copyWallet, amount });
+  // No budget means a shadow run with nothing in the copy wallet: no transfer, nothing held.
+  const amount = Number(body.amount ?? 0) === 0 ? 0 : budgetOf(body.amount);
+  if (amount > 0) await fund({ store, deps, owner, copyWallet: pending.copyWallet, amount, funding: body.funding });
 
-  // The ceiling is claimed before the money moves and given back if it doesn't.
+  const copier = {
+    owner, copyWallet: pending.copyWallet, keyId: pending.keyId, deviceKey: grant.deviceKey,
+    caps: grant.caps, perps: grant.perps, tokens: grant.tokens, grant: { text: body.grant.text, signature: body.grant.signature },
+    budget: amount, rules: defaultRules(grant.caps), stage: "on", paused: false, enabledAt: now(),
+    push: pushFrom(body.push),
+  };
+  await store.pipeline([
+    ["SET", SC.copier(owner), JSON.stringify(copier)],
+    ["SADD", SC.copiers, owner],
+    ["SADD", SC.dirty, owner],
+    ["DEL", SC.pending(owner)],
+  ]);
+  return { enabled: true, copier: publicSolView(copier) };
+}
+
+/// The budget into the copy wallet: the signed transfer checked byte for byte, the beta's total
+/// claimed before the money moves and given back if it doesn't land.
+async function fund({ store, deps, owner, copyWallet, amount, funding }) {
+  const signed = checkFunding(funding, { owner, copyWallet, amount });
   if (!(await moveCustody(store, amount))) refuse(403, "Desk's beta is full right now. Try a smaller budget, or later.");
   let landed = false;
   try {
@@ -267,20 +291,6 @@ async function enable({ store, deps, now, body }) {
     await moveCustody(store, -amount, Infinity);
     refuse(502, "The money didn't reach the copy wallet, so nothing was turned on. Your balance hasn't moved.");
   }
-
-  const copier = {
-    owner, copyWallet: pending.copyWallet, keyId: pending.keyId, deviceKey: grant.deviceKey,
-    caps: grant.caps, perps: grant.perps, tokens: grant.tokens, grant: { text: body.grant.text, signature: body.grant.signature },
-    budget: amount, rules: defaultRules(grant.caps), stage: "on", paused: false, enabledAt: now(),
-    push: pushFrom(body.push),
-  };
-  await store.pipeline([
-    ["SET", SC.copier(owner), JSON.stringify(copier)],
-    ["SADD", SC.copiers, owner],
-    ["SADD", SC.dirty, owner],
-    ["DEL", SC.pending(owner)],
-  ]);
-  return { enabled: true, copier: publicSolView(copier) };
 }
 
 function pushFrom(push) {
