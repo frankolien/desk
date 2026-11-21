@@ -294,8 +294,19 @@ final class PredictionsAccount {
                 _ = try? await collectAll(model: model) { _ in }
                 isCollecting = false
             }
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(nextLook))
         }
+    }
+
+    /// Every 4 seconds while a bet's round is running or just ended (a 5-minute round moves too
+    /// fast for 30), otherwise every 30.
+    private var nextLook: Double {
+        let soon = Date.now.addingTimeInterval(15 * 60)
+        let live = bets.contains { bet in
+            guard !bet.claimed, let ends = bet.closeDate else { return false }
+            return ends < soon && ends > Date.now.addingTimeInterval(-10 * 60)
+        }
+        return live ? 4 : 30
     }
 
     private var isCollecting = false

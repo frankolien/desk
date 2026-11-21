@@ -434,8 +434,9 @@ struct UpDownScreen: View {
             // Open bets settle and become collectable while the screen is up.
             while !Task.isCancelled {
                 await account.refresh()
-                // A running bet's value moves with every tick of the round, so it's read often.
-                try? await Task.sleep(for: .seconds(account.running > 0 ? 3 : 20))
+                // A running bet's value moves with every tick of the round, so it's read often,
+                // including one worth next to nothing: it can still come back.
+                try? await Task.sleep(for: .seconds(account.bets.contains { !$0.claimed } ? 3 : 20))
             }
         }
         .sheet(isPresented: $showsTopUp) {
