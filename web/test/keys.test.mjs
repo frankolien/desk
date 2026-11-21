@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPrivateKey, sign as edSign, createHash } from "node:crypto";
 import {
-  PRF_SALT, canonicalRest, canonicalSignIn, deriveTradingKey, deriveWallet, requestStamp, sha256Hex, signCanonical, signedHeaders, toHex,
+  PRF_SALT, canonicalRest, canonicalSignIn, deriveSolanaKey, deriveTradingKey, deriveWallet, requestStamp, sha256Hex, signCanonical, signedHeaders, toHex,
 } from "../public/app/keys.js";
 
 // Mera's published vector, the one DeskAuth is pinned to.
@@ -48,4 +48,12 @@ test("a stamp is fresh, unpadded and twelve-plus bytes of nonce", () => {
   const headers = signedHeaders({ apiKey: "k", tradingSeed: deriveTradingKey(prf).seed, chainId: 143, method: "GET", target: "/v1/trading/wallet" });
   assert.deepEqual(Object.keys(headers), ["X-API-Key", "X-API-Timestamp", "X-API-Nonce", "X-API-Signature"]);
   assert.match(headers["X-API-Signature"], /^[A-Za-z0-9_-]{86}$/);
+});
+
+test("derives the same Solana key as the phone (DeskAuth's SolanaKeyTests vector)", () => {
+  const key = deriveSolanaKey(prf);
+  assert.equal(toHex(key.seed), "0x096326868eff0df21141c22971071151d5baedb0b2dfbf8fe4df6dc303d4b696");
+  assert.equal(toHex(key.publicKey), "0xd90a492fa8102edbeb73f508d01aba9741ef8e55f42b45e6fa7cecf4b8e5457e");
+  assert.equal(key.address, "FcEZuQMjmzXYjUQbuiVPjZJXkAoYYV6Xm41PcMJtguSV");
+  assert.equal(key.sign(new TextEncoder().encode("x")).length, 64);
 });

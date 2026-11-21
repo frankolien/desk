@@ -1,6 +1,7 @@
 import { isFollowing, startFollows, toggleFollow } from "./follows.js";
 import { PasskeyError, RP_ORIGIN, createPasskey, passkeysAvailable, signInWithPasskey } from "./passkey.js";
 import { isUnlocked, lock, onSession, session, unlockWithPRF } from "./session.js";
+import { deriveSolanaKey } from "./keys.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -381,10 +382,15 @@ function startWallet() {
     try {
       const { prf } = kind === "create" ? await createPasskey("Desk") : await signInWithPasskey();
       const current = unlockWithPRF(prf);
+      // The Solana address (where bets and Solana trades live) is public; it's kept so pages can
+      // read them without the passkey. Its key is wiped at once.
+      const solanaKey = deriveSolanaKey(prf);
+      const solana = solanaKey.address;
+      solanaKey.seed.fill(0);
       prf.fill(0);
       // Unlocking the account already on screen stays on the page; a new account lands on its portfolio.
-      if (wallet?.address?.toLowerCase() === current.address.toLowerCase()) { setWallet({ ...wallet, via: "passkey", at: Date.now() }); close(); }
-      else adopt(current.address, "passkey");
+      if (wallet?.address?.toLowerCase() === current.address.toLowerCase()) { setWallet({ ...wallet, via: "passkey", solana, at: Date.now() }); close(); }
+      else adopt(current.address, "passkey", solana);
       toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · keys stay in this tab until you lock` });
     } catch (error) {
       if (error instanceof PasskeyError && error.code === "origin") {
@@ -399,8 +405,8 @@ function startWallet() {
   document.addEventListener("click", (event) => { if (!sheet.hidden && !event.target.closest("#connect-sheet, #connect")) close(); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) close(); });
 
-  const adopt = (address, via) => {
-    setWallet({ address, via, at: Date.now() });
+  const adopt = (address, via, solana = null) => {
+    setWallet({ address, via, ...(solana ? { solana } : {}), at: Date.now() });
     close();
     navigate("/app/portfolio");
   };
@@ -465,6 +471,7 @@ const ROUTES = [
   { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "trade", params: (m) => ({ market: m[1].toUpperCase() }) },
   { pattern: /^\/app\/markets\/?$/, view: "markets", section: "markets", params: () => ({}) },
   { pattern: /^\/app\/traders\/?$/, view: "traders", section: "traders", params: () => ({}) },
+  { pattern: /^\/app\/predict\/?$/, view: "predict", section: "predict", params: () => ({}) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
   { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "markets", params: (m) => ({ chainIndex: m[1], address: m[2] }) },

@@ -47,6 +47,25 @@ export function deriveWallet(prf) {
   return { privateKey, address: account.address, account };
 }
 
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+export function base58(bytes) {
+  let n = 0n;
+  for (const byte of bytes) n = n * 256n + BigInt(byte);
+  let out = "";
+  while (n > 0n) { out = BASE58[Number(n % 58n)] + out; n /= 58n; }
+  for (const byte of bytes) { if (byte === 0) out = "1" + out; else break; }
+  return out;
+}
+
+/// The Ed25519 key that holds the account's dollars on Solana (bets, Solana perps, tokens), at
+/// m/44'/501'/0'/1': the phone's PasskeyAccounts.deriveSolanaKey, pinned to its test vector.
+/// It can move money, so it's derived when needed and wiped after.
+export function deriveSolanaKey(prf) {
+  const seed = slip10Ed25519(bip39Seed(prf), [44, 501, 0, 1]);
+  const publicKey = ed25519.getPublicKey(seed);
+  return { seed, publicKey, address: base58(publicKey), sign: (message) => ed25519.sign(message, seed) };
+}
+
 /// The Ed25519 key Perpl trades with. It can place and close orders and cannot withdraw.
 export function deriveTradingKey(prf, index = 0) {
   if (!Number.isInteger(index) || index < 0 || index >= HARDENED) throw new Error("index out of range");
