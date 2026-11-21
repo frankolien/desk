@@ -38,7 +38,7 @@ What narrows the risk:
 | One KMS key per copy wallet, never reused, tagged `desk:purpose=solana-copy` | AWS |
 | Only `desk-copyd` may `Sign`, only on those keys, only `ED25519_SHA_512`; the API that creates them can never sign | IAM (below) |
 | Every transaction is built by the engine and passes a firewall before KMS is asked: the only signer is the copy wallet; programs are only Jupiter Perps, Jupiter Ultra's routers, Token, Token-2022, ATA, ComputeBudget, System; a transfer out may go **only** to the owner's own Solana address recorded in the signed grant | copyd, checked again immediately before signing |
-| Budget cap per copy wallet (beta: 500 AUSD) and a cap on the total Desk holds across all copy wallets (beta: 5,000 AUSD); deposits that would pass either are refused | API |
+| Budget cap per copy wallet (beta: 100 AUSD) and a cap on the total Desk holds across all copy wallets (beta: 1,000 AUSD); deposits that would pass either are refused | API |
 | Per-trade, per-day and daily-loss caps from the signed grant, which the device key can lower but not raise | copyd |
 | Global halt (`scopy:halt`, env flag), checked before every signature | copyd |
 | Append-only audit of every signature: copier, transaction hash, purpose, result | Redis (`scopy:audit:*`), and CloudTrail for KMS |

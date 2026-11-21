@@ -42,7 +42,8 @@ export const CAPS = [
   ["maxDailyLoss", "Max daily loss", "AUSD"],
 ];
 /// The beta's hard ceilings: a grant asking for more is refused whatever it says.
-export const BETA = { budget: 500, custody: 5_000, maxPerPerp: 100, maxLeverage: 20, maxPerTokenBuy: 50, maxDailySpend: 500, maxDailyLoss: 250 };
+/// Set for the hackathon (21 Nov 2026): small enough that a bug can't ruin anyone.
+export const BETA = { budget: 100, custody: 1_000, maxPerPerp: 50, maxLeverage: 20, maxPerTokenBuy: 25, maxDailySpend: 100, maxDailyLoss: 100 };
 
 const HEAD = ["Desk Solana Auto-Copy grant", "I let Desk's server trade this copy wallet within these limits, and pay out only to me."];
 const yesNo = (value) => (value ? "yes" : "no");
