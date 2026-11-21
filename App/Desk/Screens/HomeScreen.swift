@@ -58,7 +58,6 @@ struct HomeScreen: View {
     @AppStorage("desk.portfolio.mode") private var chartMode: ChartMode = .pnl
     @State private var scrubbed: PortfolioChartPoint?
     @State private var equity: [EquityLog.Point] = []
-    @State private var copiedAddress = false
     @State private var copiedTag = false
     @State private var showsPortfolioReplay = false
     @State private var expandedTrade: Int64?
@@ -203,7 +202,6 @@ struct HomeScreen: View {
                     hairline.padding(.top, 22)
                     portfolio.padding(.top, 20)
                     cashRow.padding(.top, 22)
-                    if let spare = model.swappableMON { monRow(spare).padding(.top, 4) }
                     if !model.hasTradingAccount { setupCard.padding(.top, 16) }
                     ledger.padding(.top, 30)
                     sessionRow.padding(.top, 26)
@@ -273,8 +271,8 @@ struct HomeScreen: View {
                 points: equity,
                 currentTotal: total,
                 currentPnL: totalTradingPnL,
-                displayName: ownName ?? model.addressShort,
-                address: model.addressShort,
+                displayName: ownName ?? ownHandle ?? "Desk",
+                address: ownHandle ?? "",
                 network: model.network.name,
                 openPositions: model.openPositions.count,
                 closedTrades: model.closedTrades)
@@ -295,6 +293,9 @@ struct HomeScreen: View {
         #endif
         .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
         .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
+        .task(id: "\(PredictionsAccount.shared.owner ?? "")|\(PredictionsAccount.shared.bets.map(\.id).joined())") {
+            await BetHistoryStore.shared.load(owner: PredictionsAccount.shared.owner)
+        }
         .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
         .task(id: model.address) { await SolanaTokensAccount.shared.keepFresh(wallet: model.address?.checksummed) }
         .task(id: model.address) {
@@ -359,7 +360,7 @@ struct HomeScreen: View {
         }
         .buttonStyle(DeskPressStyle())
         .homeGlass(interactive: true, in: Capsule())
-        .accessibilityLabel("Your account, \(model.addressShort)\(model.network.holdsRealFunds ? "" : ", testnet")")
+        .accessibilityLabel("Your account\(model.network.holdsRealFunds ? "" : ", testnet")")
     }
 
     private func accountPillContent(showsAddress: Bool) -> some View {
@@ -367,7 +368,7 @@ struct HomeScreen: View {
             AddressAvatar(address: model.address?.checksummed ?? "", size: 21)
                 .grayscale(1)
             if showsAddress {
-                Text(model.addressShort)
+                Text(ownHandle ?? ownName ?? "Account")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -425,36 +426,17 @@ struct HomeScreen: View {
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundStyle(copiedTag ? DeskColor.rise.color : DeskColor.nightText.color)
                 } else {
-                    Text(ownName ?? model.addressShort)
+                    Text(ownName ?? "Your account")
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                         .lineLimit(1)
                 }
-                HStack(spacing: 5) {
-                    if let handle = ownHandle, ownName != handle {
-                        tagButton(handle)
-                            .foregroundStyle(copiedTag ? DeskColor.rise.color : DeskColor.nightMuted.color)
-                        Text("·").foregroundStyle(DeskColor.nightMuted.color)
-                    }
-                    Button {
-                        model.copyAddress()
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.snappy(duration: 0.2)) { copiedAddress = true }
-                        Task { try? await Task.sleep(for: .seconds(1.4)); withAnimation { copiedAddress = false } }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(copiedAddress ? "Address copied" : (ownName != nil ? model.addressShort : model.network.name))
-                            Image(systemName: copiedAddress ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .foregroundStyle(copiedAddress ? DeskColor.rise.color : DeskColor.nightMuted.color)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Copy address")
+                // The tag is who you are on Desk; chain addresses are plumbing, kept in Add funds.
+                if let handle = ownHandle, ownName != handle {
+                    tagButton(handle)
+                        .foregroundStyle(copiedTag ? DeskColor.rise.color : DeskColor.nightMuted.color)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
                 }
-                .font(.system(size: 13, weight: .medium, design: .rounded).monospacedDigit())
-                .lineLimit(1)
                 HStack(spacing: 12) {
                     Button(action: onFollowing) {
                         (Text("\(followingCount) ").bold() + Text("Following"))
@@ -574,7 +556,7 @@ struct HomeScreen: View {
                 Text(chartMode == .pnl ? "P&L · \(range.caption)" : "balance · \(range.caption)")
                     .foregroundStyle(DeskColor.nightMuted.color)
             } else {
-                Text("AUSD · \(model.network.name)").foregroundStyle(DeskColor.nightMuted.color)
+                Text(model.network.holdsRealFunds ? "AUSD" : "AUSD · Testnet").foregroundStyle(DeskColor.nightMuted.color)
             }
         }
         .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -621,29 +603,6 @@ struct HomeScreen: View {
         .frame(height: 52)
     }
 
-    private func monRow(_ spare: NativeAmount) -> some View {
-        Button(action: onSwap) {
-            HStack(spacing: 12) {
-                MonochromeSymbolMark(symbol: "arrow.triangle.2.circlepath", size: 40)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("MON")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(DeskColor.nightText.color)
-                    Text(hidesBalance ? "•••••" : "\(spare.display(fractionDigits: 2)) MON · swap for AUSD")
-                        .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(DeskColor.nightMuted.color)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(DeskColor.nightMuted.color)
-            }
-            .frame(height: 52)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(DeskPressStyle())
-    }
-
     private func squareButton(symbol: String, label: String, isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -666,11 +625,11 @@ struct HomeScreen: View {
             HStack(spacing: 12) {
                 DeskBrandMark(size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(returning ? "Reconnect your desk on this iPhone" : "Start trading on \(model.network.shortName.lowercased())")
+                    Text(returning ? "Reconnect your desk on this iPhone" : mainnet ? "Open your perps account" : "Start trading on testnet")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                     Text(returning ? "Your Perpl account is still there. One Face ID adds a key for this phone."
-                         : mainnet ? "Send AUSD, or MON to swap, then open your Perpl account."
+                         : mainnet ? "Add AUSD, then one Face ID opens it."
                          : "Get free test funds, then open your Perpl account.")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(DeskColor.nightMuted.color)
@@ -725,7 +684,7 @@ struct HomeScreen: View {
     private var ledger: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count + solanaTokens.count))" : "Closed (\(model.closedTrades.count))")
+                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count + solanaTokens.count))" : "Closed (\(model.closedTrades.count + (BetHistoryStore.shared.history?.rows.filter { $0.outcome != .open }.count ?? 0)))")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Spacer()
@@ -884,8 +843,9 @@ struct HomeScreen: View {
     @ViewBuilder
     private var closedRows: some View {
         let trades = model.closedTrades
-        if trades.isEmpty {
-            emptyLine("Nothing closed on \(model.network.shortName.lowercased()) yet", action: onTrade)
+        let betResults = (BetHistoryStore.shared.history?.rows ?? []).filter { $0.outcome != .open }
+        if trades.isEmpty && betResults.isEmpty {
+            emptyLine("Nothing closed yet", action: onTrade)
         } else {
             ForEach(trades.prefix(12)) { trade in
                 let symbol = market.market(id: trade.marketID)?.symbol ?? "#\(trade.marketID)"
@@ -908,6 +868,11 @@ struct HomeScreen: View {
                         .padding(.bottom, 12)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
+            }
+            if !betResults.isEmpty && !hidesBalance {
+                RecentBetResults(limit: 6, heading: "Bets")
+                    .foregroundStyle(DeskColor.nightText.color)
+                    .padding(.top, trades.isEmpty ? 0 : 10)
             }
         }
     }
