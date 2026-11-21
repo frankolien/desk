@@ -144,6 +144,31 @@ function createNotifierSend() {
     : async () => ({ skipped: "notifications not configured" });
 }
 
+/// Solana Auto-Copy (docs/solana-copy.md), shadow only: decisions are logged on a paper book and
+/// nothing is signed. Off with SOLANA_COPY=off; SOLANA_RPC should be a paid endpoint.
+const SOL_TICK_MS = Number(process.env.SOL_COPY_TICK_MS || 20_000);
+async function startSolanaCopy() {
+  if (process.env.SOLANA_COPY === "off") { console.log("copyd: Solana copy off"); return; }
+  const [{ createSolEngine, solReads }, { openPositions }, { solanaRpc, solanaMovement }] = await Promise.all([
+    import("./sol-engine.mjs"), import("../api/_jupiter-perps.mjs"), import("../api/_solana.mjs"),
+  ]);
+  const engine = createSolEngine({ store, reads: solReads({ rpc: solanaRpc(), openPositions, solanaMovement }) });
+  (async () => {
+    while (!stopping) {
+      const started = Date.now();
+      if (lease.holds()) {
+        try {
+          const round = await engine.tick();
+          if (round.decided) console.log(`copyd: Solana copy (shadow) decided ${round.decided} for ${round.copiers} copier(s)`);
+        } catch (error) { console.error(`copyd: Solana copy tick: ${error.message}`); }
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1_000, SOL_TICK_MS - (Date.now() - started))));
+    }
+  })();
+  console.log(`copyd: Solana copy on (shadow), every ${SOL_TICK_MS} ms`);
+}
+startSolanaCopy().catch((error) => console.error(`copyd: Solana copy didn't start: ${error.message}`));
+
 let spotEngine = null;
 startSpot().then((engine) => { spotEngine = engine; }).catch((error) => console.error(`copyd: spot copy didn't start: ${error.message}`));
 

@@ -43,6 +43,10 @@ export const SC = {
   open: (owner) => `scopy:open:${owner}`,
   balance: (owner) => `scopy:balance:${owner}`,
   heartbeat: "scopy:heartbeat",
+  base: (leader) => `scopy:base:${leader}`,
+  seen: (leader) => `scopy:seen:${leader}`,
+  held: (owner) => `scopy:held:${owner}`,
+  today: (owner, day) => `scopy:today:${owner}:${day}`,
 };
 
 export class SolCopyRefusal extends Error {
