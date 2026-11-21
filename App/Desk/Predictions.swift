@@ -158,6 +158,86 @@ enum BetsAPI {
     static func sendFuel(_ signed: Data, request: String) async throws {
         let _: Sent = try await call("bet-fuel-send", post: ["transaction": signed.base64EncodedString(), "request": request])
     }
+
+    static func history(owner: String) async throws -> BetHistory {
+        try await call("bet-history", query: [.init(name: "owner", value: owner)])
+    }
+}
+
+/// Every bet the person has placed, one row each, and how it ended (see `view=bet-history`).
+struct BetHistory: Decodable, Equatable {
+    struct Row: Decodable, Identifiable, Equatable {
+        enum Outcome: String, Decodable { case open, won, lost, sold }
+        let id: String
+        let event: String?
+        let title: String
+        let pick: String
+        let image: String?
+        let opens: Double?
+        let closes: Double?
+        let placedAt: Double?
+        let endedAt: Double?
+        let outcome: Outcome
+        /// How the round went for this side; for a sold bet, after it was sold.
+        let sideWon: Bool?
+        /// What went in, Jupiter's fee included.
+        let staked: Double
+        let fee: Double
+        let shares: Double
+        /// Per share, before the fee.
+        let price: Double?
+        /// What came back; nil while running, or won and not yet collected.
+        let returned: Double?
+        let pnl: Double?
+        /// What a sold bet would have paid had it been held to the end.
+        let held: Double?
+        let signature: String?
+        let endSignature: String?
+
+        var isUpDown: Bool { title.contains("Up or Down") }
+        var placed: Date? { placedAt.map { Date(timeIntervalSince1970: $0) } }
+        var collecting: Bool { outcome == .won && returned == nil }
+    }
+    struct Summary: Decodable, Equatable {
+        let bets: Int
+        let won: Int
+        let lost: Int
+        let sold: Int
+        let open: Int
+        let staked: Double
+        let fees: Double
+        let pnl: Double
+    }
+    let rows: [Row]
+    let summary: Summary
+    let complete: Bool?
+}
+
+/// The person's bet history, read once and shared by every screen that shows it. Reread when a
+/// bet is placed, sold, settles or is collected (the open list changes), at most every 5 seconds.
+@MainActor @Observable
+final class BetHistoryStore {
+    static let shared = BetHistoryStore()
+    private(set) var history: BetHistory?
+    private(set) var failed = false
+    private var owner: String?
+    private var readAt: Date = .distantPast
+
+    func load(owner: String?, force: Bool = false) async {
+        guard let owner else { history = nil; self.owner = nil; return }
+        if owner != self.owner { history = nil; self.owner = owner; readAt = .distantPast }
+        guard force || Date.now.timeIntervalSince(readAt) > 5 else { return }
+        do {
+            let read = try await BetsAPI.history(owner: owner)
+            guard owner == self.owner else { return }
+            // Only a read that finished counts: a cancelled one must not hold off the next.
+            readAt = .now
+            history = read
+            failed = false
+        } catch {
+            failed = history == nil
+        }
+    }
 }
 
 /// The person's predictions balance: dollars held for betting, the bets open against them,

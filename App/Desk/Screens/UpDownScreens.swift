@@ -778,6 +778,7 @@ struct UpDownScreen: View {
                 }
             }
             YourBets(app: app, including: \.isUpDown, empty: "Pick Up or Down to place one.", landed: announce)
+            RecentBetResults(including: \.isUpDown)
         }
         .padding(.top, 6)
     }

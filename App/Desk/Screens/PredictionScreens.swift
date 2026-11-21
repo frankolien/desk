@@ -374,6 +374,7 @@ struct PredictionDetailScreen: View {
                             YourBets(app: app, including: { [id = shown.id] in $0.event == id }, empty: nil)
                         }
                     }
+                    RecentBetResults(including: { [id = shown.id] in $0.event == id })
                     if let rules = shown.rules, !rules.isEmpty { rulesSection(rules) }
                 }
                 .padding(.horizontal, 16)
