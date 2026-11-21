@@ -84,6 +84,18 @@ export async function searchTokens(query, { search = okxGet } = {}) {
   throw new Error("Token search is unavailable.");
 }
 
+/// Trending boards are open to any token's chosen ticker, and a memecoin calling itself "BTC"
+/// sits at the top looking like Bitcoin. A major's ticker is kept only on the real contract.
+const MAJORS = new Set(["BTC", "ETH", "SOL", "USDC", "USDT", "BNB", "XRP", "WBTC", "WETH", "WSOL"]);
+const REAL = new Set([
+  ["501", "So11111111111111111111111111111111111111112"], ["501", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"], ["501", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"],
+  ["56", "0x2170Ed0880ac9A755fd29B2688956BD959F933F8"], ["56", "0x55d398326f99059fF775485246999027B3197955"], ["56", "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"],
+  ["56", "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"], ["1", "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"], ["1", "0xdAC17F958D2ee523a2206206994597C13D831ec7"],
+  ["1", "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"], ["1", "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"], ["8453", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"],
+].map(([chain, contract]) => `${chain}:${contract.toLowerCase()}`));
+export const impostor = (token) =>
+  MAJORS.has(String(token?.symbol ?? "").trim().toUpperCase()) && !REAL.has(`${token?.chainIndex}:${String(token?.contract ?? "").toLowerCase()}`);
+
 export function rankSearch(rows, query) {
   const wanted = String(query).trim().toLowerCase();
   const tier = (row) => {
@@ -189,12 +201,13 @@ export default async function handler(req, res) {
     if (!query && sort === "trending") {
       // One list, whatever the chain: Solana's movers (pump.fun's launches among them), two to
       // every one from the other chains Desk can buy on. Nobody picks a chain to find a token.
-      const { value, stale } = await lastGood(redisStore(), "swr:discovery:everywhere2", { freshMs: 30_000, keepS: 86_400 }, async () => {
-        const [solana, rows] = await Promise.all([
+      const { value, stale } = await lastGood(redisStore(), "swr:discovery:everywhere3", { freshMs: 30_000, keepS: 86_400 }, async () => {
+        const [solanaRows, rows] = await Promise.all([
           tokenList({ kind: "all" }).catch(() => []),
           okxGet("/api/v6/dex/market/token/hot-token", { rankingType: "4", rankingTimeFrame: "4", riskFilter: "true", stableTokenFilter: "true", limit: "40" }).catch(() => []),
         ]);
-        const others = rows.map(normalize).filter((t) => t.symbol && t.contract && t.chainIndex !== SOLANA && t.buyable);
+        const solana = solanaRows.filter((t) => !impostor(t));
+        const others = rows.map(normalize).filter((t) => t.symbol && t.contract && t.chainIndex !== SOLANA && t.buyable && !impostor(t));
         const tokens = [];
         for (let i = 0; tokens.length < 60 && (i < solana.length || i / 2 < others.length); i += 1) {
           if (solana[i]) tokens.push(solana[i]);
@@ -207,8 +220,8 @@ export default async function handler(req, res) {
       return res.status(200).json(stale ? { ...value, refreshing: true } : value);
     }
     if (!query && (sort === "solana" || sort === "pump")) {
-      const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter2:${sort}`, { freshMs: 30_000, keepS: 86_400 },
-        async () => ({ mode: sort, observedAt: Date.now(), tokens: await tokenList({ kind: sort }) }));
+      const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter3:${sort}`, { freshMs: 30_000, keepS: 86_400 },
+        async () => ({ mode: sort, observedAt: Date.now(), tokens: (await tokenList({ kind: sort })).filter((t) => !impostor(t)) }));
       res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=30, stale-while-revalidate=90");
       return res.status(200).json(stale ? { ...value, refreshing: true } : value);
     }

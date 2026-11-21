@@ -185,3 +185,14 @@ test("search ranks the exact symbol first, then prefixes, then market cap", () =
   ];
   assert.deepEqual(rankSearch(rows, "sol").map((row) => row.tokenSymbol), ["SOL", "SOLX", "SOLAR", "WSOL"]);
 });
+
+import { impostor } from "../api/token-discovery.mjs";
+
+test("a memecoin using a major's ticker is an impostor; the real contracts aren't", () => {
+  assert.equal(impostor({ symbol: "BTC", chainIndex: "501", contract: "C5xph2xxxxxxxxxxxxxxxxxxxxxxxxxxxpump" }), true);
+  assert.equal(impostor({ symbol: "usdc ", chainIndex: "56", contract: "0x1111111111111111111111111111111111111111" }), true);
+  assert.equal(impostor({ symbol: "USDC", chainIndex: "501", contract: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }), false);
+  assert.equal(impostor({ symbol: "ETH", chainIndex: "56", contract: "0x2170Ed0880ac9A755fd29B2688956BD959F933F8" }), false);
+  assert.equal(impostor({ symbol: "CBBTC", chainIndex: "501", contract: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij" }), false);
+  assert.equal(impostor({ symbol: "PEPE", chainIndex: "1", contract: "0x6982508145454ce325ddbe47a25d4ec3d2311933" }), false);
+});
