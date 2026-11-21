@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { hashTypedData, verifyTypedData } from "viem";
 
-import { PREDICTION, Refused, SOLANA_CHAIN, checkAnyChainSend, signSolana } from "../public/app/bets.js";
+import { PERPS, PREDICTION, Refused, SOLANA_CHAIN, checkAnyChainSend, signSolana } from "../public/app/bets.js";
 import { deriveSolanaKey, deriveWallet } from "../public/app/keys.js";
 import { compileTransaction } from "../api/_solana-tx.mjs";
 import { ed25519 } from "@noble/curves/ed25519";
@@ -64,4 +64,10 @@ test("a bet transaction is signed only when it's addressed to the account and ca
   assert.ok(ed25519.verify(signed.subarray(1, 65), message, solana.publicKey));
   assert.throws(() => signSolana(tx("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), solana, PREDICTION), /program a bet doesn't use/);
   assert.throws(() => signSolana(tx("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp", "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re"), solana, PREDICTION), /isn't addressed to your account/);
+});
+
+test("a perp trade is signed only when it calls Jupiter Perps (and compute budget), never a bet's or a swap's programs", () => {
+  assert.ok(signSolana(tx("PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"), solana, PERPS));
+  assert.throws(() => signSolana(tx("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"), solana, PERPS), /program/);
+  assert.throws(() => signSolana(tx("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"), solana, PERPS), /program/);
 });

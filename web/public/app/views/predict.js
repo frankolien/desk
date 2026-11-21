@@ -1,5 +1,5 @@
 import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, toast } from "../app.js";
-import { PREDICTION, Refused, SOLANA_CHAIN, checkAnyChainSend, signSolana } from "../bets.js";
+import { PREDICTION, Refused, postJSON as post, signSolana, topUpSolana } from "../bets.js";
 import { deriveSolanaKey } from "../keys.js";
 import { isUnlocked, session } from "../session.js";
 
@@ -286,14 +286,7 @@ export default async function mount(el, params) {
     $$(".ud-side", box).forEach((b) => b.style.borderColor = b.dataset.side === state.side ? "var(--line-strong)" : "");
   }
 
-  async function post(path, body) {
-    const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Refused(json.error ?? "Desk couldn't do that right now.");
-    return json;
-  }
   const fresh = (owner) => fetch(`/api/market-snapshot?view=bets&owner=${owner}`, { cache: "no-store" }).then((r) => r.json());
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /// The phone's bet, from the browser: wins collected, AUSD moved across if the Solana side is
   /// short (the send checked line for line before the wallet signs it), then the bet, checked
@@ -325,34 +318,7 @@ export default async function mount(el, params) {
       overview = await fresh(owner);
       const short = usd - (overview.balance?.dollars ?? 0);
       if (short > 0.005) {
-        const amount = Math.max(Math.ceil((short * 1.01 + 0.05) * 100) / 100, 5);
-        const amountRaw = String(Math.round(amount * 1_000_000));
-        progress(`Moving ${amount.toFixed(2)} AUSD across…`);
-        const prepared = await fetch(`/api/relay-quote?view=send&user=${current.address}&to=${owner}&chainId=${SOLANA_CHAIN}&amount=${amount.toFixed(2)}`).then(async (r) => {
-          const json = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Refused(json.error ?? "The move couldn't be prepared.");
-          return json;
-        });
-        const digests = checkAnyChainSend(prepared, { wallet: current.address, amountRaw, chainId: SOLANA_CHAIN, recipient: owner });
-        const signature = await current.wallet.account.sign({ hash: digests.send });
-        const permit = await current.wallet.account.sign({ hash: digests.permit });
-        await post("/api/relay-quote?view=send-submit", { id: prepared.id, signature, permit });
-        let filled = false;
-        for (let i = 0; i < 60 && !filled; i += 1) {
-          await wait(1_500);
-          const status = await fetch(`/api/relay-quote?view=send-status&id=${prepared.id}`).then((r) => r.json()).catch(() => null);
-          if (status?.status === "failed" || status?.status === "refunded") throw new Refused("The AUSD couldn't be moved, so no bet was placed. It's back in your wallet.");
-          filled = status?.status === "filled";
-        }
-        if (!filled) throw new Refused("Moving your AUSD is taking longer than usual. Nothing was bet; check your balance in a minute.");
-        progress("Almost there…");
-        let arrived = false;
-        for (let i = 0; i < 12 && !arrived; i += 1) {
-          overview = await fresh(owner);
-          arrived = (overview.balance?.dollars ?? 0) >= usd - 0.005;
-          if (!arrived) await wait(1_500);
-        }
-        if (!arrived) throw new Refused("Your AUSD is on its way but hasn't landed yet. Try again in a moment.");
+        await topUpSolana({ current, owner, short, progress, arrived: async () => ((await fresh(owner)).balance?.dollars ?? 0) >= usd - 0.005 });
       }
       progress("Placing your bet…");
       const order = await post("/api/market-snapshot?view=bet-order", { owner, event: round.id, market: round.market, side: sideKey === "up" ? 0 : 1, usd, price: seen });

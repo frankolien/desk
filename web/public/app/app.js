@@ -472,6 +472,7 @@ const ROUTES = [
   { pattern: /^\/app\/markets\/?$/, view: "markets", section: "markets", params: () => ({}) },
   { pattern: /^\/app\/traders\/?$/, view: "traders", section: "traders", params: () => ({}) },
   { pattern: /^\/app\/predict\/?$/, view: "predict", section: "predict", params: () => ({}) },
+  { pattern: /^\/app\/perps\/?$/, view: "perps", section: "perps", params: () => ({}) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
   { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "markets", params: (m) => ({ chainIndex: m[1], address: m[2] }) },

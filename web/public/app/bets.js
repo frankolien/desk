@@ -106,6 +106,46 @@ export function checkAnyChainSend(prepared, { wallet, amountRaw, chainId, recipi
   };
 }
 
+// ---------- moving AUSD to the Solana side ----------
+
+export async function postJSON(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Refused(json.error ?? "Desk couldn't do that right now.");
+  return json;
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/// Moves at least `short` dollars of the wallet's AUSD to `owner` on Solana (the phone's
+/// Predictions.topUp): a little over, never under $5, the route checked line for line before the
+/// wallet signs it. Waits for Relay, then for `arrived()` to say the dollars have landed.
+export async function topUpSolana({ current, owner, short, progress = () => {}, arrived }) {
+  const amount = Math.max(Math.ceil((short * 1.01 + 0.05) * 100) / 100, 5);
+  const amountRaw = String(Math.round(amount * 1_000_000));
+  progress(`Moving ${amount.toFixed(2)} AUSD across…`);
+  const response = await fetch(`/api/relay-quote?view=send&user=${current.address}&to=${owner}&chainId=${SOLANA_CHAIN}&amount=${amount.toFixed(2)}`);
+  const prepared = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Refused(prepared.error ?? "The move couldn't be prepared.");
+  const digests = checkAnyChainSend(prepared, { wallet: current.address, amountRaw, chainId: SOLANA_CHAIN, recipient: owner });
+  const signature = await current.wallet.account.sign({ hash: digests.send });
+  const permit = await current.wallet.account.sign({ hash: digests.permit });
+  await postJSON("/api/relay-quote?view=send-submit", { id: prepared.id, signature, permit });
+  let filled = false;
+  for (let i = 0; i < 60 && !filled; i += 1) {
+    await wait(1_500);
+    const status = await fetch(`/api/relay-quote?view=send-status&id=${prepared.id}`).then((r) => r.json()).catch(() => null);
+    if (status?.status === "failed" || status?.status === "refunded") throw new Refused("The AUSD couldn't be moved, so nothing was traded. It's back in your wallet.");
+    filled = status?.status === "filled";
+  }
+  if (!filled) throw new Refused("Moving your AUSD is taking longer than usual. Nothing was traded; check your balance in a minute.");
+  progress("Almost there…");
+  for (let i = 0; i < 12; i += 1) {
+    if (await arrived()) return;
+    await wait(1_500);
+  }
+  throw new Refused("Your AUSD is on its way but hasn't landed yet. Try again in a moment.");
+}
+
 // ---------- Solana transactions ----------
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -136,6 +176,8 @@ export const SOLANA_PROGRAMS = {
 };
 /// Placing a bet and collecting one: the phone's SolanaPrograms.prediction, unchanged.
 export const PREDICTION = new Set(Object.values(SOLANA_PROGRAMS));
+/// Opening and closing a Jupiter perp: the phone's SolanaPrograms.perps.
+export const PERPS = new Set([SOLANA_PROGRAMS.computeBudget, "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"]);
 
 /// The transaction with `key`'s signature in its slot, if it asks for that key's signature and
 /// calls only `allowed` programs. A key never signs what isn't addressed to it.
