@@ -1,4 +1,7 @@
-import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, handoff } from "../app.js";
+import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, toast } from "../app.js";
+import { PREDICTION, Refused, SOLANA_CHAIN, checkAnyChainSend, signSolana } from "../bets.js";
+import { deriveSolanaKey } from "../keys.js";
+import { isUnlocked, session } from "../session.js";
 
 const STYLE = `<style>
 .ud-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -37,6 +40,17 @@ const STYLE = `<style>
 .ud-net { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .ud-net b { font: 800 22px/1.2 var(--mono); }
 .ud-note { padding: 14px 16px; font-size: 12px; color: var(--muted); }
+.ud-ticket { display: grid; gap: 12px; padding: 16px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--panel); }
+.ud-ticket[hidden] { display: none; }
+.ud-amounts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ud-amounts input { width: 110px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font: 700 15px var(--mono); }
+.ud-quote { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.ud-quote b { color: var(--text); }
+.ud-place { height: 46px; font-size: 15px; font-weight: 800; }
+.ud-place.up { background: var(--rise); color: #000; }
+.ud-place.down { background: var(--fall); color: #000; }
+.ud-progress { font-size: 13px; color: var(--muted); }
+.ud-problem { font-size: 13px; color: var(--fall); }
 </style>`;
 
 const COINS = ["btc", "eth", "sol", "xrp"];
@@ -66,6 +80,7 @@ export default async function mount(el, params) {
     coin: COINS.includes(query.coin) ? query.coin : "btc",
     window: WINDOWS.includes(query.window) ? query.window : "5m",
     round: null, live: null, points: [], chart: null, series: null, beatLine: null, failed: false,
+    side: ["up", "down"].includes(query.side) ? query.side : null, working: false,
   };
   // ?owner= previews someone's bets, on a local server only.
   const owner = () => connectedWallet()?.solana ?? (location.hostname === "localhost" ? query.owner ?? null : null);
@@ -102,6 +117,16 @@ export default async function mount(el, params) {
         <div class="ud-sides">
           <button class="ud-side up" data-side="up"><b data-up></b><span data-up-past></span></button>
           <button class="ud-side down" data-side="down"><b data-down></b><span data-down-past></span></button>
+        </div>
+        <div class="ud-ticket" data-ticket hidden>
+          <div class="ud-amounts">
+            ${[5, 10, 25].map((v) => `<button class="chip" data-amount="${v}">$${v}</button>`).join("")}
+            <input data-usd inputmode="decimal" value="10" aria-label="Amount in dollars">
+          </div>
+          <div class="ud-quote"><span>Pays about, if right (before fees)</span><b data-pays>—</b></div>
+          <button class="btn ud-place" data-place></button>
+          <div class="ud-progress" data-progress></div>
+          <div class="ud-problem" data-problem></div>
         </div>`;
       buildChart($("[data-chart]", box));
     }
@@ -118,6 +143,7 @@ export default async function mount(el, params) {
     $("[data-down]", box).textContent = `↓ Down ${cents(r.down?.price)}`;
     $("[data-up-past]", box).textContent = past(r.up ?? {});
     $("[data-down-past]", box).textContent = past(r.down ?? {});
+    paintTicket(box);
     $("[data-past]", box).innerHTML = (r.past ?? []).length
       ? `Last rounds ${(r.past ?? []).map((p) => `<i class="${p === "up" ? "up" : "down"}">${p === "up" ? "▲" : "▼"}</i>`).join("")}` : "";
   };
@@ -230,10 +256,120 @@ export default async function mount(el, params) {
       loadRound();
       return;
     }
-    if (event.target.closest("[data-side]")) {
-      handoff({ title: "Place this bet in Desk", sub: "On iPhone, one Face ID opens half an hour of betting, then every bet is a hold. Scan to get Desk." });
-    }
+    const side = event.target.closest("[data-side]");
+    if (side) { state.side = side.dataset.side; paintTicket($("#ud-round", el)); return; }
+    const amount = event.target.closest("[data-amount]");
+    if (amount) { const input = $("[data-usd]", el); input.value = amount.dataset.amount; paintTicket($("#ud-round", el)); return; }
+    if (event.target.closest("[data-place]")) place();
   });
+  el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket($("#ud-round", el)); });
+
+  const stake = () => { const n = Number($("[data-usd]", el)?.value); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
+
+  function paintTicket(box) {
+    const ticket = $("[data-ticket]", box);
+    if (!ticket) return;
+    ticket.hidden = !state.side;
+    if (!state.side || !state.round) return;
+    const side = state.round[state.side];
+    const usd = stake();
+    $("[data-pays]", ticket).textContent = side?.price > 0 && usd > 0 ? fmtUsd(usd / side.price) : "—";
+    const button = $("[data-place]", ticket);
+    const closing = state.round.end - Date.now() / 1000 < 30;
+    button.className = `btn ud-place ${state.side}`;
+    button.disabled = Boolean(state.working) || closing || usd < 5;
+    button.textContent = state.working ? "Working…"
+      : closing ? "This round is closing"
+      : usd < 5 ? "The smallest bet is $5"
+      : !isUnlocked() ? `Unlock with your passkey to bet $${usd} on ${side?.label ?? state.side}`
+      : `Bet $${usd} on ${side?.label ?? state.side} at ${cents(side?.price)}`;
+    $$(".ud-side", box).forEach((b) => b.style.borderColor = b.dataset.side === state.side ? "var(--line-strong)" : "");
+  }
+
+  async function post(path, body) {
+    const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Refused(json.error ?? "Desk couldn't do that right now.");
+    return json;
+  }
+  const fresh = (owner) => fetch(`/api/market-snapshot?view=bets&owner=${owner}`, { cache: "no-store" }).then((r) => r.json());
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /// The phone's bet, from the browser: wins collected, AUSD moved across if the Solana side is
+  /// short (the send checked line for line before the wallet signs it), then the bet, checked
+  /// against a bet's programs before the Solana key signs it. The keys are wiped after.
+  async function place() {
+    if (!isUnlocked()) { document.dispatchEvent(new CustomEvent("desk:unlock")); return; }
+    const box = $("#ud-round", el);
+    const progress = (text) => { $("[data-progress]", box).textContent = text; };
+    const round = state.round, sideKey = state.side, usd = stake();
+    const side = round?.[sideKey];
+    if (!round || !side) return;
+    const seen = side.price;
+    state.working = true;
+    $("[data-problem]", box).textContent = "";
+    paintTicket(box);
+    const current = session();
+    const key = deriveSolanaKey(current.prf);
+    const owner = key.address;
+    try {
+      let overview = await fresh(owner);
+      if (overview.balance && !overview.balance.fuelled && overview.fuel > 0) {
+        throw new Refused("Your first bet sets up your account, so place it in the app. After that, bet here any time.");
+      }
+      for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
+        progress("Collecting a win first…");
+        const claim = await post("/api/market-snapshot?view=bet-claim", { owner, position: bet.id });
+        await post("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
+      }
+      overview = await fresh(owner);
+      const short = usd - (overview.balance?.dollars ?? 0);
+      if (short > 0.005) {
+        const amount = Math.max(Math.ceil((short * 1.01 + 0.05) * 100) / 100, 5);
+        const amountRaw = String(Math.round(amount * 1_000_000));
+        progress(`Moving ${amount.toFixed(2)} AUSD across…`);
+        const prepared = await fetch(`/api/relay-quote?view=send&user=${current.address}&to=${owner}&chainId=${SOLANA_CHAIN}&amount=${amount.toFixed(2)}`).then(async (r) => {
+          const json = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Refused(json.error ?? "The move couldn't be prepared.");
+          return json;
+        });
+        const digests = checkAnyChainSend(prepared, { wallet: current.address, amountRaw, chainId: SOLANA_CHAIN, recipient: owner });
+        const signature = await current.wallet.account.sign({ hash: digests.send });
+        const permit = await current.wallet.account.sign({ hash: digests.permit });
+        await post("/api/relay-quote?view=send-submit", { id: prepared.id, signature, permit });
+        let filled = false;
+        for (let i = 0; i < 60 && !filled; i += 1) {
+          await wait(1_500);
+          const status = await fetch(`/api/relay-quote?view=send-status&id=${prepared.id}`).then((r) => r.json()).catch(() => null);
+          if (status?.status === "failed" || status?.status === "refunded") throw new Refused("The AUSD couldn't be moved, so no bet was placed. It's back in your wallet.");
+          filled = status?.status === "filled";
+        }
+        if (!filled) throw new Refused("Moving your AUSD is taking longer than usual. Nothing was bet; check your balance in a minute.");
+        progress("Almost there…");
+        let arrived = false;
+        for (let i = 0; i < 12 && !arrived; i += 1) {
+          overview = await fresh(owner);
+          arrived = (overview.balance?.dollars ?? 0) >= usd - 0.005;
+          if (!arrived) await wait(1_500);
+        }
+        if (!arrived) throw new Refused("Your AUSD is on its way but hasn't landed yet. Try again in a moment.");
+      }
+      progress("Placing your bet…");
+      const order = await post("/api/market-snapshot?view=bet-order", { owner, event: round.id, market: round.market, side: sideKey === "up" ? 0 : 1, usd, price: seen });
+      await post("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+      progress("");
+      toast({ title: `Bet $${usd} on ${side.label}`, sub: `${round.symbol} ${windowLabel(round.start, round.end)} · pays ${fmtUsd(usd / seen)} if right` });
+      state.side = null;
+      loadBets();
+    } catch (error) {
+      progress("");
+      $("[data-problem]", box).textContent = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
+    } finally {
+      key.seed.fill(0);
+      state.working = false;
+      paintTicket(box);
+    }
+  }
 
   const stops = [
     poll(loadRound, 5_000),

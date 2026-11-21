@@ -131,10 +131,10 @@ export async function enrolmentSignatures(typedData, { wallet, trading, chainId 
   return { signature, pop, digest };
 }
 
-function toBigInt(value) { return typeof value === "bigint" ? value : BigInt(value); }
+export function toBigInt(value) { return typeof value === "bigint" ? value : BigInt(value); }
 
 /// Every int/uint field of `primaryType` (and of the structs it nests) as a bigint.
-function integersAsBigInt(types, primaryType, message) {
+export function integersAsBigInt(types, primaryType, message) {
   const fields = types[primaryType] ?? [];
   const out = { ...message };
   for (const { name, type } of fields) {
@@ -146,3 +146,5 @@ function integersAsBigInt(types, primaryType, message) {
 }
 
 export const keccak = keccak_256;
+
+export { hashTypedData, hex };
