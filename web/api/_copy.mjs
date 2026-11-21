@@ -279,6 +279,16 @@ export function createCopyHandler(resolve) {
         }
       }
 
+      if (action.startsWith("sol-")) {
+        const { handleSolCopy, SolCopyRefusal } = await import("./_sol-copy.mjs");
+        try {
+          return res.status(200).json(await handleSolCopy({ action, req, deps, text, now, header: (name) => header(req, name) }));
+        } catch (error) {
+          if (error instanceof SolCopyRefusal) return res.status(error.status).json({ error: error.message });
+          throw error;
+        }
+      }
+
       if (action === "sweep") return res.status(200).json(await sweepPending({ req, deps, store, now }));
       if (action === "notify") return res.status(200).json(await relayNotifications({ req, deps, text }));
 

@@ -17,6 +17,7 @@ import { isSolanaAddress } from "./_chains.mjs";
 import { parseWebSubscription, vapidFromEnv, webPayload, webPushClient } from "./_webpush.mjs";
 import { chainReader, describePosition, noAccount, openMarkets, perpIdsFromBitmap } from "./traders.mjs";
 import { createCopyHandler } from "./_copy.mjs";
+import { solanaRpc } from "./_solana.mjs";
 import { monadClients, spotReads } from "../copyd/spot-node.mjs";
 
 export const MAX_TRADERS = 20 + MAX_WALLETS;
@@ -807,6 +808,10 @@ export default createHandler(() => (production ??= {
   copy: createCopyHandler(() => (copyDeps ??= {
     store: redisStore(), kms: copyKms(), tokenKey: process.env.COPY_TOKEN_KEY, cronSecret: process.env.CRON_SECRET, apns: sharedApns,
     spotReads: spotReadsFor(),
+    // Solana Auto-Copy: invite-only by owner address, and shadow-only until SOLANA_COPY_LIVE=1.
+    solanaRpc: solanaRpc(),
+    solCopyOwners: new Set(String(process.env.SOLANA_COPY_OWNERS ?? "").split(",").map((owner) => owner.trim()).filter(Boolean)),
+    solCopyLive: process.env.SOLANA_COPY_LIVE === "1",
   })),
   store: redisStore(),
   apns: sharedApns,

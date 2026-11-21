@@ -69,6 +69,31 @@ export async function createKey({ client, network, address, generation, commands
   return kmsSigner({ client, keyId, commands: c });
 }
 
+/// A Solana copy wallet's key (docs/solana-copy.md): its public key is the wallet's address.
+/// Tagged `desk:purpose=solana-copy` with no stage: IAM lets the API create, read and retire
+/// these but never sign with them, and copyd sign with them and nothing else.
+export const solanaAliasFor = ({ owner, generation }) => `alias/desk-copy/solana/${owner}/${generation}`;
+
+export async function createSolanaKey({ client, owner, generation, commands }) {
+  const c = commands ?? await kmsCommands();
+  const created = await client.send(new c.CreateKeyCommand({
+    KeySpec: KEY_SPEC, KeyUsage: "SIGN_VERIFY",
+    Description: `Desk Solana Auto-Copy wallet for ${owner}, number ${generation}`,
+    Tags: [
+      { TagKey: "desk:purpose", TagValue: "solana-copy" },
+      { TagKey: "desk:owner", TagValue: owner },
+    ],
+  }));
+  const keyId = created.KeyMetadata.KeyId;
+  try {
+    await client.send(new c.CreateAliasCommand({ AliasName: solanaAliasFor({ owner, generation }), TargetKeyId: keyId }));
+  } catch (error) {
+    await retireKey({ client, keyId, commands: c }).catch(() => {});
+    throw error;
+  }
+  return kmsSigner({ client, keyId, commands: c });
+}
+
 /// A key starts `pending`: only the API may sign with it, and only to prove possession to Perpl.
 /// Once Perpl has registered it, it becomes `enrolled`, and only copyd may sign with it. IAM lets
 /// the API make that change one way and nobody reverse it (web/copyd/iam/).
