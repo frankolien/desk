@@ -1615,7 +1615,8 @@ struct CoinRow: View {
 }
 
 /// A price that lights up the way it moved for a moment after each tick, the way a terminal does.
-private struct TickText: View {
+/// A price that flashes green when it ticks up and red when it ticks down, then settles.
+struct TickText: View {
     let text: String
     let value: Double?
     let font: Font

@@ -103,7 +103,7 @@ struct SolanaPerpTicketSheet: View {
                 Text("\(symbol) perpetual")
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                 HStack(spacing: 6) {
-                    Text(price.map { SolanaPerpFormat.price($0) } ?? "—")
+                    TickText(text: price.map { SolanaPerpFormat.price($0) } ?? "—", value: price, font: .system(size: 14, weight: .medium, design: .rounded).monospacedDigit())
                     if let change = market?.change {
                         Text(String(format: "%+.2f%%", change)).foregroundStyle(change >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
                     }
@@ -422,10 +422,8 @@ struct SolanaPerpMarketRow: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(market.price.map(SolanaPerpFormat.price) ?? "—")
-                    .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(DeskColor.nightText.color)
-                    .contentTransition(.numericText())
+                TickText(text: market.price.map(SolanaPerpFormat.price) ?? "—", value: market.price,
+                         font: .system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
                 Text(market.change.map { String(format: "%+.2f%%", $0) } ?? "—")
                     .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle((market.change ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
