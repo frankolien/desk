@@ -1535,6 +1535,11 @@ final class AppModel {
             let reader = try await balanceReader()
             let snapshot = await reader.read(for: address)
             record(snapshot.walletAUSD, into: &walletAUSD)
+            #if DEBUG
+            // Marketing screenshots: a wallet that looks funded. Display only; nothing can be signed with it.
+            if let index = arguments.firstIndex(of: "-showcase-balance"), index + 1 < arguments.count,
+               let shown = Money(text: arguments[index + 1]) { walletAUSD.restamp(shown) }
+            #endif
             record(snapshot.gas, into: &walletMON)
             record(snapshot.hasDesk, into: &hasDesk)
             await resumeTradingIfFound(address)
