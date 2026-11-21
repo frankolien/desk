@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS, sponsorCanPay, sell, soldTooLow } from "../api/_bets.mjs";
+import { FUEL_USD, MIN_SOL, RELAY_DEPOSIT, SPONSOR_LAMPORTS, balanceOf, cashOut, cashSend, fuel, handleBets, mintFor, openUsdcAccount, order, overview, sponsor, usdcAccount, movedAgainst, LAST_CALL_SECONDS, sponsorCanPay, sell, soldTooLow, foldHistory, betHistory } from "../api/_bets.mjs";
 import { predictionsTopUpKey } from "../api/_send.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { JUPUSD, USDC } from "../api/_jupiter.mjs";
@@ -335,4 +335,66 @@ test("a cash-out that would fetch noticeably less than shown isn't sold", async 
   assert.equal(held.body.value, 9.8);
   assert.equal((await sell({ fetchImpl: world(position(20, true)), owner: OWNER, position: id, seen: 20 })).body.reason, "claimable");
   assert.equal((await sell({ fetchImpl: world(null), owner: OWNER, position: id })).body.reason, "missing");
+});
+
+/// Jupiter history events, as its /history route sends them, for one position.
+function happened(position, type, { at, isBuy = false, isYes = true, cost = 0, fee = 0, shares = 0, net = 0, pnl = null, payout = 0, result = null, market = "POLY-7180803-0", title = "Down" } = {}) {
+  const micro = (n) => String(Math.round(n * 1_000_000));
+  return {
+    id: at, eventType: type, timestamp: at, positionPubkey: position, signature: `sig-${position}-${type}-${at}`, isBuy, isYes,
+    totalCostUsd: micro(cost), feeUsd: micro(fee), filledContractsDecimal: String(shares), netProceedsUsd: micro(net),
+    realizedPnl: pnl === null ? null : micro(pnl), payoutAmountUsd: micro(payout),
+    marketMetadata: { marketId: market, title, result, closeTime: 1795209600 },
+    eventMetadata: { eventId: "POLY-1427273", title: "Bitcoin Up or Down - November 20, 4:15PM-4:20PM ET", imageUrl: "btc.png", beginAt: "1795209300", subcategory: "btc", closeTime: 1795209600 },
+  };
+}
+
+test("every bet ends up in the history as won, lost, sold or open, so none vanishes", () => {
+  const events = [
+    // Lost: staked $4.98 including Jupiter's $0.38 fee.
+    happened("L", "order_created", { at: 1, isBuy: true }),
+    happened("L", "order_filled", { at: 2, isBuy: true, cost: 4.6, fee: 0.38, shares: 46 }),
+    happened("L", "position_lost", { at: 9, pnl: -4.98, result: "no" }),
+    // Won and collected.
+    happened("W", "order_filled", { at: 3, isBuy: true, cost: 9.29, fee: 0.69, shares: 40.39 }),
+    happened("W", "payout_claimed", { at: 10, payout: 40.39, pnl: 30.41, result: "yes" }),
+    // Sold early, and the side went on to win.
+    happened("S", "order_filled", { at: 4, isBuy: true, cost: 4.75, fee: 0.25, shares: 8.79 }),
+    happened("S", "order_filled", { at: 5, isBuy: false, net: 7.06, shares: 8.79, pnl: 2.07, result: "yes" }),
+    // Settled for a win, not collected yet.
+    happened("C", "order_filled", { at: 6, isBuy: true, cost: 4.5, fee: 0.5, shares: 10, result: "yes" }),
+    // Still running.
+    happened("O", "order_filled", { at: 7, isBuy: true, cost: 4.5, fee: 0.5, shares: 9 }),
+    // Created and never filled: no bet.
+    happened("X", "order_created", { at: 8, isBuy: true }),
+  ];
+  const { rows, summary } = foldHistory(events);
+  const by = Object.fromEntries(rows.map((row) => [row.id, row]));
+  assert.deepEqual(rows.map((row) => row.id), ["O", "C", "S", "W", "L"]);
+  assert.deepEqual({ outcome: by.L.outcome, staked: by.L.staked, fee: by.L.fee, returned: by.L.returned, pnl: by.L.pnl, price: by.L.price }, { outcome: "lost", staked: 4.98, fee: 0.38, returned: 0, pnl: -4.98, price: 0.1 });
+  assert.deepEqual({ outcome: by.W.outcome, returned: by.W.returned, pnl: by.W.pnl }, { outcome: "won", returned: 40.39, pnl: 30.41 });
+  assert.deepEqual({ outcome: by.S.outcome, returned: by.S.returned, pnl: by.S.pnl, sideWon: by.S.sideWon, held: by.S.held }, { outcome: "sold", returned: 7.06, pnl: 2.07, sideWon: true, held: 8.79 });
+  assert.deepEqual({ outcome: by.C.outcome, returned: by.C.returned, pnl: by.C.pnl }, { outcome: "won", returned: null, pnl: 5 });
+  assert.deepEqual({ outcome: by.O.outcome, pnl: by.O.pnl }, { outcome: "open", pnl: null });
+  assert.equal(by.L.pick, "Down");
+  assert.equal(by.L.event, "1427273");
+  assert.deepEqual(summary, { bets: 5, won: 2, lost: 1, sold: 1, open: 1, staked: 24.96, fees: 2.32, pnl: 32.5 });
+});
+
+test("bet history pages through Jupiter and refuses what isn't a Solana address", async () => {
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    const start = Number(new URL(url).searchParams.get("start"));
+    const data = start === 0 ? [happened("A", "order_filled", { at: 1, isBuy: true, cost: 5, fee: 0.4, shares: 10 })] : [happened("B", "order_filled", { at: 2, isBuy: true, cost: 5, fee: 0.4, shares: 10 })];
+    return new Response(JSON.stringify({ data, pagination: { hasNext: start === 0 } }));
+  };
+  const out = await betHistory({ fetchImpl, owner: OWNER });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.rows.length, 2);
+  assert.equal(out.body.complete, true);
+  assert.equal(asked.length, 2);
+  assert.match(asked[0], /ownerPubkey=F8uV78/);
+  assert.equal((await betHistory({ fetchImpl, owner: "0xabc" })).body.reason, "invalid");
+  assert.equal((await betHistory({ fetchImpl: async () => new Response("no", { status: 500 }), owner: OWNER })).body.reason, "unavailable");
 });

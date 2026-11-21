@@ -202,6 +202,20 @@ export async function positions({ fetchImpl = fetch, owner, apiKey }) {
   }
 }
 
+/// Everything that happened to an owner's bets, newest first: orders, fills, losses and payouts,
+/// a page of `size` at a time. `complete` is false when a later page couldn't be read.
+export async function ownerHistory({ fetchImpl = fetch, owner, apiKey, pages = 10, size = 100 }) {
+  if (!solanaAddress(owner)) return null;
+  const events = [];
+  for (let page = 0; page < pages; page += 1) {
+    const { ok, json } = await call(fetchImpl, `/history?ownerPubkey=${owner}&start=${page * size}&end=${(page + 1) * size}`, { apiKey });
+    if (!ok || !Array.isArray(json?.data)) return page === 0 ? null : { events, complete: false };
+    events.push(...json.data);
+    if (!json.pagination?.hasNext) return { events, complete: true };
+  }
+  return { events, complete: false };
+}
+
 /// Sends a signed order or claim through Jupiter, which lands it and tells its keepers.
 export async function sendSigned({ fetchImpl = fetch, transaction, apiKey }) {
   if (typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction)) return { status: 400, body: { error: "A signed transaction is required.", reason: "invalid" } };

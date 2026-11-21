@@ -14,11 +14,12 @@
 ///   POST view=bet-cash               { owner, to } → the next cash-out step to sign
 ///   POST view=bet-cash-send          { transaction } → sent
 ///   GET  view=bet-cash-status&id=    pending, filled or failed
+///   GET  view=bet-history&owner=     every bet ever placed, one row each, and how it ended
 ///
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
-import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, buildSell, holdings, jupiterEvent, orderState, orderStatus, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
+import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, buildSell, holdings, jupiterEvent, orderState, orderStatus, ownerHistory, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
 import { predictionsTopUpKey } from "./_send.mjs";
 import { solanaRpc } from "./_solana.mjs";
 import crypto from "node:crypto";
@@ -346,6 +347,105 @@ export async function cashStatus({ fetchImpl = fetch, id }) {
   return { status: 200, body: { status: status === "success" ? "filled" : status === "failure" || status === "refund" ? "failed" : "pending" } };
 }
 
+const dollars = (value) => { const n = Number(value); return Number.isFinite(n) ? n / 1_000_000 : 0; };
+const count = (value) => { const n = Number(value); return Number.isFinite(n) ? n : 0; };
+
+/// Jupiter's event log folded into one row per bet (per position): what went in, including
+/// Jupiter's fee, how it ended, and what came back. A bet that's gone from the open list is
+/// here as lost, sold or won, so nothing reads as vanished.
+///
+///   outcome  open     still running
+///            won      paid out (or settled for it and waiting to be collected: `returned` null)
+///            lost     settled against it
+///            sold     cashed out before the end; `sideWon` says how the round went after
+export function foldHistory(events) {
+  const bets = new Map();
+  const ordered = [...events].sort((a, b) => count(a.timestamp) - count(b.timestamp) || count(a.id) - count(b.id));
+  for (const event of ordered) {
+    const id = String(event.positionPubkey ?? "");
+    if (!id) continue;
+    const market = event.marketMetadata ?? {};
+    const about = event.eventMetadata ?? {};
+    let bet = bets.get(id);
+    if (!bet) {
+      const named = /^POLY-\d+-[01]$/.test(String(market.marketId ?? ""));
+      const label = String(market.title ?? "");
+      const yesNo = event.isYes ? "Yes" : "No";
+      bet = {
+        id, event: String(about.eventId ?? event.eventId ?? "").replace(/^POLY-/, ""),
+        title: String(about.title ?? label), pick: named ? label : label && label !== about.title ? `${label} · ${yesNo}` : yesNo,
+        image: about.imageUrl ?? null, category: about.subcategory ?? about.category ?? null,
+        opens: count(about.beginAt) || null, closes: count(market.closeTime ?? about.closeTime) || null,
+        isYes: Boolean(event.isYes), result: null,
+        placedAt: null, endedAt: null, staked: 0, fee: 0, shares: 0, soldShares: 0,
+        sold: 0, paid: 0, pnl: 0, lost: false, claimed: false, signature: null, endSignature: null,
+      };
+      bets.set(id, bet);
+    }
+    if (market.result === "yes" || market.result === "no") bet.result = market.result;
+    const at = count(event.timestamp) || null;
+    if (event.eventType === "order_filled" && event.isBuy) {
+      bet.staked += dollars(event.totalCostUsd) + dollars(event.feeUsd);
+      bet.fee += dollars(event.feeUsd);
+      bet.shares += count(event.filledContractsDecimal);
+      bet.placedAt ??= at;
+      bet.signature ??= event.signature ?? null;
+    } else if (event.eventType === "order_filled") {
+      bet.sold += dollars(event.netProceedsUsd);
+      bet.soldShares += count(event.filledContractsDecimal);
+      bet.pnl += dollars(event.realizedPnl);
+      bet.endedAt = at; bet.endSignature = event.signature ?? null;
+    } else if (event.eventType === "position_lost") {
+      bet.lost = true; bet.pnl += dollars(event.realizedPnl);
+      bet.endedAt = at; bet.endSignature = event.signature ?? null;
+    } else if (event.eventType === "payout_claimed") {
+      bet.claimed = true; bet.paid += dollars(event.payoutAmountUsd); bet.pnl += dollars(event.realizedPnl);
+      bet.endedAt = at; bet.endSignature = event.signature ?? null;
+    }
+  }
+  const r2 = (value) => Math.round(value * 100) / 100;
+  const rows = [...bets.values()].filter((bet) => bet.shares > 0).map((bet) => {
+    const sideWon = bet.result ? (bet.result === "yes") === bet.isYes : null;
+    const held = bet.shares - bet.soldShares > 0.005;
+    const outcome = bet.claimed ? "won" : bet.lost ? "lost" : !held ? "sold" : sideWon === true ? "won" : sideWon === false ? "lost" : "open";
+    const settled = outcome !== "open" && !(outcome === "won" && !bet.claimed);
+    const returned = outcome === "won" ? (bet.claimed ? bet.paid + bet.sold : null) : outcome === "lost" ? bet.sold : outcome === "sold" ? bet.sold : null;
+    return {
+      id: bet.id, event: bet.event, title: bet.title, pick: bet.pick, image: bet.image, category: bet.category,
+      opens: bet.opens, closes: bet.closes, placedAt: bet.placedAt, endedAt: bet.endedAt,
+      outcome, sideWon, staked: r2(bet.staked), fee: r2(bet.fee), shares: r2(bet.shares),
+      price: bet.shares > 0 ? Math.round(((bet.staked - bet.fee) / bet.shares) * 1000) / 1000 : null,
+      returned: returned === null ? null : r2(returned),
+      // Settled for a win and not yet collected, the pnl is what collecting will make.
+      pnl: settled ? r2(bet.pnl) : outcome === "won" ? r2(bet.shares - bet.staked) : null,
+      // What holding a sold bet to the end would have paid: its shares at $1 if the side won.
+      held: outcome === "sold" && sideWon !== null ? r2(sideWon ? bet.shares : 0) : null,
+      signature: bet.signature, endSignature: bet.endSignature,
+    };
+  }).sort((a, b) => (b.placedAt ?? 0) - (a.placedAt ?? 0));
+  const done = rows.filter((row) => row.pnl !== null && row.outcome !== "open");
+  return {
+    rows,
+    summary: {
+      bets: rows.length,
+      won: rows.filter((row) => row.outcome === "won").length,
+      lost: rows.filter((row) => row.outcome === "lost").length,
+      sold: rows.filter((row) => row.outcome === "sold").length,
+      open: rows.filter((row) => row.outcome === "open").length,
+      staked: r2(done.reduce((sum, row) => sum + row.staked, 0)),
+      fees: r2(rows.reduce((sum, row) => sum + row.fee, 0)),
+      pnl: r2(done.reduce((sum, row) => sum + row.pnl, 0)),
+    },
+  };
+}
+
+export async function betHistory({ fetchImpl = fetch, owner }) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(owner ?? ""))) return refusal(400, "A Solana address is required.", "invalid");
+  const read = await ownerHistory({ fetchImpl, owner });
+  if (!read) return refusal(502, "Your bet history couldn't be read right now.", "unavailable");
+  return { status: 200, body: { ...foldHistory(read.events), complete: read.complete } };
+}
+
 const POSTS = new Set(["bet-order", "bet-sell", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
 
 /// The `bets` and `bet-*` views, served by the market-snapshot function.
@@ -358,6 +458,7 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
   try {
     let out;
     if (view === "bets") out = await overview({ fetchImpl, owner: req.query.owner });
+    else if (view === "bet-history") out = await betHistory({ fetchImpl, owner: req.query.owner });
     else if (view === "bet-order") {
       out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd, seen: body.price ?? null });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: body.purpose === "protect" ? "protect" : "bet", owner: body.owner, usd: body.usd });
