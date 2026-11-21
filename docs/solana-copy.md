@@ -1,6 +1,6 @@
 # Solana auto-copy: the copy wallet
 
-Status: design, branch `solana-venues`, not built. Decided 19 Nov 2026: a copy wallet whose key
+Status: branch `solana-venues`. Step 1 (the pure core, `web/copyd/sol-copy.mjs`) built 21 Nov 2026; nothing signs or moves money yet. Decided 19 Nov 2026: a copy wallet whose key
 Desk's server holds (custodial), chosen over one-tap copy. Read with
 [server-copy.md](server-copy.md) (Perpl) and [spot-copy.md](spot-copy.md) (Monad tokens): this
 reuses their device key, request signing, engine shape, intents, halt and notifications.
