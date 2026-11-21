@@ -31,6 +31,10 @@ check api.json kms:CreateKey "*" allowed "the API can create a Solana copy-walle
 check api.json kms:Sign "$KEY" explicitDeny "the API can never sign with one" "$SOL" "$ED" "$(ctx kms:MessageType RAW)"
 check api.json kms:TagResource "$KEY" explicitDeny "the API can't relabel another Desk key as one" \
   "$(ctx aws:ResourceTag/desk:purpose auto-copy)" "$(ctx aws:RequestTag/desk:purpose solana-copy)" "$(ctx aws:TagKeys desk:purpose stringList)"
+check api.json kms:TagResource "$KEY" allowed "the API can tag a key it's creating as one (AWS checks this during CreateKey)" \
+  "$SOL" "$(ctx aws:RequestTag/desk:purpose solana-copy)" "$(ctx aws:TagKeys desk:purpose,desk:owner stringList)"
+check api.json kms:TagResource "$KEY" explicitDeny "the API can't relabel a spot-copy key as one" \
+  "$(ctx aws:ResourceTag/desk:purpose spot-copy)" "$(ctx aws:RequestTag/desk:purpose solana-copy)" "$(ctx aws:TagKeys desk:purpose stringList)"
 check api.json kms:GetPublicKey "$KEY" allowed "the API can read its address" "$SOL"
 check api.json kms:ScheduleKeyDeletion "$KEY" allowed "the API can retire it" "$SOL"
 check copyd.json kms:Sign "$KEY" allowed "the engine can sign a raw message with it" "$SOL" "$ED" "$(ctx kms:MessageType RAW)"

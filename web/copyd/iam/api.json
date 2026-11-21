@@ -11,7 +11,7 @@
     {"Sid": "NeverTakeAKeyBackToPending", "Effect": "Deny", "Action": "kms:TagResource", "Resource": "*", "Condition": {"StringEquals": {"aws:ResourceTag/desk:stage": "enrolled"}}},
     {"Sid": "CreateSolanaCopyWalletKeys", "Effect": "Allow", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringEquals": {"kms:KeySpec": "ECC_NIST_EDWARDS25519", "kms:KeyUsage": "SIGN_VERIFY", "aws:RequestTag/desk:purpose": "solana-copy", "aws:RequestedRegion": "${REGION}"}, "Bool": {"kms:BypassPolicyLockoutSafetyCheck": "false"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["desk:purpose", "desk:owner"]}}},
     {"Sid": "TagANewSolanaCopyWalletKey", "Effect": "Allow", "Action": "kms:TagResource", "Resource": "arn:aws:kms:${REGION}:${ACCOUNT_ID}:key/*", "Condition": {"StringEquals": {"aws:RequestTag/desk:purpose": "solana-copy"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["desk:purpose", "desk:owner"]}}},
-    {"Sid": "NeverRelabelAKeyAsSolanaCopy", "Effect": "Deny", "Action": "kms:TagResource", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestTag/desk:purpose": "solana-copy"}, "Null": {"aws:ResourceTag/desk:purpose": "false"}}},
+    {"Sid": "NeverRelabelAKeyAsSolanaCopy", "Effect": "Deny", "Action": "kms:TagResource", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestTag/desk:purpose": "solana-copy", "aws:ResourceTag/desk:purpose": ["auto-copy", "spot-copy"]}}},
     {"Sid": "NeverSignWithASolanaCopyWalletKey", "Effect": "Deny", "Action": "kms:Sign", "Resource": "*", "Condition": {"StringEquals": {"aws:ResourceTag/desk:purpose": "solana-copy"}}},
     {"Sid": "NothingElse", "Effect": "Deny", "Action": ["kms:PutKeyPolicy", "kms:UntagResource", "kms:DeleteAlias", "kms:UpdateAlias", "kms:EnableKey"], "Resource": "*"}
   ]

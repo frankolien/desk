@@ -1,3 +1,4 @@
+import DeskAuth
 import DeskUI
 import SwiftUI
 import UIKit
@@ -173,7 +174,9 @@ struct SolanaCopyTurnOnSheet: View {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
             } catch {
-                problem = PredictionsAccount.sentence(for: error) ?? error.localizedDescription
+                if case PasskeyFailure.cancelledByUser = error { problem = nil }
+                else if error is SolanaCopier.Failure { problem = error.localizedDescription }
+                else { problem = PredictionsAccount.sentence(for: error) ?? error.localizedDescription }
             }
             progress = nil
         }

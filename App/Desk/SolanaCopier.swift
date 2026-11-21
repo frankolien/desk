@@ -257,8 +257,10 @@ enum SolanaCopyProtocol {
               let status = (response as? HTTPURLResponse)?.statusCode
         else { throw Failure.unreachable }
         guard (200..<300).contains(status) else {
-            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw Failure.server(message ?? "Desk's server answered \(status).")
+            let answer = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let message = answer["error"] as? String ?? "Desk's server answered \(status)."
+            // A crash on the server says what broke in `detail`; show it, so it can be fixed.
+            throw Failure.server((answer["detail"] as? String).map { "\(message) (\($0))" } ?? message)
         }
         return data
     }

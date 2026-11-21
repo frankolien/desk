@@ -304,6 +304,7 @@ export function createCopyHandler(resolve) {
         const says = typeof error.body === "string" ? error.body.slice(0, 300) : null;
         return res.status(502).json({ error: "Perpl refused the key.", detail: error.message, perpl: error.status ?? null, perplSays: says });
       }
+      console.error(`copy ${String(req.query?.action ?? "")}: ${error?.name ?? "Error"}: ${error?.message ?? error}`);
       return res.status(500).json({ error: "Something went wrong turning on Auto-Copy.", detail: String(error?.message ?? error) });
     }
   };
