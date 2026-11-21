@@ -87,7 +87,7 @@ const ICON_LIST = `<svg viewBox="0 0 24 24"><path fill="none" stroke="currentCol
 const ICON_BUBBLES = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="10" r="5.5"/><circle cx="17.5" cy="6.5" r="2.5"/><circle cx="16.5" cy="17" r="3.5"/></svg>`;
 const ICON_FILTER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg>`;
 
-const TABS = [["perps", "Perps"], ["trending", "Trending"], ["movers", "Movers"], ["monad", "Monad"]];
+const TABS = [["perps", "Perps"], ["trending", "Trending"], ["movers", "Movers"]];
 const SKELETON = `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`.repeat(6);
 const LIQ = [[0, "Any"], [1e4, "> $10K"], [1e5, "> $100K"], [5e5, "> $500K"], [1e6, "> $1M"]];
 const CHAINS = [["", "Any"], ["143", "Monad"], ["501", "Solana"], ["1", "Ethereum"], ["8453", "Base"], ["56", "BNB"]];
@@ -479,7 +479,6 @@ export default async function mount(el, params) {
     let rows = remote ? remote.rows : (tokens ?? []);
     if (!remote) {
       if (tab === "movers") rows = [...rows].sort((a, b) => Math.abs(changeOf(b, period) ?? 0) - Math.abs(changeOf(a, period) ?? 0));
-      if (tab === "monad") rows = rows.filter((t) => String(t.chainIndex) === "143");
       if (query) rows = rows.filter((t) => matches(t, query.toLowerCase()));
     }
     return rows.filter(passes);
@@ -499,7 +498,7 @@ export default async function mount(el, params) {
       if (tokens === null) body.innerHTML = `<div class="empty">Trending could not be read right now.</div>`;
       else if (!tokensAt) body.innerHTML = SKELETON;
       else if (!(rows = visibleTokens()).length) {
-        body.innerHTML = `<div class="empty">${remote?.loading ? "Searching OKX…" : query ? "Nothing by that name on any chain." : activeFilters().length ? "Nothing matches these filters." : "Nothing trending on Monad in this window."}</div>`;
+        body.innerHTML = `<div class="empty">${remote?.loading ? "Searching OKX…" : query ? "Nothing by that name on any chain." : activeFilters().length ? "Nothing matches these filters." : "Nothing trending in this window."}</div>`;
       } else if (view === "bubbles") paintBubbles(rows);
       else body.innerHTML = table(tokenHead(period), rows.map((t, i) => tokenRow(t, i, period)).join("")) + (remote ? `<div class="mk-src">Search results · OKX</div>` : "");
       paintedKey = rows.map((t) => t.id).join();
@@ -666,8 +665,8 @@ export default async function mount(el, params) {
 
   const stopTokens = poll(async () => {
     try {
-      // Monad's own trending list leads; the global list fills in behind it.
-      const [out, home] = await Promise.all([api("/api/token-discovery", { ttl: 30_000 }), api("/api/token-discovery?chain=143", { ttl: 30_000 }).catch(() => null)]);
+      // The app's Trending list: one mixed list across chains, never led by one chain.
+      const [out, home] = await Promise.all([api("/api/token-discovery?sort=trending", { ttl: 30_000 }), Promise.resolve(null)]);
       const known = new Map((tokens ?? []).map((t) => [t.id, t]));
       const lead = home?.tokens ?? [];
       const seen = new Set(lead.map((t) => t.id));
