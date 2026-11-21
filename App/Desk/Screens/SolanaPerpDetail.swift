@@ -149,6 +149,7 @@ struct SolanaPerpDetailScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(scrubbing)
+        .perpsIntro()
         .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
         .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
         .task { await SolanaPerpLive.shared.watch() }
