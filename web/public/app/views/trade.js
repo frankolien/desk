@@ -1,4 +1,6 @@
 import { $, $$, MARKET_LOGOS, ago, api, dirClass, esc, fmtAmount, fmtCompact, fmtPct, fmtPrice, fmtUsd, handoff, head, hydratePeople, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown, identity, knownIdentity, logo, markets, navigate, person, poll, short, toast } from "../app.js";
+import { isWatching, toggleWatching } from "../discover.js";
+import { mountPositions } from "../positions.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 import { estimateFill, watchBook } from "../book.js";
 import { isUnlocked, onSession, session } from "../session.js";
@@ -39,41 +41,12 @@ const SPOT = { BTC: true, ETH: true, SOL: true, PUMP: true };
 const QUICK = [25, 50, 100, 250];
 
 const CSS = `
-.td-grid { display: grid; grid-template-columns: 216px minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
-.td-list { position: sticky; top: calc(var(--topbar) + 14px); }
-.td-list .row-m { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; cursor: pointer; transition: background .12s var(--ease); }
-.td-list .row-m:hover { background: var(--chip); }
-.td-list .row-m[aria-current="true"] { background: #1a1a1a; }
-.td-list .row-m .n { display: grid; gap: 1px; min-width: 0; flex: 1; }
-.td-list .row-m .n b { font-size: 13px; }
-.td-list .row-m .n span { font-size: 10px; color: var(--faint); font-weight: 600; letter-spacing: .02em; }
-.td-list .row-m .p { text-align: right; display: grid; gap: 1px; }
-.td-list .row-m .p b { font-size: 12px; font-weight: 600; }
-.td-list .row-m .p small { font-size: 10px; font-weight: 700; }
-.td-head { display: flex; align-items: center; gap: 18px; padding: 14px 18px; flex-wrap: wrap; }
-.td-head .who { display: flex; align-items: center; gap: 12px; min-width: 200px; }
-.td-head .who h1 { font-size: 20px; display: flex; align-items: center; gap: 8px; }
-.td-head .who .sub { font-size: 12px; margin-top: 2px; display: flex; gap: 8px; align-items: center; }
-.td-head .stats { display: flex; gap: 26px; flex: 1; flex-wrap: wrap; }
-.td-head .stat .num { font-size: 15px; }
-.td-head .stat.mark .num { font-size: 22px; letter-spacing: -.02em; }
-.td-head .stat.mark small { font-size: 12px; font-weight: 700; margin-left: 6px; }
 .td-chart-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .td-chart-bar .row { flex-wrap: wrap; }
 /* The chart takes most of the window height: taller on a tall screen, never cramped on a short one. */
-.td-chart { height: clamp(460px, 56vh, 760px); position: relative; }
+.td-chart { position: relative; }
 /* Full screen is the chart alone: the market strip, the bar controls and the candles edge to edge,
    over everything else. F toggles, Esc leaves. The ResizeObserver on the chart host does the rest. */
-body.focus { overflow: hidden; }
-body.focus .td-grid > section { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; gap: 0 !important; background: var(--bg); }
-body.focus .td-grid > section > .card { border-radius: 0; border-left: 0; border-right: 0; }
-body.focus .td-grid > section > .card:first-child { border-top: 0; }
-body.focus .td-grid > section > .card:nth-child(2) { flex: 1; display: flex; flex-direction: column; min-height: 0; border-bottom: 0; }
-body.focus .td-grid > section > .card:nth-child(n+3), body.focus .td-list, body.focus .td-grid > aside { display: none; }
-body.focus .td-head { padding: 8px 16px; }
-body.focus .td-head .stat.mark .num { font-size: 20px; }
-body.focus .td-chart { flex: 1; height: auto; min-height: 0; }
-body.focus #td-focus { background: var(--chip-hover); }
 .td-chart .lw { position: absolute; inset: 0; }
 .td-chart .pane { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .cb-sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; flex: none; }
@@ -200,13 +173,22 @@ body.focus #td-focus { background: var(--chip-hover); }
 .td-tip { position: absolute; z-index: 5; pointer-events: none; padding: 10px 12px; min-width: 200px; font-size: 12px; line-height: 1.45; background: #141414; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
 .td-tip b { display: block; font-size: 13px; }
 .td-tip .muted { display: block; }
-@media (max-width: 1320px) { .td-grid { grid-template-columns: minmax(0, 1fr) 320px; } .td-list { display: none; } .td-mobile-pick { display: flex; } }
-@media (max-width: 1000px) { .td-grid { grid-template-columns: 1fr; } .td-chart { height: clamp(340px, 50vh, 560px); } }
-@media (max-width: 720px) { .td-head { gap: 12px; } .td-head .who { min-width: 0; width: 100%; } .td-head .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; } .td-head .stat.mark { grid-column: 1 / -1; } .td-head .stat .num { font-size: 14px; } }
+body.focus { overflow: hidden; }
+body.focus .td-term { position: fixed; inset: 0; z-index: 40; padding: 8px; background: var(--bg); grid-template-columns: minmax(0, 1fr); }
+body.focus .td-term .term-side, body.focus .td-term .bpane, body.focus .td-term .cside { display: none; }
+body.focus #td-focus { background: var(--chip-hover); }
+.td-term .td-chart-bar { flex: none; }
+.td-term .td-chart-foot { flex: none; }
+.td-term .td-yours { margin: 0; display: inline-flex; }
+.td-term .td-yours .chip { height: 18px; font-size: 11px; padding: 0 7px; }
+.td-term #td-book { padding: 10px 6px; overflow-y: auto; scrollbar-width: none; }
+.td-term #td-book::-webkit-scrollbar { display: none; }
+.td-term .term-side > .pane { flex: none; }
+.td-term #td-tabpane .table th { background: var(--panel); }
 `;
 
 export default async function mount(el, params) {
-  el.innerHTML = `<style>${CSS}</style><div class="td-grid" id="td"></div>`;
+  el.innerHTML = `<style>${CSS}</style><div class="term td-term" id="td"></div>`;
   const root = $("#td", el);
   const stops = [];
   const state = {
@@ -225,14 +207,15 @@ export default async function mount(el, params) {
   let rows = markets();
   if (!rows.length) {
     root.innerHTML = skeleton();
-    try { rows = (await api("/api/v1/markets")).markets ?? []; } catch { root.innerHTML = `<div class="empty">Perpl could not be read right now.</div>`; return () => {}; }
+    try { rows = (await api("/api/v1/markets")).markets ?? []; } catch { root.innerHTML = `<div class="empty">This market could not be read right now.</div>`; return () => {}; }
   }
-  if (!rows.length) { root.innerHTML = `<div class="empty">No open markets on Perpl right now.</div>`; return () => {}; }
+  if (!rows.length) { root.innerHTML = `<div class="empty">No markets are open right now.</div>`; return () => {}; }
   state.rows = rows;
   state.market = rows.find((m) => m.name === (params.market ?? "")) ?? rows.find((m) => m.name === "BTC") ?? rows[0];
   if (params.market && params.market !== state.market.name) navigate(`/app/trade/${state.market.name}`, { replace: true });
 
   paint();
+  { const mine = $("[data-mine]", root); if (mine) stops.push(mountPositions(mine)); }
 
   const onMarkets = (event) => {
     state.rows = event.detail;
@@ -306,13 +289,11 @@ export default async function mount(el, params) {
   function paint() {
     const m = state.market;
     root.innerHTML = `
-      <aside class="card td-list" id="td-list"></aside>
-      <section class="stack" style="gap:16px">
-        <div class="card td-head" id="td-head"></div>
-        <div class="card">
+      <div class="term-main">
+        <header class="ahead" id="td-head"></header>
+        <section class="pane cpane">
           <div class="td-chart-bar">
             <div class="row" style="gap:8px">
-              <button class="btn btn-ghost btn-xs td-mobile-pick" id="td-pick">${esc(m.name)} <svg width="12" height="12"><use href="#i-chevron"/></svg></button>
               <div class="seg seg-sm seg-line" id="td-views">${["chart", "depth", "funding"].map((v) => `<button aria-selected="${v === state.view}" data-view="${v}">${cap(v)}</button>`).join("")}</div>
               <span class="cb-sep"></span>
               <div class="seg seg-sm seg-line" id="td-bars">${BARS.map((b) => `<button aria-selected="${b === state.bar}" data-bar="${b}">${b}</button>`).join("")}</div>
@@ -321,39 +302,40 @@ export default async function mount(el, params) {
               <span class="td-ind"><button class="chip" style="height:24px;font-size:11px;gap:6px" id="td-indbtn" aria-expanded="false">Indicators <span class="td-ind-count" id="td-indcount">${activeIndicators().length}</span></button><div class="td-ind-menu" id="td-indmenu" hidden></div></span>
             </div>
             <div class="row" style="gap:6px">
-              <span class="chip chip-brand" style="height:24px;font-size:11px"><i class="dot" style="width:5px;height:5px;background:var(--brand);box-shadow:none"></i>Perpl mark</span>
-              <span class="chip" style="height:24px;font-size:11px">OKX tape</span>
               <button class="chip" style="height:24px;font-size:11px" id="td-facetoggle" aria-pressed="${state.showFaces}">Top traders</button>
               <button class="chip" style="height:24px;font-size:11px" id="td-focus" aria-pressed="${state.focus}" title="Full screen · F">${state.focus ? "Exit full screen" : "Full screen"}</button>
             </div>
           </div>
-          <div class="td-chart">
+          <div class="cbody">
+            <div class="cchart td-chart">
             <div class="lw" id="td-lw"></div><div class="td-ind-legend" id="td-indlegend"></div><div class="td-faces" id="td-faces" ${state.showFaces ? "" : "hidden"}></div>
             <div class="pane td-depth" id="td-depth" hidden></div>
             <div class="pane td-fund" id="td-fund" hidden></div>
+          </div>
+            <div class="cside" id="td-book"></div>
           </div>
           <div class="td-chart-foot">
             <div class="seg seg-sm seg-line" id="td-ranges">${RANGES.map(([k]) => `<button aria-selected="${k === state.range}" data-range="${k}">${k}</button>`).join("")}</div>
             <div class="row" style="gap:4px"><span class="clock" id="td-clock"></span><div class="seg seg-sm seg-line" id="td-scales"><button data-scale="pct" aria-selected="${state.scale === "pct"}" title="Percent scale">%</button><button data-scale="log" aria-selected="${state.scale === "log"}" title="Logarithmic scale">log</button><button data-scale="auto" aria-selected="${state.scale === "auto"}" title="Fit the price scale to what is on screen">auto</button></div></div>
           </div>
-        </div>
-        <div class="card">
-          <div class="tabs td-tabs" id="td-tabs">
+        </section>
+        <section class="pane bpane">
+          <div class="bhead td-tabs" id="td-tabs">
             <button data-tab="positions">Positions</button>
             <button aria-selected="true" data-tab="crowd">Crowd</button>
             <button data-tab="top">Top traders</button>
             ${SPOT[m.name] ? `<button data-tab="trades">Trades</button>` : ""}
           </div>
-          <div id="td-tabpane"></div>
-        </div>
-      </section>
-      <aside class="stack" style="gap:16px">
-        <div class="card card-pad td-ticket stack" id="td-ticket"></div>
-        <div class="card card-pad td-desk" id="td-desk" hidden></div>
-        <div class="card card-pad" id="td-book"></div>
-        <div class="card card-pad td-crowd" id="td-crowdcard"></div>
-        <div class="card card-pad" id="td-market"></div>
-        <div class="card card-pad" id="td-news"></div>
+          <div class="bbody" id="td-tabpane"></div>
+        </section>
+      </div>
+      <aside class="term-side">
+        <div class="pane card-pad td-ticket stack" id="td-ticket"></div>
+        <div class="pane card-pad td-desk" id="td-desk" hidden></div>
+        <section data-mine></section>
+        <div class="pane card-pad td-crowd" id="td-crowdcard"></div>
+        <div class="pane card-pad" id="td-market"></div>
+        <div class="pane card-pad" id="td-news"></div>
       </aside>`;
     paintList();
     paintHead();
@@ -374,7 +356,7 @@ export default async function mount(el, params) {
       const b = event.target.closest("[data-tab]"); if (!b) return;
       setTab(b.dataset.tab);
     });
-    $("#td-pick", root).addEventListener("click", () => $("#search-open").click());
+    $("#td-pick", root)?.addEventListener("click", () => $("#search-open").click());
     $("#td-focus", root).addEventListener("click", () => setFocus(!state.focus));
     $("#td-views", root).addEventListener("click", (event) => { const b = event.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
     $("#td-type", root).addEventListener("click", () => setChartType(state.chartType === "candle" ? "line" : "candle"));
@@ -418,29 +400,23 @@ export default async function mount(el, params) {
     const m = state.market;
     const funding = m.fundingRate == null ? "—" : `${fmtPct(m.fundingRate, { digits: 4 })}`;
     $("#td-head", root).innerHTML = `
-      <div class="who">
-        ${logo(MARKET_LOGOS[m.name], m.name, 44)}
-        <div>
-          <h1>${esc(m.name)} <span class="chip chip-brand" style="height:22px;font-size:11px">PERP · ${m.maxLeverage}×</span></h1>
-          <div class="sub muted"><span>Perpl · Monad</span><span>·</span><span>settles in AUSD</span></div>
-          <div class="td-yours" id="td-yours" hidden></div>
+      <div class="ahead-id">${logo(MARKET_LOGOS[m.name], m.name, 36)}
+        <div class="ahead-name">
+          <b><span>${esc(m.name)}</span><i class="lev">${m.maxLeverage}×</i>
+            <button class="ahead-act" type="button" id="td-star" aria-label="Add to your watchlist" aria-pressed="${isWatching(`perp:${m.name}`)}"><svg><use href="#i-star"/></svg></button></b>
+          <small><span>Perpetual</span><span class="td-yours" id="td-yours" hidden></span></small>
         </div>
       </div>
-      <div class="stats">
-        <div class="stat mark"><span class="eyebrow">Mark <span class="muted" style="font-weight:600">· live</span></span><span class="num" id="td-mark">${fmtPrice(m.mark, m.priceDecimals)}<small class="${dirClass(m.change)}" id="td-change">${fmtPct(m.change)}</small><span class="td-live"><svg class="spark" viewBox="0 0 84 26" id="td-spark"></svg></span></span></div>
-        <div class="stat"><span class="eyebrow">24h volume</span><span class="num" id="td-vol">${fmtUsd(m.volume24h, { compact: true })}</span></div>
-        <div class="stat"><span class="eyebrow">Open interest</span><span class="num" id="td-oi">${fmtUsd(m.openInterest, { compact: true })}</span></div>
-        <div class="stat"><span class="eyebrow">Funding</span><span class="num ${m.fundingRate > 0 ? "up" : m.fundingRate < 0 ? "down" : ""}" id="td-funding">${funding}<small class="muted" style="font-weight:600"> / ${interval(m.fundingIntervalSec)}</small></span></div>
-        <div class="stat"><span class="eyebrow">TVL</span><span class="num">${fmtUsd(m.tvl, { compact: true })}</span></div>
-      </div>
-      <button class="icon-btn" id="td-star" aria-pressed="${state.watched.has(m.name)}" title="Watch" style="color:${state.watched.has(m.name) ? "var(--amber)" : ""}"><svg><use href="#i-star"/></svg></button>`;
+      <div class="ahead-stats">
+        <div class="astat lead"><span>Mark price</span><b id="td-mark">${fmtPrice(m.mark, m.priceDecimals)}</b></div>
+        <div class="astat"><span>24H change</span><b class="${dirClass(m.change)}" id="td-change">${fmtPct(m.change)}</b></div>
+        <div class="astat"><span>24H Vol.</span><b id="td-vol">${fmtUsd(m.volume24h, { compact: true })}</b></div>
+        <div class="astat"><span>Open interest</span><b id="td-oi">${fmtUsd(m.openInterest, { compact: true })}</b></div>
+        <div class="astat"><span>Funding (${interval(m.fundingIntervalSec)})</span><b class="${m.fundingRate > 0 ? "up" : m.fundingRate < 0 ? "down" : ""}" id="td-funding">${funding}</b></div>
+        <div class="astat"><span>Liquidity</span><b>${fmtUsd(m.tvl, { compact: true })}</b></div>
+      </div>`;
     $("#td-star", root).addEventListener("click", (event) => {
-      const button = event.currentTarget;
-      if (state.watched.has(m.name)) state.watched.delete(m.name); else state.watched.add(m.name);
-      localStorage.setItem("desk.web.perps", JSON.stringify([...state.watched]));
-      button.setAttribute("aria-pressed", String(state.watched.has(m.name)));
-      button.style.color = state.watched.has(m.name) ? "var(--amber)" : "";
-      paintList();
+      event.currentTarget.setAttribute("aria-pressed", String(toggleWatching(`perp:${m.name}`, { symbol: m.name })));
     });
     paintYours();
   }
@@ -726,7 +702,7 @@ export default async function mount(el, params) {
       : book?.failed ? `<span class="book-state">unavailable</span>` : `<span class="book-state">loading…</span>`;
     if (!book || (!book.bids.length && !book.asks.length)) {
       host.innerHTML = `<div class="row-between"><h3>Book</h3>${stateChip}</div>${book?.failed
-        ? `<div class="note" style="margin-top:8px">Perpl's book could not be read right now.</div>`
+        ? `<div class="note" style="margin-top:8px">The order book could not be read right now.</div>`
         : `<div class="skel" style="margin-top:12px"></div><div class="skel" style="margin-top:8px;width:70%"></div><div class="skel" style="margin-top:8px;width:85%"></div>`}`;
       return;
     }
@@ -792,12 +768,12 @@ export default async function mount(el, params) {
   function tradeMode() {
     const m = state.market;
     const wallet = connectedWallet();
-    if (!wallet) return { label: "Connect wallet", tone: "primary", note: "Sign in with your passkey to trade here, or watch an address." };
+    if (!wallet) return { label: "Sign in to trade", tone: "primary", note: "Sign in with your passkey to trade here, or watch an address." };
     if (wallet.via !== "passkey") return { label: `${cap(state.side)} ${m.name} in Desk`, tone: "side", needsSize: true, note: "A watched or browser wallet cannot sign here. The order is placed in the app." };
     if (!isUnlocked()) return { label: "Unlock to trade", tone: "primary", note: "Your keys left this tab. Unlock with your passkey to sign orders." };
     if (state.trading?.busy) return { label: state.trading.label ?? "Working…", tone: "side", disabled: true, note: "Signed by the key derived from your passkey, in this tab." };
-    if (!state.acct) return { label: state.acctBusy ? "Reading your desk…" : "Set up trading here", tone: "primary", disabled: state.acctBusy, note: state.acctBusy ? "Asking Perpl about your account." : "One step: this browser's key is registered with Perpl, signed by your wallet. Nothing is deposited." };
-    if (state.acct.error) return { label: "Try again", tone: "primary", note: "Perpl didn't answer. The reason is above; try again in a moment." };
+    if (!state.acct) return { label: state.acctBusy ? "Reading your desk…" : "Set up trading here", tone: "primary", disabled: state.acctBusy, note: state.acctBusy ? "Reading your trading account." : "One step: this browser's key is registered with Perpl, signed by your wallet. Nothing is deposited." };
+    if (state.acct.error) return { label: "Try again", tone: "primary", note: "The exchange didn't answer. The reason is above; try again in a moment." };
     if (!state.acct.account) return { label: "Open your desk", tone: "primary", note: "Three transactions from your wallet: approve, create the account with a deposit, allow order forwarding." };
     return { label: `${cap(state.side)} ${m.name}`, tone: "side", needsSize: true, note: "Signed by the key derived from your passkey, in this tab. Market order, immediate or cancel." };
   }
@@ -886,7 +862,7 @@ export default async function mount(el, params) {
     try {
       await placeOrder(creds, { account, market, kind: "open", side: state.side, sizeRaw, leverageHundredths, slippageBps });
       state.trading.label = "Forwarded…"; paintQuote();
-      status("Forwarded to Perpl. Watching your positions…", "", { spin: true });
+      status("Order sent. Watching your positions…", "", { spin: true });
       const filled = await waitForChange((rows) => {
         const now = rows.find((p) => p.marketId === market.id);
         return now && (!before || now.sizeRaw !== before.sizeRaw || now.side !== before.side) ? now : null;
@@ -896,7 +872,7 @@ export default async function mount(el, params) {
         toast({ title: `${cap(filled.side)} ${market.symbol} filled`, sub: `${fmtAmount(filled.size, market.sizeDecimals)} ${market.symbol} at ${fmtPrice(filled.entry, market.priceDecimals)} · ${state.leverage}×` });
         state.margin = 0; const amount = $("#td-amount", root); if (amount) amount.value = "";
       } else {
-        status("Perpl accepted the order but no fill has shown yet. Within the slippage bound it fills at once or not at all; check Positions in a moment.", "");
+        status("The order was accepted but no fill has shown yet. Within the slippage bound it fills at once or not at all; check Positions in a moment.", "");
       }
       loadPositions();
     } catch (error) {
@@ -933,7 +909,7 @@ export default async function mount(el, params) {
     try {
       await placeOrder(creds, { account, market, kind: "close", side: position.side, sizeRaw: position.sizeRaw, slippageBps });
       const gone = await waitForChange((rows) => { const now = rows.find((p) => p.id === position.id); return !now || now.sizeRaw < position.sizeRaw ? true : null; });
-      status(gone ? `${cap(position.side)} ${position.market} closed.` : "Perpl accepted the close but the position still shows. Check again in a moment.", gone ? "ok" : "");
+      status(gone ? `${cap(position.side)} ${position.market} closed.` : "The close was accepted but the position still shows. Check again in a moment.", gone ? "ok" : "");
       if (gone) toast({ title: `${position.market} closed`, sub: `${fmtAmount(position.size, market.sizeDecimals)} ${position.market}` });
       loadPositions();
     } catch (error) {
@@ -946,7 +922,7 @@ export default async function mount(el, params) {
 
   function paintLivePositions(pane) {
     const rows = [...state.acct.positions].sort((a, b) => (b.market === state.market.name) - (a.market === state.market.name));
-    if (!rows.length) { pane.innerHTML = `<div class="empty">Your desk has no open positions on Perpl.</div>`; return; }
+    if (!rows.length) { pane.innerHTML = `<div class="empty">No open positions here.</div>`; return; }
     const markOf = (name) => state.rows.find((r) => r.name === name)?.mark ?? null;
     pane.innerHTML = `<div class="table-wrap"><table class="table table-compact"><thead><tr><th class="left">Market</th><th class="left">Side</th><th>Size</th><th>Entry</th><th>Mark</th><th>Collateral</th><th>PnL</th><th></th></tr></thead><tbody>
       ${rows.map((p) => { const mark = markOf(p.market); const pnl = mark == null ? null : (mark - p.entry) * p.size * (p.side === "long" ? 1 : -1); return `<tr ${p.market === state.market.name ? 'style="background:rgba(131,110,249,.06)"' : ""}>
@@ -959,7 +935,7 @@ export default async function mount(el, params) {
         <td class="num ${pnl == null ? "muted" : dirClass(pnl)}">${pnl == null ? "—" : fmtUsd(pnl, { sign: true })}${pnl != null && p.collateral ? `<div style="font-size:11px">${fmtPct(pnl / p.collateral)}</div>` : ""}</td>
         <td><button class="btn btn-line btn-xs" data-close="${esc(p.id)}" ${state.trading?.busy ? "disabled" : ""}>Close</button></td>
       </tr>`; }).join("")}</tbody></table></div>
-      <div class="card-foot"><span>Your desk on Perpl, read with your own key · closes sign here</span><span>${rows.length} open</span></div>`;
+      <div class="card-foot"><span>Read with your own key · closes sign here</span><span>${rows.length} open</span></div>`;
     pane.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { const p = state.acct.positions.find((x) => x.id === b.dataset.close); if (p) closeLive(p); }));
   }
 
@@ -1085,13 +1061,13 @@ export default async function mount(el, params) {
       const wallet = connectedWallet();
       if (wallet?.via === "passkey" && isUnlocked() && state.acct?.positions) { paintLivePositions(pane); return; }
       if (!wallet) {
-        pane.innerHTML = `<div class="empty">Connect a wallet, or watch an address, and its open positions on Perpl show here, with the chart still on screen.<br><button class="btn btn-line btn-xs" id="td-pos-connect" style="margin-top:12px">Connect</button></div>`;
+        pane.innerHTML = `<div class="empty">Sign in, or watch an address, and its open positions show here, with the chart still on screen.<br><button class="btn btn-line btn-xs" id="td-pos-connect" style="margin-top:12px">Connect</button></div>`;
         $("#td-pos-connect", pane)?.addEventListener("click", () => $("#connect").click());
         return;
       }
       if (!state.positions || state.positionsFor !== wallet.address) { pane.innerHTML = skeletonRows(3); loadPositions(); return; }
       const rows = [...state.positions].sort((a, b) => (b.market === m.name) - (a.market === m.name) || Number(b.value) - Number(a.value));
-      if (!rows.length) { pane.innerHTML = `<div class="empty">${esc(short(wallet.address))} has no open positions on Perpl.</div>`; return; }
+      if (!rows.length) { pane.innerHTML = `<div class="empty">${esc(short(wallet.address))} has no open positions here.</div>`; return; }
       const decimals = (name) => state.rows.find((r) => r.name === name) ?? { priceDecimals: 2, sizeDecimals: 4 };
       pane.innerHTML = `<div class="table-wrap"><table class="table table-compact"><thead><tr><th class="left">Market</th><th class="left">Side</th><th>Size</th><th>Entry</th><th>Mark</th><th>Value</th><th>PnL</th><th></th></tr></thead><tbody>
         ${rows.map((p) => { const d = decimals(p.market); const pnl = Number(p.pnl); return `<tr class="link" data-market="${esc(p.market)}" ${p.market === m.name ? 'style="background:rgba(131,110,249,.06)"' : ""}>
@@ -1112,7 +1088,7 @@ export default async function mount(el, params) {
     if (state.tab === "crowd") {
       if (!state.crowd) { pane.innerHTML = skeletonRows(3); return; }
       const rows = [...state.crowd].sort((a, b) => (b.market === m.name) - (a.market === m.name) || (Number(b.longValue) + Number(b.shortValue)) - (Number(a.longValue) + Number(a.shortValue)));
-      if (!rows.length) { pane.innerHTML = `<div class="empty">No open positions on Perpl right now.</div>`; return; }
+      if (!rows.length) { pane.innerHTML = `<div class="empty">No open positions right now.</div>`; return; }
       pane.innerHTML = `<div class="table-wrap"><table class="table table-compact"><thead><tr><th class="left">Market</th><th class="left" style="width:150px">Lean</th><th>Long</th><th>Short</th><th>Traders</th><th class="left">Biggest position</th></tr></thead><tbody>
         ${rows.map((r) => { const share = traderShare(r); return `<tr class="link" data-market="${esc(r.market)}" ${r.market === m.name ? 'style="background:rgba(131,110,249,.06)"' : ""}>
           <td><div class="token">${logo(MARKET_LOGOS[r.market], r.market, 24)}<div class="name"><b>${esc(r.market)}</b></div></div></td>
@@ -1423,7 +1399,7 @@ export default async function mount(el, params) {
   function paintDepth(hover = null) {
     const host = $("#td-depth", root); if (!host || host.hidden) return;
     const m = state.market; const book = state.book;
-    if (!book || !book.bids?.length || !book.asks?.length) { host.innerHTML = `<div class="empty">${book?.failed ? "Perpl's book could not be read right now." : "Reading the book…"}</div>`; return; }
+    if (!book || !book.bids?.length || !book.asks?.length) { host.innerHTML = `<div class="empty">${book?.failed ? "The order book could not be read right now." : "Reading the book…"}</div>`; return; }
     const bids = book.bids.slice(0, 40), asks = book.asks.slice(0, 40);
     let sum = 0; const bidC = bids.map((r) => ({ price: r.price, total: (sum += r.size) })); sum = 0; const askC = asks.map((r) => ({ price: r.price, total: (sum += r.size) }));
     const mid = (bids[0].price + asks[0].price) / 2, spread = asks[0].price - bids[0].price;
@@ -1463,7 +1439,7 @@ export default async function mount(el, params) {
     const left = every - (Math.floor(Date.now() / 1000) % every);
     const hh = Math.floor(left / 3600), mm = Math.floor((left % 3600) / 60), ss = left % 60;
     const tone = rate > 0 ? "up" : rate < 0 ? "down" : "";
-    host.innerHTML = `<div class="head"><span>Perpl ${esc(m.name)}-PERP</span><span>Paid every<b>${interval(m.fundingIntervalSec)}</b></span></div>
+    host.innerHTML = `<div class="head"><span>${esc(m.name)} perpetual</span><span>Paid every<b>${interval(m.fundingIntervalSec)}</b></span></div>
       <div class="big">
         <div class="cell stat"><span class="eyebrow">Current rate</span><span class="num ${tone}">${rate == null ? "—" : fmtPct(rate, { digits: 4 })}</span><span class="sub">per ${interval(m.fundingIntervalSec)}</span></div>
         <div class="cell stat"><span class="eyebrow">Annualized</span><span class="num ${tone}">${perYear == null ? "—" : fmtPct(perYear, { digits: 1 })}</span><span class="sub">if it stayed here all year</span></div>
