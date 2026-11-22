@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const UPSTREAM = process.env.DESK_API ?? "https://web-lovat-nine-49.vercel.app";
 const PORT = Number(process.env.PORT ?? 8790);
+// The app's pages carry production's security policy here too, so a feed the policy blocks
+// fails on this machine and not first on trydesk.trade.
+const APP_HEADERS = Object.fromEntries((JSON.parse(await readFile(join(ROOT, "..", "vercel.json"), "utf8")).headers ?? [])
+  .filter((rule) => rule.source === "/app(/.*)?").flatMap((rule) => rule.headers.map((h) => [h.key, h.value])));
 const types = {
   ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
   ".mp4": "video/mp4", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
@@ -41,7 +45,7 @@ http.createServer(async (req, res) => {
   if (/^\/app(\/|$)/.test(path) && !extname(path)) path = "/app/index.html";
   try {
     const body = await readFile(join(ROOT, path));
-    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", ...(path.startsWith("/app/") ? APP_HEADERS : {}) });
     res.end(body);
   } catch {
     res.writeHead(404, { "content-type": "text/plain" });
