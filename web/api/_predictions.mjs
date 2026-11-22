@@ -293,7 +293,7 @@ export async function handlePredictions(req, res, { fetchImpl = fetch } = {}) {
     if (view === "updown") {
       const round = await upDown({ fetchImpl, coin: String(req.query.coin ?? "btc").toLowerCase(), window: String(req.query.window ?? "5m") });
       if (!round) return res.status(404).json({ error: "That market isn't open right now." });
-      res.setHeader("Cache-Control", "public, s-maxage=2, stale-while-revalidate=5");
+      res.setHeader("Cache-Control", "public, s-maxage=1, stale-while-revalidate=2");
       return res.status(200).json({ observedAt: Date.now(), round });
     }
     const body = await history({ fetchImpl, tokens: req.query.tokens, range: String(req.query.range ?? "ALL") });

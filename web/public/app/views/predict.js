@@ -3,6 +3,7 @@ import { balances, refreshBalances } from "../balance.js";
 import { hyperliquid } from "../live.js";
 import { createRoundChart } from "../roundchart.js";
 import { spotAge, spotNow, spotPoints, spotPrice, watchSpot } from "../spot.js";
+import { watchOdds } from "../odds.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, placeBet } from "../trading.js";
@@ -40,7 +41,7 @@ export default async function mount(el, params) {
     window: WINDOWS.some(([w]) => w === query.window) ? query.window : "5m",
     round: null, live: null, lastLive: null, rough: [], minutes: [], calibrated: false, chart: null, failed: false,
     side: query.side === "down" ? "down" : "up", working: false, problem: "", progress: "",
-    tab: "bets", bets: null, history: null,
+    tab: "bets", bets: null, history: null, oddsFor: null, oddsAt: 0, stopOdds: null,
   };
   const symbol = state.coin.toUpperCase();
   const owner = () => connectedWallet()?.solana ?? null;
@@ -55,6 +56,7 @@ export default async function mount(el, params) {
           <div class="astat lead"><span>Closes in</span><b class="ud-clock" data-clock>—</b></div>
           <div class="astat"><span>Price to beat</span><b data-beat>—</b></div>
           <div class="astat"><span data-gap-l>Now</span><b data-now>—</b></div>
+          <div class="astat"><span>Final-minute avg</span><b data-final>—</b></div>
           <div class="astat"><span>Up</span><b class="up" data-up>—</b></div>
           <div class="astat"><span>Down</span><b class="down" data-down>—</b></div>
           <div class="astat"><span>Bet so far</span><b data-volume>—</b></div>
@@ -125,6 +127,17 @@ export default async function mount(el, params) {
     state.lastLive = state.live;
     now.classList.toggle("up", gap != null && gap >= 0);
     now.classList.toggle("down", gap != null && gap < 0);
+    // The round is decided by the average price over its final minute, not the last price.
+    const average = finalAverage();
+    const final = q("[data-final]");
+    if (average != null && r.priceToBeat != null) {
+      const by = average - r.priceToBeat;
+      final.textContent = `${by >= 0 ? "+" : "−"}$${Math.abs(by).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
+      final.className = by >= 0 ? "up" : "down";
+    } else {
+      final.textContent = left > 60 ? `in ${clock(left - 60)}` : "—";
+      final.className = "muted";
+    }
     q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}$${Math.abs(gap).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
     q("[data-up]").textContent = cents(r.up?.price);
     q("[data-down]").textContent = cents(r.down?.price);
@@ -145,7 +158,7 @@ export default async function mount(el, params) {
     q("[data-pays]").textContent = pays ? `≈ ${fmtUsd(pays)}` : "—";
     q("[data-pick-price]").textContent = side ? cents(side.price) : "—";
     q("[data-pick-past]").textContent = side?.past ? `${Math.round(side.past.rate * 100)}% of ${side.past.of.toLocaleString("en-US")}` : "—";
-    const say = r && pays ? `If ${symbol} ends ${state.side === "up" ? "above" : "below"} <b>${price(r.priceToBeat)}</b>, you get about <b>${fmtUsd(pays)}</b> before fees. If not, the <b>$${usd}</b> is lost.` : "";
+    const say = r && pays ? `If ${symbol}'s average over the final minute is ${state.side === "up" ? "at or above" : "below"} <b>${price(r.priceToBeat)}</b>, you get about <b>${fmtUsd(pays)}</b> before fees. If not, the <b>$${usd}</b> is lost.` : "";
     if (q("[data-say]").innerHTML !== say) q("[data-say]").innerHTML = say;
     const wallet = connectedWallet();
     const have = balances().spendable;
@@ -175,6 +188,30 @@ export default async function mount(el, params) {
 
   const window_ = () => { const r = state.round; return r ? { from: r.start - (r.end - r.start) * 0.12, to: r.end } : null; };
 
+  /// The average of the prices heard in the round's final minute so far: what decides it.
+  function finalAverage() {
+    const r = state.round;
+    if (!r) return null;
+    const points = spotPoints(symbol).filter((p) => p.t >= r.end - 60 && p.t <= r.end);
+    return points.length ? points.reduce((sum, p) => sum + p.v, 0) / points.length : null;
+  }
+
+  /// Up and Down's prices from the market's book as it changes, for the round on screen.
+  function followOdds() {
+    const r = state.round;
+    if (!r?.up?.token || !r?.down?.token || state.oddsFor === r.id) return;
+    state.stopOdds?.();
+    state.oddsFor = r.id;
+    const id = r.id;
+    state.stopOdds = watchOdds({ up: r.up.token, down: r.down.token }, (prices) => {
+      if (state.round?.id !== id) return;
+      if (prices.up != null) state.round.up.price = prices.up;
+      if (prices.down != null) state.round.down.price = prices.down;
+      state.oddsAt = Date.now();
+      paintRound();
+    });
+  }
+
   function buildChart() {
     if (state.chart) return;
     state.chart = createRoundChart(q("[data-chart]"), {
@@ -182,7 +219,7 @@ export default async function mount(el, params) {
       read: () => {
         const r = state.round;
         if (!r) return null;
-        return { start: r.start, end: r.end, target: r.priceToBeat ?? null, now: spotNow(symbol), exact: spotPoints(symbol), rough: state.rough, settled: Date.now() / 1000 >= r.end };
+        return { start: r.start, end: r.end, target: r.priceToBeat ?? null, now: spotNow(symbol), exact: spotPoints(symbol), rough: state.rough, settled: Date.now() / 1000 >= r.end, finalAverage: finalAverage() };
       },
     });
   }
@@ -235,7 +272,7 @@ export default async function mount(el, params) {
     const host = q("[data-table]");
     if (state.tab === "how") {
       host.innerHTML = `<div class="ud-how">
-        <div>Each round has a <b>price to beat</b>: the price when it opened. Bet <b>Up</b> if you think ${symbol} will be higher when the round closes, <b>Down</b> if lower.</div>
+        <div>Each round has a <b>price to beat</b>: ${symbol}'s average price over the minute before it opened. Bet <b>Up</b> if you think the average over the round's <b>final minute</b> will be at or above it, <b>Down</b> if below. The last price alone doesn't decide it, so a late dip or spike counts for less than it looks.</div>
         <div>A side costs between 1¢ and 99¢. If you're right, each share pays $1, so a side bought at 50¢ about doubles your bet. If you're wrong, the bet is lost. The price of a side moves as the round goes on.</div>
         <div>Your bet is paid from your balance. Wins come back to it, and you can collect them from Your positions.</div>
         ${state.round?.rules ? `<div class="faint" style="font-size:12px">${esc(state.round.rules)}</div>` : ""}
@@ -279,7 +316,10 @@ export default async function mount(el, params) {
       const data = await api(`/api/market-snapshot?view=updown&coin=${state.coin}&window=${state.window}`);
       const fresh = data.round;
       const changed = !state.round || state.round.id !== fresh.id;
+      // While the book is being heard, its prices are newer than this read's.
+      if (!changed && Date.now() - state.oddsAt < 6_000) { fresh.up.price = state.round.up.price; fresh.down.price = state.round.down.price; }
       state.round = fresh;
+      followOdds();
       state.failed = false;
       buildChart();
       if (changed) { state.chart?.reset(); seedRough(); }
@@ -346,7 +386,7 @@ export default async function mount(el, params) {
   document.addEventListener("session", onWallet);
   document.addEventListener("balances", onBalances);
   return () => {
-    stops.forEach((stop) => stop()); stopPositions(); clearInterval(timer);
+    stops.forEach((stop) => stop()); stopPositions(); clearInterval(timer); state.stopOdds?.();
     document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet); document.removeEventListener("balances", onBalances);
     state.chart?.destroy(); state.chart = null;
   };

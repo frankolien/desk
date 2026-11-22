@@ -21,7 +21,7 @@ function niceStep(span, lines) {
 }
 
 /// `read()` is asked every frame for what to draw:
-///   { start, end, target, now, exact: [{t,v}], rough: [{t,v}], settled }
+///   { start, end, target, now, exact: [{t,v}], rough: [{t,v}], settled, finalAverage }
 /// `rough` is the part of the round from before the page was open, drawn fainter.
 export function createRoundChart(host, { read, format }) {
   const canvas = document.createElement("canvas");
@@ -149,6 +149,16 @@ export function createRoundChart(host, { read, format }) {
     ctx.strokeStyle = "rgba(255,255,255,0.08)";
     ctx.beginPath(); ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, height - FOOT); ctx.stroke();
 
+    // The final minute, set apart: the round is decided by the average price inside it.
+    const finalX = X(end - 60);
+    ctx.fillStyle = "rgba(255,255,255,0.035)";
+    ctx.fillRect(finalX, TOP, plotW - finalX, plotH);
+    ctx.strokeStyle = "rgba(255,255,255,0.14)"; ctx.setLineDash([2, 4]);
+    ctx.beginPath(); ctx.moveTo(Math.round(finalX) + 0.5, TOP); ctx.lineTo(Math.round(finalX) + 0.5, TOP + plotH); ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = `600 10px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.42)"; ctx.textBaseline = "top";
+    const bandLabel = plotW - finalX > 120 ? "Final minute decides" : "Final min";
+    ctx.textAlign = "center"; ctx.fillText(bandLabel, (finalX + plotW) / 2, TOP + 5);
+
     const above = target == null || shown == null ? true : shown >= target;
     const tone = above ? RISE : FALL;
     const yTarget = target == null ? null : Y(target);
@@ -205,6 +215,14 @@ export function createRoundChart(host, { read, format }) {
       const side = X(now) < plotW * 0.55;
       pill("Price to beat", side ? plotW - 8 : 8, yTarget, { fill: "rgba(255,255,255,0.92)", color: "#000", align: side ? "right" : "left" });
       pill(format(target), plotW + 4, yTarget, { fill: "rgba(255,255,255,0.92)", color: "#000" });
+    }
+
+    // Inside the final minute: the average so far, which is the number the round settles on.
+    if (data.finalAverage != null && target != null) {
+      const wins = data.finalAverage >= target, y = Math.round(Y(data.finalAverage)) + 0.5;
+      ctx.strokeStyle = wins ? RISE : FALL; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(finalX, y); ctx.lineTo(plotW, y); ctx.stroke();
+      pill("avg", finalX + 4, y + (wins ? -12 : 12), { fill: wins ? RISE : FALL, color: "#04160b" });
     }
 
     if (head) {
