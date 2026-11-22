@@ -62,28 +62,34 @@ export function inspectTransaction(serialized) {
   const signers = [];
   for (let i = 0; i < required; i += 1) signers.push(base58(message.subarray(keysAt + 32 * i, keysAt + 32 * (i + 1))));
   const signed = signers.map((_, i) => tx.subarray(slotBytes + 64 * i, slotBytes + 64 * (i + 1)).some((byte) => byte !== 0));
-  return { slots, slotBytes, message, versioned, signers, signed, feePayer: signers[0] ?? null, programs: programsOf(message, keysAt, count) };
+  const instructions = instructionsOf(message, keysAt, count);
+  return { slots, slotBytes, message, versioned, signers, signed, feePayer: signers[0] ?? null, programs: instructions.map((ix) => ix.program), instructions };
 }
 
-/// The program each instruction calls, in order. A program is always one of the message's own
-/// keys, never one loaded through a lookup table, so this list is complete.
-function programsOf(message, keysAt, count) {
+/// Each instruction in order: the program it calls, the accounts it names and its data. A
+/// program is always one of the message's own keys, never one loaded through a lookup table;
+/// an account that is loaded through one is `null`, since only the table knows what it is.
+function instructionsOf(message, keysAt, count) {
   let at = keysAt + 32 * count + 32;
   const [instructions, read] = compactU16(message, at);
   at += read;
-  const programs = [];
+  const key = (index) => (index < count ? base58(message.subarray(keysAt + 32 * index, keysAt + 32 * (index + 1))) : null);
+  const list = [];
   for (let i = 0; i < instructions; i += 1) {
     const program = message[at];
     if (program === undefined || program >= count) throw new Error("transaction is malformed");
-    programs.push(base58(message.subarray(keysAt + 32 * program, keysAt + 32 * (program + 1))));
     at += 1;
-    for (let part = 0; part < 2; part += 1) {
-      const [length, bytes] = compactU16(message, at);
-      at += bytes + length;
-    }
+    const [accounts, accountBytes] = compactU16(message, at);
+    at += accountBytes;
+    const named = Array.from(message.subarray(at, at + accounts), key);
+    at += accounts;
+    const [length, lengthBytes] = compactU16(message, at);
+    at += lengthBytes;
+    if (at + length > message.length) throw new Error("transaction is cut short");
+    list.push({ program: key(program), accounts: named, data: message.subarray(at, at + length) });
+    at += length;
   }
-  if (at > message.length) throw new Error("transaction is cut short");
-  return programs;
+  return list;
 }
 
 function encodeCompactU16(value) {

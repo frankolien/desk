@@ -58,16 +58,50 @@ async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 10_000 
   }
 }
 
-/// Only the owner signs, and only Jupiter Perps (with its compute budget) runs.
-export function checkTrade(transaction, owner) {
-  try {
-    const seen = inspectTransaction(Buffer.from(transaction, "base64"));
-    return seen.signers.length === 1 && seen.signers[0] === owner && seen.feePayer === owner
-      && seen.programs.every((p) => p === PERPS_PROGRAM || p === COMPUTE_BUDGET) && seen.programs.includes(PERPS_PROGRAM);
-  } catch {
-    return false;
+const DOVES = "DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e";
+const ED25519 = "Ed25519SigVerify111111111111111111111111111";
+const ASSOCIATED_TOKEN = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+/// Why a transaction isn't a perp trade for `owner`, or null when it is one.
+///
+/// Jupiter builds two shapes. A request, which its keeper fills later: the owner alone signs
+/// and only Jupiter Perps runs. And an instant trade, for an account that can pay: Jupiter's
+/// keeper and its own signer co-sign, its oracle (Doves, with a signature check) is updated
+/// in the same transaction, and a long first makes the owner's account for the coin and may
+/// close a wrapped-SOL one after.
+///
+/// The owner's signature covers every instruction, so each one is held to what it may do:
+/// Perps and the oracle are Jupiter's own programs; the token programs, which could move
+/// anything the owner holds, may only make an account that belongs to the owner or close one
+/// back to the owner. Anything else, and nothing is handed over to sign.
+export function tradeRefusal(transaction, owner) {
+  let seen;
+  try { seen = inspectTransaction(Buffer.from(transaction, "base64")); } catch { return "it can't be read"; }
+  if (seen.feePayer !== owner) return "the owner doesn't pay for it";
+  if (seen.signers.length > 3) return `it has ${seen.signers.length} signers`;
+  let trades = false;
+  for (const ix of seen.instructions) {
+    const data = ix.data;
+    if (ix.program === COMPUTE_BUDGET || ix.program === DOVES) continue;
+    if (ix.program === PERPS_PROGRAM) { trades ||= ix.accounts.includes(owner); continue; }
+    if (ix.program === ED25519) { if (ix.accounts.length) return "its signature check names accounts"; continue; }
+    if (ix.program === ASSOCIATED_TOKEN) {
+      // Create, or create if missing: paid for by the owner, and the owner's.
+      if (data.length > 1 || (data[0] ?? 0) > 1 || ix.accounts[0] !== owner || ix.accounts[2] !== owner) return "it makes an account that isn't the owner's";
+      continue;
+    }
+    if (ix.program === TOKEN) {
+      // CloseAccount, with what was in it going back to the owner.
+      if (data.length !== 1 || data[0] !== 9 || ix.accounts[1] !== owner || ix.accounts[2] !== owner) return "it moves tokens";
+      continue;
+    }
+    return `it calls ${ix.program}`;
   }
+  return trades ? null : "it doesn't trade for the owner";
 }
+
+export const checkTrade = (transaction, owner) => tradeRefusal(transaction, owner) === null;
 
 export function summarizePosition(p) {
   return {
@@ -135,7 +169,8 @@ export async function open({ fetchImpl = fetch, owner, market, side, usd, levera
     },
   });
   if (!ok || !json?.serializedTxBase64) return refusal(502, json?.message || "Jupiter couldn't build this trade.", json?.code || "unavailable");
-  if (!checkTrade(json.serializedTxBase64, owner)) return refusal(502, "The trade didn't match what was asked. Nothing was signed.", "mismatch");
+  const wrong = tradeRefusal(json.serializedTxBase64, owner);
+  if (wrong) { console.warn(`perp open refused: ${wrong}`); return { status: 502, body: { error: "The trade didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } }; }
   const q = json.quote ?? {};
   return {
     status: 200,
@@ -162,7 +197,8 @@ export async function close({ fetchImpl = fetch, owner, position }) {
     body: { positionPubkey: position, desiredMint: USDC, entirePosition: true, collateralUsdDelta: "0", sizeUsdDelta: "0", maxSlippageBps: "200" },
   });
   if (!ok || !json?.serializedTxBase64) return refusal(502, json?.message || "Jupiter couldn't close this now.", json?.code || "unavailable");
-  if (!checkTrade(json.serializedTxBase64, owner)) return refusal(502, "The close didn't match what was asked. Nothing was signed.", "mismatch");
+  const wrong = tradeRefusal(json.serializedTxBase64, owner);
+  if (wrong) { console.warn(`perp close refused: ${wrong}`); return { status: 502, body: { error: "The close didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } }; }
   const q = json.quote ?? {};
   return {
     status: 200,

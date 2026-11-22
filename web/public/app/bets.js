@@ -192,8 +192,25 @@ export const SOLANA_PROGRAMS = {
 };
 /// Placing a bet and collecting one: the phone's SolanaPrograms.prediction, unchanged.
 export const PREDICTION = new Set(Object.values(SOLANA_PROGRAMS));
-/// Opening and closing a Jupiter perp: the phone's SolanaPrograms.perps.
-export const PERPS = new Set([SOLANA_PROGRAMS.computeBudget, "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"]);
+const PERPS_PROGRAM = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu";
+const DOVES = "DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e";
+const ED25519 = "Ed25519SigVerify111111111111111111111111111";
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+/// Opening and closing a Jupiter perp, as the server's tradeRefusal holds one (api/_jupiter-perps.mjs):
+/// Jupiter Perps and its oracle, a signature check that names no account, an account made for
+/// the owner, a wrapped-SOL account closed back to the owner, and nothing else. `needs` is the
+/// program that must act for the owner, or the transaction isn't a trade at all.
+export const PERPS = {
+  needs: PERPS_PROGRAM,
+  allows({ program, accounts, data }, owner) {
+    if (program === SOLANA_PROGRAMS.computeBudget || program === PERPS_PROGRAM || program === DOVES) return true;
+    if (program === ED25519) return accounts.length === 0;
+    if (program === SOLANA_PROGRAMS.associatedToken) return data.length <= 1 && (data[0] ?? 0) <= 1 && accounts[0] === owner && accounts[2] === owner;
+    if (program === TOKEN) return data.length === 1 && data[0] === 9 && accounts[1] === owner && accounts[2] === owner;
+    return false;
+  },
+};
 /// Buying and selling a token through Jupiter Ultra: the routers a swap was seen calling
 /// (Metis, DFlow, Jupiter's RFQ) with the token and system programs they use, and nothing
 /// else. The same list the server holds a swap to before handing it over.
@@ -204,7 +221,9 @@ export const SWAPS = new Set([
 ]);
 
 /// The transaction with `key`'s signature in its slot, if it asks for that key's signature and
-/// calls only `allowed` programs. A key never signs what isn't addressed to it.
+/// every instruction is `allowed`: a set of programs, or a rule that reads each instruction
+/// (`allows`) and names the program that must act for the key (`needs`). A key never signs
+/// what isn't addressed to it.
 export function signSolana(base64, key, allowed) {
   const tx = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const [slots, slotBytes] = compactU16(tx, 0);
@@ -220,14 +239,26 @@ export function signSolana(base64, key, allowed) {
   at += 32 * count + 32;
   const [instructions, read] = compactU16(message, at);
   at += read;
+  const rule = allowed instanceof Set ? { allows: (ix) => allowed.has(ix.program) } : allowed;
+  let acts = !rule.needs;
   for (let i = 0; i < instructions; i += 1) {
     const program = keys[message[at]];
-    if (!program || !allowed.has(program)) throw new Refused("This transaction calls a program this kind of trade doesn't use, so nothing was signed.");
     at += 1;
-    for (let part = 0; part < 2; part += 1) { const [length, n] = compactU16(message, at); at += n + length; }
+    const [accountCount, accountBytes] = compactU16(message, at);
+    at += accountBytes;
+    // An account loaded through a lookup table has no key here; a rule that needs one refuses it.
+    const accounts = Array.from(message.subarray(at, at + accountCount), (index) => keys[index] ?? null);
+    at += accountCount;
+    const [length, lengthBytes] = compactU16(message, at);
+    at += lengthBytes;
+    const data = message.subarray(at, at + length);
+    at += length;
+    if (!program || at > message.length || !rule.allows({ program, accounts, data }, key.address)) throw new Refused("This transaction calls a program this kind of trade doesn't use, so nothing was signed.");
+    if (program === rule.needs && accounts.includes(key.address)) acts = true;
   }
   const index = keys.slice(0, required).indexOf(key.address);
   if (index < 0) throw new Refused("This transaction isn't addressed to your account, so nothing was signed.");
+  if (!acts) throw new Refused("This transaction doesn't trade for your account, so nothing was signed.");
   const signature = key.sign(message);
   const out = Uint8Array.from(tx);
   out.set(signature, slotBytes + 64 * index);

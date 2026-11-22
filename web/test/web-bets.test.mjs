@@ -6,6 +6,7 @@ import { hashTypedData, verifyTypedData } from "viem";
 import { PERPS, PREDICTION, Refused, SOLANA_CHAIN, SWAPS, checkAnyChainSend, checkMonSwap, signSolana } from "../public/app/bets.js";
 import { swapTransaction, summarizeSwap } from "../api/swap-quote.mjs";
 import { SWAP_PROGRAMS } from "../api/_solana-tokens.mjs";
+import { tradeRefusal } from "../api/_jupiter-perps.mjs";
 import { deriveSolanaKey, deriveWallet } from "../public/app/keys.js";
 import { compileTransaction } from "../api/_solana-tx.mjs";
 import { ed25519 } from "@noble/curves/ed25519";
@@ -68,8 +69,54 @@ test("a bet transaction is signed only when it's addressed to the account and ca
   assert.throws(() => signSolana(tx("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp", "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re"), solana, PREDICTION), /isn't addressed to your account/);
 });
 
-test("a perp trade is signed only when it calls Jupiter Perps (and compute budget), never a bet's or a swap's programs", () => {
-  assert.ok(signSolana(tx("PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"), solana, PERPS));
+// The shapes Jupiter builds for a perp, with the test wallet as the owner: a request (the owner
+// alone), an instant short (oracle update, signature check, two co-signers), an instant long
+// (the owner's account for the coin made first) and a long on SOL (a wrapped account closed after).
+const P = { perps: "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu", doves: "DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e", ed25519: "Ed25519SigVerify111111111111111111111111111",
+  ata: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", token: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", system: "11111111111111111111111111111111", budget: "ComputeBudget111111111111111111111111111111" };
+const KEEPER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re", SIGNER = "3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp", TEMP = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", MINT = "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH";
+const me = solana.address;
+const k = (pubkey, isSigner = false) => ({ pubkey, isSigner, isWritable: true });
+const build = (instructions) => compileTransaction({ payer: me, blockhash: BLOCKHASH, instructions }).toString("base64");
+const budget = { programId: P.budget, keys: [], data: Uint8Array.from([2, 1, 0, 0, 0]) };
+const trade = { programId: P.perps, keys: [k(KEEPER, true), k(SIGNER, true), k(me, true), k(TEMP)], data: Uint8Array.from([0xa4, 0x7e, 0x44, 0xb6]) };
+const oracle = { programId: P.doves, keys: [k(KEEPER, true), k(MINT)], data: Uint8Array.from([0xcb, 0x3b]) };
+const sigCheck = { programId: P.ed25519, keys: [], data: Uint8Array.from([1, 0, 16, 0]) };
+const makeAccount = (payer = me, wallet = me, data = [1]) => ({ programId: P.ata, keys: [k(payer, true), k(TEMP), k(wallet, wallet === me), k(MINT), k(P.system), k(P.token)], data: Uint8Array.from(data) });
+const closeAccount = (to = me, data = [9]) => ({ programId: P.token, keys: [k(TEMP), k(to), k(me, true)], data: Uint8Array.from(data) });
+const SHAPES = {
+  request: build([budget, { programId: P.perps, keys: [k(me, true), k(TEMP)], data: Uint8Array.from([1]) }]),
+  short: build([budget, sigCheck, oracle, oracle, trade]),
+  long: build([budget, makeAccount(), { programId: P.perps, keys: [k(TEMP)], data: Uint8Array.from([0xe4]) }, trade]),
+  solLong: build([budget, makeAccount(), trade, closeAccount()]),
+};
+const BAD = {
+  "a token transfer": build([budget, trade, { programId: P.token, keys: [k(TEMP), k(KEEPER), k(me, true)], data: Uint8Array.from([3, 1, 0, 0, 0, 0, 0, 0, 0]) }]),
+  "an account closed to someone else": build([budget, trade, closeAccount(KEEPER)]),
+  "an account made for someone else": build([budget, makeAccount(me, KEEPER), trade]),
+  "a nested-account recovery": build([budget, makeAccount(me, me, [2]), trade]),
+  "a SOL transfer": build([budget, trade, { programId: P.system, keys: [k(me, true), k(KEEPER)], data: Uint8Array.from([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) }]),
+  "a swap": build([budget, trade, { programId: "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", keys: [k(me, true)], data: Uint8Array.from([1]) }]),
+  "a signature check that names an account": build([budget, { programId: P.ed25519, keys: [k(MINT)], data: Uint8Array.from([1]) }, trade]),
+  "only an oracle update": build([budget, oracle, { programId: P.perps, keys: [k(KEEPER, true), k(TEMP)], data: Uint8Array.from([1]) }]),
+};
+
+test("a perp trade is signed in every shape Jupiter builds one, by the browser and the server alike", () => {
+  for (const [name, tx] of Object.entries(SHAPES)) {
+    assert.equal(tradeRefusal(tx, me), null, `the server refuses ${name}`);
+    const signed = Buffer.from(signSolana(tx, solana, PERPS), "base64");
+    const slots = signed[0];
+    assert.ok(ed25519.verify(signed.subarray(1, 65), signed.subarray(1 + 64 * slots), solana.publicKey), `${name} isn't signed in the owner's slot`);
+  }
+});
+
+test("a perp trade that would do anything else with the owner's signature is refused by both", () => {
+  for (const [name, tx] of Object.entries(BAD)) {
+    assert.notEqual(tradeRefusal(tx, me), null, `the server signs off on ${name}`);
+    assert.throws(() => signSolana(tx, solana, PERPS), Refused, `the browser signs ${name}`);
+  }
+  // Someone else's trade, and a bet's or a swap's programs.
+  assert.notEqual(tradeRefusal(SHAPES.short, KEEPER), null);
   assert.throws(() => signSolana(tx("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"), solana, PERPS), /program/);
   assert.throws(() => signSolana(tx("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"), solana, PERPS), /program/);
 });
