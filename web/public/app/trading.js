@@ -1,4 +1,4 @@
-import { PERPS, PREDICTION, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
+import { PERPS, PREDICTION, SWAPS, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
 import { deriveSolanaKey } from "./keys.js";
 import { session } from "./session.js";
 
@@ -53,6 +53,32 @@ export function claimBet(position) {
     const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: key.address, position });
     await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
     return claim;
+  });
+}
+
+/// Buys `usd` dollars of a token from the dollars on that side, topped up from the wallet first
+/// when they are short.
+export function buyToken({ mint, symbol, usd, progress = () => {} }) {
+  return withKey(async (key, current) => {
+    const who = key.address;
+    await requireSetUp(who);
+    const short = usd - ((await read("perps", who)).usdc ?? 0);
+    if (short > 0.005) {
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await read("perps", who)).usdc ?? 0) >= usd - 0.005 });
+    }
+    progress(`Buying ${symbol}…`);
+    const order = await postJSON("/api/market-snapshot?view=meme-order", { owner: who, mint, side: "buy", usd, symbol });
+    await postJSON("/api/market-snapshot?view=meme-send", { transaction: signSolana(order.transaction, key, SWAPS), request: order.request });
+    return order;
+  });
+}
+
+/// Sells `fraction` (0 to 1) of what the account holds of a token; the dollars stay on that side.
+export function sellToken({ mint, symbol, fraction }) {
+  return withKey(async (key) => {
+    const order = await postJSON("/api/market-snapshot?view=meme-order", { owner: key.address, mint, side: "sell", fraction, symbol });
+    await postJSON("/api/market-snapshot?view=meme-send", { transaction: signSolana(order.transaction, key, SWAPS), request: order.request });
+    return order;
   });
 }
 

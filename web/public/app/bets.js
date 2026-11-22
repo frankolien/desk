@@ -178,6 +178,14 @@ export const SOLANA_PROGRAMS = {
 export const PREDICTION = new Set(Object.values(SOLANA_PROGRAMS));
 /// Opening and closing a Jupiter perp: the phone's SolanaPrograms.perps.
 export const PERPS = new Set([SOLANA_PROGRAMS.computeBudget, "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"]);
+/// Buying and selling a token through Jupiter Ultra: the routers a swap was seen calling
+/// (Metis, DFlow, Jupiter's RFQ) with the token and system programs they use, and nothing
+/// else. The same list the server holds a swap to before handing it over.
+export const SWAPS = new Set([
+  SOLANA_PROGRAMS.computeBudget, SOLANA_PROGRAMS.associatedToken, SOLANA_PROGRAMS.jupiterSwap,
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", "11111111111111111111111111111111",
+  "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH", "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
+]);
 
 /// The transaction with `key`'s signature in its slot, if it asks for that key's signature and
 /// calls only `allowed` programs. A key never signs what isn't addressed to it.
@@ -198,7 +206,7 @@ export function signSolana(base64, key, allowed) {
   at += read;
   for (let i = 0; i < instructions; i += 1) {
     const program = keys[message[at]];
-    if (!program || !allowed.has(program)) throw new Refused("This transaction calls a program a bet doesn't use, so nothing was signed.");
+    if (!program || !allowed.has(program)) throw new Refused("This transaction calls a program this kind of trade doesn't use, so nothing was signed.");
     at += 1;
     for (let part = 0; part < 2; part += 1) { const [length, n] = compactU16(message, at); at += n + length; }
   }

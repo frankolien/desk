@@ -1,44 +1,16 @@
 import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown } from "../app.js";
 import { isUnlocked, onSession, session } from "../session.js";
+import { balances, refreshBalances } from "../balance.js";
+import { isWatching, toggleWatching } from "../discover.js";
+import { mountPositions } from "../positions.js";
+import { Refused, buyToken, sellToken } from "../trading.js";
 import { allowance, call as chainCall, explorerTx, monBalance, sendCall, tokenBalance, tokenDecimals, waitForReceipt } from "../chain.js";
 
 const STYLE = `<style>
 .tk-tx { display: inline-flex; color: var(--muted); } .tk-tx:hover { color: var(--text); } .tk-tx svg { width: 13px; height: 13px; }
-.tk-back { margin-bottom: 12px; }
-.tk-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
-.tk-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.tk-id .name { display: grid; gap: 2px; }
-.tk-id .name b { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; }
-.tk-id .name b small { font-size: 13px; font-weight: 600; color: var(--muted); }
-.tk-id .addr { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .tk-copy { display: inline-flex; color: var(--muted); border-radius: 6px; padding: 2px; }
 .tk-copy:hover { color: var(--text); background: var(--chip); }
 .tk-copy svg { width: 14px; height: 14px; }
-.tk-stats { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; margin-left: 12px; }
-.tk-stat { display: grid; gap: 2px; }
-.tk-stat span { font-size: 11px; color: var(--muted); font-weight: 600; }
-.tk-stat b { font-family: var(--rounded); font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 700; display: flex; align-items: baseline; gap: 6px; }
-.tk-stat b small { font-size: 12px; font-weight: 700; }
-.tk-star { margin-left: auto; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; color: var(--faint); border: 1px solid var(--line); }
-.tk-star:hover { color: var(--text-2); background: var(--chip); }
-.tk-star[aria-pressed="true"] { color: var(--amber); }
-.tk-star svg { width: 18px; height: 18px; }
-.tk-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
-.tk-main, .tk-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
-.tk-main > .card, .tk-side > .card { min-width: 0; }
-.tk-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.tk-toolbar .row { gap: 8px; }
-.tk-toolbar .chip { height: 26px; padding: 0 10px; }
-.tk-chart { height: clamp(460px, 56vh, 760px); position: relative; }
-body.focus { overflow: hidden; }
-body.focus .tk { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); }
-body.focus .tk-back, body.focus .tk-side, body.focus .tk-main > .card:nth-child(2) { display: none; }
-body.focus .tk-head { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); }
-body.focus .tk-grid { flex: 1; display: flex; align-items: stretch; min-height: 0; gap: 0; }
-body.focus .tk-main { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 0; }
-body.focus .tk-main > .card:first-child { flex: 1; display: flex; flex-direction: column; min-height: 0; border: 0; border-radius: 0; }
-body.focus .tk-chart { flex: 1; height: auto; min-height: 0; }
-body.focus #tk-focus { background: var(--chip-hover); }
 .tk-chart .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .tk-faces { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
 .tk-face { position: absolute; display: inline-flex; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; pointer-events: auto; box-shadow: 0 0 0 2px var(--rise), 0 0 0 3px #000; transition: transform 0.12s var(--ease); }
@@ -48,9 +20,6 @@ body.focus #tk-focus { background: var(--chip-hover); }
 .tk-more { position: absolute; margin: -7px 0 0 -10px; height: 14px; padding: 0 5px; border-radius: 7px; background: var(--chip); color: var(--text-2); font-family: var(--rounded); font-size: 9px; font-weight: 800; line-height: 14px; box-shadow: 0 0 0 1px #000; }
 .tk-tip { position: absolute; z-index: 6; pointer-events: none; padding: 8px 10px; background: #141414; border-color: var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 1.4; white-space: nowrap; }
 .tk-tip small { display: block; font-size: 11px; color: var(--muted); }
-.tk .tabs { overflow-x: auto; scrollbar-width: none; }
-.tk .tabs::-webkit-scrollbar { display: none; }
-.tk .tabs button { white-space: nowrap; }
 .tk-n { margin-left: 5px; font-family: var(--rounded); font-style: normal; font-size: 11px; font-weight: 700; color: var(--faint); font-variant-numeric: tabular-nums; }
 .tk-n:empty { display: none; }
 .tk-tabhead { display: flex; align-items: center; gap: 12px; padding: 10px 16px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -65,11 +34,6 @@ body.focus #tk-focus { background: var(--chip-hover); }
 .tk-share { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .tk-share i { width: 60px; height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; display: block; }
 .tk-share i b { display: block; height: 100%; background: var(--brand); }
-.tk-amt { display: flex; align-items: center; justify-content: center; gap: 2px; margin: 18px 0 6px; }
-.tk-amt span { font-family: var(--rounded); font-size: 30px; font-weight: 700; letter-spacing: -0.03em; color: var(--muted); line-height: 1; }
-.tk-amt input { width: 1.4ch; max-width: 100%; min-width: 0; background: none; border: 0; outline: none; text-align: center; font-family: var(--rounded); font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; padding: 0; -moz-appearance: textfield; }
-.tk-amt input::-webkit-outer-spin-button, .tk-amt input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.tk-est { text-align: center; font-size: 12px; color: var(--muted); min-height: 17px; font-family: var(--rounded); font-variant-numeric: tabular-nums; }
 .tk-note { font-size: 12px; color: var(--amber); text-align: center; margin-top: 10px; line-height: 1.4; }
 .tk-note.fall { color: var(--fall); }
 .tk-note:empty { display: none; }
@@ -85,12 +49,6 @@ body.focus #tk-focus { background: var(--chip-hover); }
 .tk-outcome b { display: block; font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
 .tk-outcome span { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
 @keyframes tk-spin { to { transform: rotate(360deg); } }
-.tk-chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.tk-chips .chip { flex: 1; justify-content: center; }
-.tk-act { display: grid; gap: 10px; }
-.tk-act .row-between { font-size: 12px; }
-.tk-act .row-between b { font-family: var(--rounded); font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12px; }
-.tk-act .bar { margin-top: 5px; }
 .tk-score { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tk-score .n { font-family: var(--rounded); font-variant-numeric: tabular-nums; font-size: 34px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
 .tk-score .n small { font-size: 14px; color: var(--muted); font-weight: 600; margin-left: 3px; letter-spacing: 0; }
@@ -120,16 +78,44 @@ body.focus #tk-focus { background: var(--chip-hover); }
 .tk-risk .line.high i { background: var(--fall); }
 .tk-risk .line.caution i { background: var(--amber); }
 .tk-risk .checked { font-size: 11px; color: var(--faint); margin-top: 4px; }
-.tk-about .row-between { font-size: 13px; }
+.tk-chart > .tv-lightweight-charts { position: absolute !important; left: 0; top: 0; }
+body.focus { overflow: hidden; }
+body.focus .tk { position: fixed; inset: 0; z-index: 40; padding: 8px; background: var(--bg); grid-template-columns: minmax(0, 1fr); }
+body.focus .tk .term-side, body.focus .tk .bpane { display: none; }
+.tk-where { display: inline-flex; align-items: center; gap: 5px; }
+.tk-where .logo { width: 13px; height: 13px; }
+.tk-est { padding: 0 6px; font-size: 12.5px; color: var(--muted); min-height: 18px; font-variant-numeric: tabular-nums; line-height: 1.4; }
+.tk-est:empty { display: none; }
+.tk-note { padding: 0 6px; margin: 0; text-align: left; }
+.tk-pay { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: 13px; color: var(--muted); }
+.tk-card { flex: none; padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.tk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tk-card-head h3 { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-wins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tk-wins button { display: grid; gap: 2px; justify-items: center; height: 46px; align-content: center; border-radius: 6px; border: 1px solid var(--line-strong); font-size: 12px; color: var(--muted); }
+.tk-wins button b { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tk-wins button[aria-selected="true"] { background: var(--chip); border-color: transparent; }
+.tk-act { display: grid; gap: 12px; }
+.tk-vs { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.tk-vs b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tk-vs .bars { display: flex; gap: 4px; height: 6px; }
+.tk-vs .bars i { min-width: 3px; border-radius: 3px; background: var(--rise); }
+.tk-vs .bars i + i { background: var(--fall); }
+.tk-vs .bars.none i { background: var(--chip); }
+.tk-about { display: grid; gap: 8px; font-size: 13px; }
 .tk-about .row-between > span:first-child { color: var(--muted); }
 .tk-about .k { font-size: 12px; }
-@media (max-width: 1100px) { .tk-grid { grid-template-columns: minmax(0, 1fr); } .tk-side { order: 2; } }
-@media (max-width: 720px) { .tk-stats { margin-left: 0; gap: 14px; } .tk-chart { height: clamp(340px, 50vh, 560px); } }
+.tk-morebtn { justify-self: center; height: 24px; padding: 0 10px; margin-bottom: -24px; border-radius: 8px; background: var(--chip); font-size: 12px; font-weight: 700; color: var(--text-2); position: relative; z-index: 1; }
+.tk-morebtn:hover { color: var(--text); background: var(--chip-hover); }
+.tk-card { margin-bottom: 12px; }
+.tk-fold { display: grid; gap: 12px; padding-top: 12px; border-top: 1px dashed var(--line-strong); }
+#tk-table .table th { background: var(--panel); }
+@media (max-width: 900px) { .tk-card { order: 4; } }
 </style>`;
 
 const BARS = ["1m", "5m", "15m", "1H", "4H", "1D"];
 const BAR_SECONDS = { "1m": 60, "5m": 300, "15m": 900, "1H": 3600, "4H": 14400, "1D": 86400 };
-const WINDOWS = [["5m", 5 * 60e3], ["15m", 15 * 60e3], ["1h", 3600e3], ["24h", 86400e3]];
+const WINDOWS = [["5m", 5 * 60e3], ["1h", 3600e3], ["4h", 4 * 3600e3], ["24h", 86400e3]];
 const TABS = [["trades", "Trades"], ["holders", "Holders"], ["traders", "Traders"], ["bundlers", "Bundlers"], ["snipers", "Snipers"], ["insiders", "Insiders"]];
 const EARLY_TABS = ["bundlers", "snipers", "insiders"];
 const EARLY_LABEL = { bundlers: ["Bundles", "bundles"], snipers: ["Snipers", "snipers"], insiders: ["Insiders", "insiders"] };
@@ -197,60 +183,61 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   let quoteTimer = null;
   let facesOn = readFaces();
 
-  el.innerHTML = `${STYLE}<div class="tk">
-    <div class="tk-back"><a class="btn btn-ghost btn-xs" href="/app/markets" data-link>← Markets</a></div>
-    <header class="tk-head" id="tk-head">
-      <div class="tk-id">${skel("44px", 44)}<div class="name">${skel("140px", 18)}${skel("100px", 12)}</div></div>
-      <div class="tk-stats">${skel("90px", 30)}${skel("70px", 30)}${skel("70px", 30)}${skel("70px", 30)}</div>
-    </header>
-    <div class="tk-grid">
-      <div class="tk-main">
-        <div class="card">
-          <div class="tk-toolbar">
-            <div class="seg seg-sm" id="tk-bars">${BARS.map((b) => `<button type="button" data-bar="${b}" aria-selected="${b === "5m"}">${b}</button>`).join("")}</div>
-            <div class="row">
-              <button class="chip" type="button" id="tk-faces-toggle" aria-pressed="${facesOn}">Traders</button>
-              <div class="seg seg-sm seg-line" id="tk-scale"><button type="button" data-scale="price" aria-selected="true">Price</button><button type="button" data-scale="mc" aria-selected="false">MC</button></div>
-              <button class="chip" type="button" id="tk-focus" aria-pressed="false" title="Full screen · F">Full screen</button>
-            </div>
-          </div>
-          <div class="tk-chart" id="tk-chart"><div class="tk-faces" id="tk-faces"></div><div class="card tk-tip" id="tk-tip" hidden></div></div>
+  el.innerHTML = `${STYLE}<div class="term tk">
+    <div class="term-main">
+      <header class="ahead" id="tk-head">
+        <div class="ahead-id">${skel("40px", 40)}<div class="ahead-name">${skel("140px", 16)}${skel("100px", 11)}</div></div>
+        <div class="ahead-stats">${skel("88px", 48)}${skel("88px", 48)}${skel("88px", 48)}${skel("88px", 48)}</div>
+      </header>
+      <section class="pane cpane">
+        <div class="cbar">
+          <span id="tk-bars" style="display:contents">${BARS.map((b) => `<button type="button" data-bar="${b}" aria-selected="${b === "5m"}">${b}</button>`).join("")}</span>
+          <span class="rule"></span>
+          <span id="tk-scale" style="display:contents"><button type="button" data-scale="price" aria-selected="true">Price</button><button type="button" data-scale="mc" aria-selected="false">MCap</button></span>
+          <span class="gap"></span>
+          <button type="button" id="tk-faces-toggle" aria-pressed="${facesOn}" title="Show who traded, on the candles">Traders</button>
+          <button type="button" id="tk-focus" aria-pressed="false" title="Full screen · F">Full screen</button>
         </div>
-        <div class="card">
-          <div class="tabs" style="padding:0 16px" id="tk-tabs">${TABS.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
-          <div class="table-wrap" id="tk-table">${[1, 2, 3, 4, 5].map(() => `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`).join("")}</div>
-        </div>
-      </div>
-      <aside class="tk-side">
-        <div class="card card-pad" id="tk-ticket">
-          <div class="seg" style="display:flex" id="tk-side-seg"><button type="button" data-side="buy" aria-selected="true" style="flex:1">Buy</button><button type="button" data-side="sell" aria-selected="false" style="flex:1">Sell</button></div>
-          <div id="tk-pay" style="display:flex;align-items:center;justify-content:space-between;margin-top:10px" hidden><span class="sub" id="tk-pay-label">Pay with</span><div class="seg seg-sm seg-line"><button type="button" data-pay="AUSD" aria-selected="true">AUSD</button><button type="button" data-pay="MON" aria-selected="false">MON</button></div></div>
-          <div class="tk-amt"><span id="tk-prefix">$</span><input id="tk-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="0" aria-label="Amount"></div>
-          <div class="tk-est" id="tk-est"></div>
-          <div class="sub" style="text-align:center;margin:4px 0 14px" id="tk-ticket-sub">Buy in USD</div>
-          <div class="eyebrow" style="margin-bottom:8px">Quick actions</div>
-          <div class="tk-chips" id="tk-chips"></div>
-          <div class="tk-note" id="tk-note"></div>
-          <button class="btn btn-lg btn-block btn-rise" type="button" id="tk-go" style="margin-top:14px">Buy</button>
-          <div id="tk-progress" hidden></div>
-        </div>
-        <div class="card" id="tk-activity">
-          <div class="card-head"><h3>Market activity</h3><div class="seg seg-sm seg-line" id="tk-win">${WINDOWS.map(([w]) => `<button type="button" data-win="${w}" aria-selected="${w === "1h"}">${w}</button>`).join("")}</div></div>
-          <div class="card-pad tk-act" id="tk-act">${skel()}${skel()}${skel()}</div>
-        </div>
-        <div class="card tk-risk" id="tk-risk">
-          <div class="card-head"><h3>Risk score</h3><span id="tk-risk-chip"></span></div>
-          <div class="card-pad" id="tk-risk-body">${skel("40%", 34)}<div style="height:12px"></div>${skel("80%")}${skel("60%")}</div>
-        </div>
-        <div class="card tk-about" id="tk-about">
-          <div class="card-head"><h3>About</h3></div>
-          <div class="card-pad stack" id="tk-about-body">${skel()}${skel()}</div>
-        </div>
-      </aside>
+        <div class="cbody"><div class="cchart tk-chart" id="tk-chart"><div class="tk-faces" id="tk-faces"></div><div class="card tk-tip" id="tk-tip" hidden></div></div></div>
+      </section>
+      <section class="pane bpane">
+        <div class="bhead" id="tk-tabs">${TABS.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
+        <div class="bbody table-wrap" id="tk-table">${[1, 2, 3, 4].map(() => `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`).join("")}</div>
+      </section>
     </div>
+    <aside class="term-side">
+      <section class="pane tix" id="tk-ticket">
+        <div class="tix-sides" id="tk-side-seg"><button class="rise" type="button" data-side="buy" aria-selected="true">Buy</button><button class="fall" type="button" data-side="sell" aria-selected="false">Sell</button></div>
+        <label class="tix-amount"><span id="tk-prefix">$</span><input id="tk-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="0" aria-label="Amount"><span class="side"><b id="tk-unit"></b></span></label>
+        <div class="tix-quick" id="tk-chips"></div>
+        <div class="tix-line" id="tk-ticket-sub"></div>
+        <div class="tk-pay" id="tk-pay" hidden><span id="tk-pay-label">Pay with</span><div class="seg seg-sm seg-line"><button type="button" data-pay="AUSD" aria-selected="true">AUSD</button><button type="button" data-pay="MON" aria-selected="false">MON</button></div></div>
+        <div class="tk-est" id="tk-est"></div>
+        <div class="tk-note" id="tk-note"></div>
+        <button class="tix-go rise" type="button" id="tk-go">Buy</button>
+        <div id="tk-progress" hidden></div>
+      </section>
+      <section class="pane tk-card" id="tk-activity">
+        <div class="tk-card-head"><h3 id="tk-about-title">About</h3><span id="tk-risk-chip"></span></div>
+        <div class="tk-wins" id="tk-win">${WINDOWS.map(([w]) => `<button type="button" data-win="${w}" aria-selected="${w === "1h"}"><span>${w.toUpperCase()}</span><b data-win-change="${w}">—</b></button>`).join("")}</div>
+        <div class="tk-act" id="tk-act">${skel()}${skel()}${skel()}</div>
+        <div id="tk-more" hidden style="display:grid;gap:12px">
+          <div class="tk-fold tk-risk" id="tk-risk"><div id="tk-risk-body">${skel("40%", 30)}<div style="height:10px"></div>${skel("80%")}</div></div>
+          <div class="tk-fold tk-about" id="tk-about-body">${skel()}${skel()}</div>
+        </div>
+        <button class="tk-morebtn" type="button" id="tk-more-toggle" aria-expanded="false">View more</button>
+      </section>
+      <section data-mine></section>
+    </aside>
   </div>`;
 
   const q = (s) => $(s, el);
+  const paintWinChange = (w, percent) => {
+    const cell = $(`[data-win-change="${w}"]`, el);
+    if (!cell || percent == null) return;
+    cell.textContent = `${percent >= 0 ? "▲" : "▼"} ${Math.abs(percent).toFixed(Math.abs(percent) >= 100 ? 0 : 2)}%`;
+    cell.className = dirClass(percent);
+  };
 
   const [discovery, details] = await Promise.all([
     api(`/api/token-discovery?q=${encodeURIComponent(address)}`, { ttl: 60_000, signal }).catch(() => null),
@@ -261,7 +248,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   const row = (discovery?.tokens ?? []).find((t) => String(t.chainIndex) === String(chainIndex) && String(t.contract ?? "").toLowerCase() === address.toLowerCase()) ?? null;
   const info = details?.priceInfo ?? null;
   if (!row && !info) {
-    el.innerHTML = `${STYLE}<div class="tk"><div class="tk-back"><a class="btn btn-ghost btn-xs" href="/app/markets" data-link>← Markets</a></div><div class="empty">Nothing is known about this token yet.</div></div>`;
+    el.innerHTML = `<div class="empty">Nothing is known about this token yet.</div>`;
     return cleanup;
   }
 
@@ -276,27 +263,43 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   const holdersCount = first(num(info?.holders), num(row?.holders));
   const supply = first(num(info?.circSupply), marketCap != null && price > 0 ? marketCap / price : null);
 
-  const stat = (label, id, value, extra = "") => `<div class="tk-stat"><span>${label}</span><b><span id="${id}">${value}</span>${extra}</b></div>`;
+  const stat = (label, id, value, lead = false) => `<div class="astat${lead ? " lead" : ""}"><span>${label}</span><b id="${id}">${value}</b></div>`;
+  const watchKey = key;
   q("#tk-head").innerHTML = `
-    <div class="tk-id">${logo(row?.logoURL, symbol, 44)}
-      <div class="name"><b>${esc(name)} <small>${esc(symbol)}</small></b><span class="addr">${esc(short(address))} ${copyButton(address)}</span></div>
+    <div class="ahead-id">${logo(row?.logoURL, symbol, 36)}
+      <div class="ahead-name">
+        <b><span>${esc(name)}</span>
+          <button class="ahead-act" type="button" id="tk-star" aria-label="Add to your watchlist" aria-pressed="${isWatching(watchKey)}">${icon("i-star")}</button>
+          <button class="ahead-act" type="button" data-copy="${esc(location.origin + location.pathname)}" aria-label="Copy a link to this page"><svg aria-hidden="true"><use href="#i-link"/></svg></button></b>
+        <small><span>${esc(symbol)}</span>·<span class="tk-where">${logo(nativeLogo(chainIndex), chainName, 16)}${esc(chainName)}${row?.launchpad ? ` · ${esc(row.launchpad)}` : ""}</span>·<span class="mono">${esc(short(address))}</span>${copyButton(address)}</small>
+      </div>
     </div>
-    <div class="tk-stats">
-      ${stat("Price", "tk-price", tokenPrice(price), `<small id="tk-change" class="${dirClass(change)}">${change == null ? "" : fmtPct(change / 100)}</small>`)}
-      ${stat("Mcap", "tk-mcap", fmtUsd(marketCap, { compact: true }))}
+    <div class="ahead-stats">
+      ${stat("Market cap", "tk-mcap", fmtUsd(marketCap, { compact: true }), true)}
+      ${stat("Price", "tk-price", tokenPrice(price))}
+      <div class="astat"><span>24H change</span><b id="tk-change" class="${dirClass(change)}">${change == null ? "—" : fmtPct(change / 100)}</b></div>
+      ${stat("24H Vol.", "tk-vol", fmtUsd(volume, { compact: true }))}
       ${stat("Liquidity", "tk-liq", fmtUsd(liquidity, { compact: true }))}
-      ${stat("24h Volume", "tk-vol", fmtUsd(volume, { compact: true }))}
       ${stat("Holders", "tk-holders", holdersCount > 0 ? fmtCompact(holdersCount) : "—")}
-    </div>
-    <button class="tk-star" type="button" id="tk-star" aria-label="Watch" aria-pressed="${readWatch().includes(key)}">${icon("i-star")}</button>`;
+      ${stat("Top 10 holding", "tk-top10", row?.safety?.topHolders != null ? `${Number(row.safety.topHolders).toFixed(1)}%` : "—")}
+    </div>`;
+  q("#tk-about-title").textContent = `About ${name}`;
+  const MORE_KEY = "desk.web.tokenmore";
+  const setMore = (open) => {
+    q("#tk-more").hidden = !open;
+    q("#tk-more").style.display = open ? "grid" : "none";
+    q("#tk-more-toggle").textContent = open ? "View less" : "View more";
+    q("#tk-more-toggle").setAttribute("aria-expanded", String(open));
+    try { localStorage.setItem(MORE_KEY, open ? "1" : "0"); } catch {}
+  };
+  let moreOpen = false;
+  try { moreOpen = localStorage.getItem(MORE_KEY) === "1"; } catch {}
+  setMore(moreOpen);
+  q("#tk-more-toggle").addEventListener("click", () => setMore(q("#tk-more").hidden));
+  for (const [w, value] of [["5m", info?.priceChange5M], ["1h", info?.priceChange1H], ["4h", info?.priceChange4H], ["24h", first(num(info?.priceChange24H), change)]]) paintWinChange(w, num(value));
 
   q("#tk-star").addEventListener("click", (event) => {
-    const button = event.currentTarget;
-    const on = button.getAttribute("aria-pressed") !== "true";
-    const list = readWatch().filter((k) => k !== key);
-    if (on) list.push(key);
-    writeWatch(list);
-    button.setAttribute("aria-pressed", String(on));
+    event.currentTarget.setAttribute("aria-pressed", String(toggleWatching(watchKey, { symbol, name, logo: row?.logoURL ?? "" })));
   });
 
   el.addEventListener("click", async (event) => {
@@ -304,12 +307,12 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (!button) return;
     try { await navigator.clipboard.writeText(button.dataset.copy); } catch { return; }
     const use = button.querySelector("use");
+    const was = use.getAttribute("href");
     use.setAttribute("href", "#i-check");
-    setTimeout(() => use.setAttribute("href", "#i-copy"), 1200);
+    setTimeout(() => use.setAttribute("href", was), 1200);
   });
 
   q("#tk-about-body").innerHTML = `
-    <div class="row-between"><span>Chain</span><span class="row" style="gap:6px">${logo(nativeLogo(chainIndex), chainName, 16)}${esc(chainName)}</span></div>
     <div class="row-between"><span>Contract</span><span class="row mono k" style="gap:6px">${esc(short(address))} ${copyButton(address)}</span></div>
     ${supply != null ? `<div class="row-between"><span>Supply</span><span class="num k">${fmtAmount(supply, 0)}</span></div>` : ""}
     ${row?.explorerURL && !/\/null$/.test(row.explorerURL) ? `<div class="row-between"><span>Explorer</span><a class="btn btn-ghost btn-xs" href="${esc(row.explorerURL)}" target="_blank" rel="noopener">Explorer ${icon("i-ext")}</a></div>` : ""}`;
@@ -317,17 +320,22 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
 
   let side = query.side === "sell" ? "sell" : "buy";
   let pct = null;
-  $$("[data-side]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.side === side)));
+  const paintSide = () => $$("[data-side]", el).forEach((b) => { b.setAttribute("aria-selected", String(b.dataset.side === side)); b.setAttribute("aria-pressed", String(b.dataset.side === side)); });
+  paintSide();
   const amountInput = q("#tk-amount");
   // On Monad the ticket swaps AUSD or MON for the token through 0x's allowance holder, signed
   // here, and sells for either by approving exactly the typed amount to the holder first. On
   // other chains Relay delivers the token for MON paid on Monad, the app's route; selling there
   // is still the app's.
   const onMonad = String(chainIndex) === "143";
+  // A token on Solana is bought and sold from the account's dollars there, as a perp or a
+  // bet is: one signature from the passkey's key, no gas token to hold.
+  const onSolana = String(chainIndex) === "501";
+  let solHeld = null;
   const AUSD = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
   const GAS_RESERVE = 10n ** 16n;
-  const canBuy = onMonad || row?.buyable !== false;
-  const canSell = onMonad;
+  const canBuy = onMonad || onSolana || row?.buyable !== false;
+  const canSell = onMonad || onSolana;
   let quote = null;
   let quoteAt = 0;
   let quoteError = null;
@@ -341,12 +349,12 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   let payWith = "AUSD";
   let receiveIn = "AUSD";
   let ausd = null;
-  const currency = () => (side === "buy" ? payWith : onMonad ? receiveIn : "MON");
+  const currency = () => (side === "buy" ? payWith : onMonad ? receiveIn : onSolana ? "AUSD" : "MON");
   const inAUSD = () => currency() === "AUSD";
   const fmtSide = (part) => fmtAmount(Number(part.amount), part.symbol === "AUSD" ? 2 : 4);
 
   const kind = () => connectedWallet()?.via ?? null;
-  const canSign = () => kind() === "passkey" || kind() === "browser";
+  const canSign = () => kind() === "passkey" || (!onSolana && kind() === "browser");
   const owner = () => { const a = connectedWallet()?.address; return /^0x[0-9a-fA-F]{40}$/.test(a ?? "") ? a : null; };
   const trim = (text) => text.replace(/\.?0+$/, "");
   const decimalText = (text) => (/^\d+(\.\d+)?$/.test(text) && Number(text) > 0 ? text : null);
@@ -354,7 +362,14 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   const units = (text, d) => { const [w, f = ""] = String(text).split("."); return BigInt((w || "0") + f.slice(0, d).padEnd(d, "0")); };
   const readable = (raw, d) => { const s = raw.toString().padStart(d + 1, "0"); const whole = s.slice(0, s.length - d); const frac = s.slice(s.length - d).replace(/0+$/, ""); return frac ? `${whole}.${frac}` : whole; };
   const fmtMON = (wei) => fmtAmount(Number(wei) / 1e18, 4);
+  /// How much of the holding a sale is for: a quick share, or the typed amount against what is held.
+  const solFraction = () => {
+    if (pct) return pct / 100;
+    const typed = Number(amountInput.value);
+    return typed > 0 && solHeld > 0 ? Math.min(1, typed / solHeld) : null;
+  };
   const sellText = () => {
+    if (onSolana) return solFraction() ? "1" : null;
     if (amountInput.value) return decimalText(trim(Number(amountInput.value).toFixed(Math.min(decimals ?? 18, 8))));
     if (pct && held != null && decimals != null) { const raw = (held * BigInt(pct)) / 100n; return raw > 0n ? readable(raw, decimals) : null; }
     return null;
@@ -366,6 +381,15 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (mark > 0) monPrice = mark;
   };
   const refreshHoldings = async () => {
+    if (onSolana) {
+      const who = connectedWallet()?.solana;
+      if (!who) { solHeld = null; paintTicket(); return; }
+      const out = await api(`/api/market-snapshot?view=meme-holdings&owner=${who}`, { ttl: 2_000, signal }).catch(() => null);
+      if (dead) return;
+      if (out) solHeld = Number(out.tokens?.find((t) => t.contract === address)?.amount ?? 0);
+      paintTicket();
+      return;
+    }
     const user = owner();
     if (!user) { balance = null; held = null; return; }
     const [mon, tokens, d, dollars] = await Promise.all([
@@ -384,6 +408,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     const seq = ++quoteSeq;
     const run = async () => {
       quoteError = null;
+      // The order is the quote there: the estimate comes from the price on screen.
+      if (onSolana) { quote = null; quoting = false; paintEstimate(); return null; }
       const user = owner();
       const buying = side === "buy";
       const usd = Number(amountInput.value);
@@ -415,43 +441,58 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
 
   const paintTicket = () => {
     const buying = side === "buy";
-    q("#tk-prefix").textContent = buying ? "$" : "";
     q("#tk-prefix").hidden = !buying;
+    q("#tk-unit").textContent = buying ? "" : symbol;
+    amountInput.placeholder = "0";
     const signer = canSign();
-    const available = !signer ? "" : inAUSD() ? (ausd != null ? ` · ${fmtAmount(Number(readable(ausd, 6)), 2)} AUSD available` : "") : (balance != null ? ` · ${fmtMON(balance)} MON available` : "");
-    const sub = buying
-      ? `Buy ${symbol} in USD, paid in ${currency()}${available}`
-      : canSell ? `Sell ${symbol} for ${currency()}${held != null && decimals != null && signer ? ` · ${fmtAmount(Number(readable(held, decimals)))} ${symbol} held` : ""}` : `Sell ${symbol} for USD`;
-    q("#tk-ticket-sub").textContent = sub;
+    const have = balances().spendable;
+    let sub = "";
+    if (onSolana) {
+      sub = buying ? (connectedWallet() && have != null ? `<span>Balance</span><b>${fmtUsd(have)}</b>` : "")
+        : (solHeld != null ? `<span>You hold</span><b>${fmtAmount(solHeld)} ${esc(symbol)}</b>` : "");
+    } else if (signer) {
+      sub = buying
+        ? (inAUSD() ? (ausd != null ? `<span>Balance</span><b>${fmtAmount(Number(readable(ausd, 6)), 2)} AUSD</b>` : "") : (balance != null ? `<span>Balance</span><b>${fmtMON(balance)} MON</b>` : ""))
+        : (held != null && decimals != null ? `<span>You hold</span><b>${fmtAmount(Number(readable(held, decimals)))} ${esc(symbol)}</b>` : "");
+    }
+    q("#tk-ticket-sub").innerHTML = sub;
+    q("#tk-ticket-sub").hidden = !sub;
     const pay = q("#tk-pay");
-    pay.hidden = Boolean(trade) || (!onMonad && !buying);
+    pay.hidden = Boolean(trade) || !onMonad || !signer;
     q("#tk-pay-label").textContent = buying ? "Pay with" : "Receive";
     $$("[data-pay]", pay).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.pay === currency())));
     q("#tk-chips").innerHTML = buying
-      ? [25, 50, 100, 250].map((v) => `<button class="chip" type="button" data-usd="${v}">$${v}</button>`).join("")
-      : [25, 50, 75, 100].map((v) => `<button class="chip" type="button" data-pct="${v}" aria-pressed="${pct === v}">${v}%</button>`).join("");
+      ? [10, 25, 50, 100].map((v) => `<button type="button" data-usd="${v}" aria-pressed="${Number(amountInput.value) === v}">$${v}</button>`).join("")
+      : [25, 50, 75, 100].map((v) => `<button type="button" data-pct="${v}" aria-pressed="${pct === v}">${v}%</button>`).join("");
     const go = q("#tk-go");
     const connected = Boolean(connectedWallet());
     const locked = kind() === "passkey" && !isUnlocked();
     const can = buying ? canBuy : canSell;
-    go.className = `btn btn-lg btn-block ${!connected ? "btn-primary" : buying ? "btn-rise" : "btn-fall"}`;
+    const verb = buying ? "Buy" : "Sell";
+    go.className = `tix-go ${!connected || !signer ? (connected ? "plain" : buying ? "rise" : "fall") : buying ? "rise" : "fall"}`;
     go.hidden = Boolean(trade);
     go.disabled = connected && signer && buying && !canBuy;
-    const verb = buying ? "Buy" : "Sell";
-    go.textContent = !connected ? "Connect wallet"
-      : !signer || !can ? (buying && !canBuy ? `Not on ${chainName} yet` : `${verb} ${symbol} in Desk`)
+    go.textContent = !connected ? `Sign in to ${verb.toLowerCase()} ${symbol}`
+      : !signer ? (onSolana ? "Sign in with your passkey to trade" : `${verb} ${symbol} in the app`)
+      : !can ? (buying ? "Buying this one is in the app" : `Sell ${symbol} in the app`)
       : locked ? `Unlock to ${verb.toLowerCase()} ${symbol}`
       : `${verb} ${symbol}`;
     paintEstimate();
     paintProgress();
   };
+  const have = () => (connectedWallet() ? balances().spendable : null);
   const paintEstimate = () => {
     const amount = Number(amountInput.value);
-    amountInput.style.width = `${Math.max(1, amountInput.value.length) + 0.4}ch`;
     const est = q("#tk-est");
     const note = q("#tk-note");
     note.textContent = "";
     const buying = side === "buy";
+    if (onSolana && !buying) {
+      const share = solFraction();
+      est.textContent = share && solHeld > 0 && price > 0 ? `≈ ${fmtUsd(solHeld * share * price)} back in your balance` : share ? `${Math.round(share * 100)}% of your ${symbol}` : "";
+      return;
+    }
+    if (onSolana && buying && have() != null && amount > have() + 0.005) note.textContent = `That's ${fmtUsd(amount - have())} more than your balance.`;
     if (!buying && !amount && pct) {
       est.textContent = quote ? `≈ ${fmtSide(quote.receive)} ${quote.receive.symbol} for ${fmtAmount(Number(quote.pay.amount))} ${symbol} · ${quote.fee}` : quoting ? "Quoting…" : `${pct}% of your ${symbol}`;
       if (quoteError) note.textContent = quoteError;
@@ -494,7 +535,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     const button = event.target.closest("[data-side]");
     if (!button || button.dataset.side === side || trade) return;
     side = button.dataset.side;
-    $$("[data-side]", el).forEach((b) => b.setAttribute("aria-selected", String(b === button)));
+    paintSide();
     amountInput.value = "";
     pct = null;
     quote = null;
@@ -509,9 +550,9 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     requestQuote();
   });
   q("#tk-chips").addEventListener("click", (event) => {
-    const chip = event.target.closest(".chip");
+    const chip = event.target.closest("button");
     if (!chip || trade) return;
-    if (chip.dataset.usd) amountInput.value = chip.dataset.usd;
+    if (chip.dataset.usd) { amountInput.value = chip.dataset.usd; $$("[data-usd]", el).forEach((c) => c.setAttribute("aria-pressed", String(c === chip))); }
     else { pct = Number(chip.dataset.pct); amountInput.value = ""; $$("[data-pct]", el).forEach((c) => c.setAttribute("aria-pressed", String(Number(c.dataset.pct) === pct))); }
     quote = null;
     paintEstimate();
@@ -519,6 +560,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   });
   amountInput.addEventListener("input", () => {
     if (side === "sell" && amountInput.value) { pct = null; $$("[data-pct]", el).forEach((c) => c.setAttribute("aria-pressed", "false")); }
+    $$("[data-usd]", el).forEach((c) => c.setAttribute("aria-pressed", String(Number(c.dataset.usd) === Number(amountInput.value))));
     quote = null;
     paintEstimate();
     requestQuote();
@@ -558,15 +600,44 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     finish("Not done", /reverted/i.test(text) ? "The transaction was rejected on Monad. Only gas was spent." : text || "The transaction could not be sent. Nothing left the wallet.");
   };
 
-  q("#tk-go").addEventListener("click", async () => {
+  /// A Solana token, bought or sold from the browser: trading.js moves the AUSD across first
+  /// when the dollars there are short, and signs only a swap addressed to this account.
+  const tradeOnSolana = async () => {
+    const buying = side === "buy";
+    const usd = Number(amountInput.value);
+    const fraction = buying ? null : solFraction();
+    if (buying ? !(usd > 0) : !fraction) { amountInput.focus(); return; }
+    if (buying && usd < 1) { q("#tk-note").textContent = "The smallest buy is $1."; return; }
+    if (!isUnlocked()) { document.dispatchEvent(new CustomEvent("desk:unlock")); return; }
+    trade = { steps: [{ key: "swap", label: buying ? `Buying ${symbol}…` : `Selling ${symbol}…`, state: "running" }], outcome: null };
+    paintTicket();
+    try {
+      const order = buying
+        ? await buyToken({ mint: address, symbol, usd, progress: (text) => { trade.steps[0].label = text; paintProgress(); } })
+        : await sellToken({ mint: address, symbol, fraction });
+      step("swap", "done");
+      const units = buying && Number.isInteger(row?.decimals) ? Number(order.out) / 10 ** row.decimals : null;
+      finish(buying ? `Bought ${units ? `≈ ${fmtAmount(units, 2)} ${symbol}` : `${fmtUsd(usd)} of ${symbol}`}` : `Sold for ≈ ${fmtUsd(order.outUsd)}`, buying ? `${symbol} is in your account.` : "It's back in your balance.");
+    } catch (error) {
+      finish("Not done", error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.");
+    }
+    setTimeout(() => { refreshBalances(); document.dispatchEvent(new CustomEvent("positions")); }, 4_000);
+  };
+
+  q("#tk-go").addEventListener("click", async (event) => {
     if (trade) return;
-    if (!connectedWallet()) { $("#connect").click(); return; }
+    if (!connectedWallet()) { event.stopPropagation(); document.dispatchEvent(new CustomEvent("desk:unlock")); return; }
+    if (onSolana) {
+      if (kind() !== "passkey") { event.stopPropagation(); $("#connect").click(); return; }
+      await tradeOnSolana();
+      return;
+    }
     const buying = side === "buy";
     const amount = Number(amountInput.value);
     if (!canSign() || (buying ? !canBuy : !canSell)) {
       if (buying && !canBuy) return;
       const what = buying ? (amount > 0 ? `${fmtUsd(amount)} of ${symbol}` : symbol) : (amount > 0 ? `${fmtAmount(amount)} ${symbol}` : pct ? `${pct}% of your ${symbol}` : symbol);
-      handoff({ title: `${buying ? "Buy" : "Sell"} ${symbol} in Desk`, sub: `${buying ? "Buy" : "Sell"} ${what} on ${chainName}. Scan to get Desk.` });
+      handoff({ title: `${buying ? "Buy" : "Sell"} ${symbol} in Desk`, sub: `${buying ? "Buy" : "Sell"} ${what} in the app. Scan to get Desk.` });
       return;
     }
     if (buying ? !(amount > 0) : !sellText()) { amountInput.focus(); return; }
@@ -612,8 +683,11 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     else finish("Not filled", phase === "timeout" ? "Still filling. Check Relay for the latest status." : "Relay could not fill this. Any MON not refunded shows on Relay.");
   });
   paintTicket();
-  refreshMON();
+  if (!onSolana) refreshMON();
   refreshHoldings();
+  const stopPositions = mountPositions(q("[data-mine]"));
+  const onBalances = () => { if (!dead && !trade) paintTicket(); };
+  document.addEventListener("balances", onBalances);
 
   let risk = { status: "loading", data: null };
   api(`/api/token-details?view=risk&chainIndex=${chainIndex}&address=${address}&riskLevel=${encodeURIComponent(row?.riskLevel ?? "")}&communityRecognized=${row?.communityRecognized ?? ""}`, { ttl: 60_000, signal })
@@ -937,6 +1011,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     const tone = (v, warn, bad) => (v == null ? "" : v >= bad ? " fall" : v >= warn ? " amber" : "");
     const launchTone = (v) => (d ? tone(v ?? 0, 0.05, 0.2) : early.status === "loading" || early.status === "indexing" ? " pulse" : "");
     const m = r?.metrics ?? {};
+    // One figure for the ten largest wallets, here and in the header.
+    if (m.topTen != null && q("#tk-top10")) q("#tk-top10").textContent = pct(m.topTen);
     const liquidity = m.liquidity ?? null;
     const cells = [
       ["Top 10", pct(m.topTen), tone(m.topTen, 30, 50), "Held by the ten largest wallets, pool left out"],
@@ -1072,16 +1148,16 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     const sum = (list, side) => list.filter((t) => t.type === side).reduce((s, t) => s + (num(t.volume) ?? 0), 0);
     const uniq = (list, side) => new Set(list.filter((t) => t.type === side).map((t) => t.userAddress)).size;
     const count = (list, side) => list.filter((t) => t.type === side).length;
-    const line = (label, buy, sell, fmt) => {
+    const line = (buy, sell, fmt, [left, right]) => {
       const total = buy + sell;
-      return `<div><div class="row-between"><span class="muted">${label}</span><span class="row" style="gap:10px"><b class="up">${fmt(buy)}</b><b class="down">${fmt(sell)}</b></span></div><div class="bar bar-thin" style="${total ? "" : "background:var(--chip)"}"><i style="width:${total ? (buy / total) * 100 : 0}%"></i></div></div>`;
+      return `<div class="tk-vs"><div class="row-between"><span><b>${fmt(buy)}</b> ${left}</span><span><b>${fmt(sell)}</b> ${right}</span></div><div class="bars${total ? "" : " none"}"><i style="flex:${total ? buy : 1}"></i><i style="flex:${total ? sell : 1}"></i></div></div>`;
     };
-    q("#tk-act").innerHTML = (inWindow.length
-      ? line("Volume", sum(inWindow, "buy"), sum(inWindow, "sell"), (v) => fmtUsd(v, { compact: true }))
-        + line("Traders", uniq(inWindow, "buy"), uniq(inWindow, "sell"), String)
-        + line("Txns", count(inWindow, "buy"), count(inWindow, "sell"), String)
-      : `<div class="empty" style="padding:14px 0 6px">No trades in the last ${win}.</div>`)
-      + `<div class="faint" style="font-size:11px">From the last ${trades.length || 100} trades</div>`;
+    q("#tk-act").innerHTML = inWindow.length
+      ? line(count(inWindow, "buy"), count(inWindow, "sell"), (v) => v.toLocaleString("en-US"), ["buys", "sells"])
+        + line(sum(inWindow, "buy"), sum(inWindow, "sell"), (v) => fmtUsd(v, { compact: true }), ["vol.", "vol."])
+        + line(uniq(inWindow, "buy"), uniq(inWindow, "sell"), (v) => v.toLocaleString("en-US"), ["buyers", "sellers"])
+        + `<div class="faint" style="font-size:11px">From the last ${trades.length} trades</div>`
+      : `<div class="tk-line" style="padding:10px 0">No trades in the last ${win}.</div>`;
   };
 
   const loadEarly = async (attempt = 0) => {
@@ -1153,6 +1229,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     price = tick.price;
     flash(q("#tk-price"), tokenPrice(price), was == null ? 0 : Math.sign(price - was));
     if (tick.change24h != null) { const c = q("#tk-change"); c.textContent = fmtPct(tick.change24h / 100); c.className = dirClass(tick.change24h); }
+    paintWinChange("5m", num(tick.change5m)); paintWinChange("1h", num(tick.change1h)); paintWinChange("24h", num(tick.change24h));
     if (tick.marketCap != null) q("#tk-mcap").textContent = fmtUsd(tick.marketCap, { compact: true });
     if (tick.liquidity != null) q("#tk-liq").textContent = fmtUsd(tick.liquidity, { compact: true });
     if (tick.volume24H != null) q("#tk-vol").textContent = fmtUsd(tick.volume24H, { compact: true });
@@ -1168,7 +1245,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   stopPrices = poll(tickPrices, 2_000);
 
   function cleanup() {
-    clearInterval(agoTimer);
+    try { clearInterval(agoTimer); } catch {}
+    try { stopPositions?.(); document.removeEventListener("balances", onBalances); } catch {}
     countdown?.remove();
     document.removeEventListener("wallet", onWallet);
     if (stopSession) stopSession();
