@@ -2,6 +2,9 @@ import { isFollowing, startFollows, toggleFollow } from "./follows.js";
 import { PasskeyError, RP_ORIGIN, createPasskey, passkeysAvailable, signInWithPasskey } from "./passkey.js";
 import { isUnlocked, lock, onSession, session, unlockWithPRF } from "./session.js";
 import { deriveSolanaKey } from "./keys.js";
+import { startDiscover, showTab } from "./discover.js";
+import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
+import { startBalances } from "./balance.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -352,7 +355,7 @@ function setWallet(next) {
 
 function paintWalletButton() {
   const button = $("#connect");
-  if (!wallet) { button.className = "btn btn-primary"; button.textContent = "Connect wallet"; return; }
+  if (!wallet) { button.className = "btn btn-primary"; button.textContent = "Sign in"; return; }
   const id = knownIdentity(wallet.address);
   const face = id?.avatar
     ? `<span class="logo logo-28"><img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback></span>`
@@ -408,7 +411,7 @@ function startWallet() {
       prf.fill(0);
       // Unlocking the account already on screen stays on the page; a new account lands on its portfolio.
       if (wallet?.address?.toLowerCase() === current.address.toLowerCase()) { setWallet({ ...wallet, via: "passkey", solana, at: Date.now() }); close(); }
-      else adopt(current.address, "passkey", solana);
+      else adopt(current.address, "passkey", solana, { stay: true });
       toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · keys stay in this tab until you lock` });
     } catch (error) {
       if (error instanceof PasskeyError && error.code === "origin") {
@@ -423,10 +426,11 @@ function startWallet() {
   document.addEventListener("click", (event) => { if (!sheet.hidden && !event.target.closest("#connect-sheet, #connect")) close(); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) close(); });
 
-  const adopt = (address, via, solana = null) => {
+  // Signing in with the passkey leaves you on the page you were about to trade on.
+  const adopt = (address, via, solana = null, { stay = false } = {}) => {
     setWallet({ address, via, ...(solana ? { solana } : {}), at: Date.now() });
     close();
-    navigate("/app/portfolio");
+    if (!stay) navigate("/app/portfolio");
   };
 
   sheet.addEventListener("click", async (event) => {
@@ -484,20 +488,25 @@ function startWallet() {
   paintWalletButton();
 }
 
+// `asset` routes are things to trade: the last one opened is where /app lands next time.
 const ROUTES = [
-  { pattern: /^\/app\/?$/, view: "trade", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "trade", params: (m) => ({ market: m[1].toUpperCase() }) },
-  { pattern: /^\/app\/markets\/?$/, view: "markets", section: "markets", params: () => ({}) },
-  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "traders", params: () => ({}) },
-  { pattern: /^\/app\/predict\/?$/, view: "predict", section: "predict", params: () => ({}) },
-  { pattern: /^\/app\/perps\/?$/, view: "perps", section: "perps", params: () => ({}) },
+  { pattern: /^\/app\/?$/, view: "home", section: "trade", params: () => ({}) },
+  { pattern: /^\/app\/markets\/?$/, view: "home", section: "trade", params: () => ({ tab: "tokens" }) },
+  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "trade", params: () => ({}) },
+  { pattern: /^\/app\/predict\/?$/, view: "predict", section: "trade", asset: true, params: () => ({}) },
+  { pattern: /^\/app\/perps\/?$/, view: "perps", section: "trade", params: () => ({}) },
+  { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
-  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "markets", params: (m) => ({ chainIndex: m[1], address: m[2] }) },
+  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
   // trydesk.trade/@frank: the link on a share card's QR. Resolved to the wallet page.
   { pattern: /^\/@([A-Za-z][A-Za-z0-9_]{2,19})\/?$/, view: "tag", section: "portfolio", params: (m) => ({ tag: m[1].toLowerCase() }) },
 ];
 
+const LAST_KEY = "desk.web.last";
+/// The pages built as a trading page (chart, table, ticket), which fill the window.
+const TERMINALS = new Set(["perps"]);
 let unmount = null;
 let mountToken = 0;
 
@@ -512,14 +521,26 @@ async function render() {
   const route = ROUTES.find((r) => r.pattern.test(path));
   if (!route) return navigate("/app", { replace: true });
   const params = { ...route.params(path.match(route.pattern)), query: Object.fromEntries(new URLSearchParams(location.search)) };
+  if (route.view === "home") {
+    if (params.tab) showTab(params.tab);
+    let last = null;
+    try { last = localStorage.getItem(LAST_KEY); } catch {}
+    const known = last && last !== path && ROUTES.some((r) => r.asset && r.pattern.test(last.split("?")[0]));
+    history.replaceState({}, "", known ? last : "/app/perps/BTC");
+    return render();
+  }
+  if (route.asset) { try { localStorage.setItem(LAST_KEY, path + location.search); } catch {} }
   // ?person=0x… opens that trader's drawer over the page, so a trader can be linked to.
   if (/^0x[0-9a-fA-F]{40}$/.test(params.query.person ?? "")) openPerson(params.query.person);
   const token = ++mountToken;
   if (unmount) { try { unmount(); } catch {} unmount = null; }
-  for (const link of $$("#side-nav .side-link")) {
+  for (const link of $$("#top-nav a")) {
     if (link.dataset.section === route.section) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
   const view = $("#view");
+  // A trading page fills the window and scrolls inside its panels; any other page scrolls whole.
+  view.dataset.kind = TERMINALS.has(route.view) ? "terminal" : "page";
+  document.dispatchEvent(new CustomEvent("route", { detail: { path, view: route.view } }));
   view.scrollTop = 0;
   window.scrollTo(0, 0);
   if (route.view === "tag") {
@@ -571,43 +592,13 @@ let headNow = null;
 export const markets = () => marketsNow;
 export const head = () => headNow;
 
-function paintTicker(rows) {
-  const run = $("#ticker-run");
-  const items = rows.map((m) => `<a class="ticker-item" href="/app/trade/${esc(m.name)}" data-link>
-      ${logo(MARKET_LOGOS[m.name], m.name, 16)}<b>${esc(m.name)}</b>
-      <span class="num" data-mark="${esc(m.name)}">${fmtPrice(m.mark, m.priceDecimals)}</span>
-      <small class="num ${dirClass(m.change)}">${fmtPct(m.change)}</small>
-    </a>`).join("");
-  run.innerHTML = items + items;
-  run.style.setProperty("--ticker-duration", `${Math.max(30, Math.round(run.scrollWidth / 2 / 50))}s`);
-}
-
-function startTicker() {
-  let painted = false;
+/// The markets that carry an order book, read for every page that lists or trades them.
+function startMarkets() {
   poll(async () => {
-    try {
-      const out = await api("/api/v1/markets");
-      const rows = out.markets ?? [];
-      const previous = new Map(marketsNow.map((m) => [m.name, m.mark]));
-      marketsNow = rows;
-      headNow = out.head ?? headNow;
-      if (!painted) { paintTicker(rows); painted = true; }
-      else {
-        for (const m of rows) {
-          for (const el of $$(`[data-mark="${m.name}"]`, $("#ticker-run"))) {
-            const was = previous.get(m.name);
-            el.textContent = fmtPrice(m.mark, m.priceDecimals);
-            if (was != null && was !== m.mark) { el.classList.remove("flash-up", "flash-down"); void el.offsetWidth; el.classList.add(m.mark > was ? "flash-up" : "flash-down"); }
-            const change = el.nextElementSibling;
-            if (change) { change.textContent = fmtPct(m.change); change.className = `num ${dirClass(m.change)}`; }
-          }
-        }
-      }
-      $("#ticker-dot").className = "dot";
-      document.dispatchEvent(new CustomEvent("markets", { detail: rows }));
-    } catch {
-      $("#ticker-dot").className = "dot amber";
-    }
+    const out = await api("/api/v1/markets");
+    marketsNow = out.markets ?? [];
+    headNow = out.head ?? headNow;
+    document.dispatchEvent(new CustomEvent("markets", { detail: marketsNow }));
   }, 10_000);
   poll(async () => {
     if (!marketsNow.length) return;
@@ -616,18 +607,44 @@ function startTicker() {
     for (const m of marketsNow) {
       const mark = marks[m.name];
       if (mark == null || mark === m.mark) continue;
-      const was = m.mark;
       m.mark = mark;
       m.change = m.prev > 0 ? (mark - m.prev) / m.prev : m.change;
-      for (const el of $$(`[data-mark="${m.name}"]`, $("#ticker-run"))) {
-        el.textContent = fmtPrice(mark, m.priceDecimals);
-        el.classList.remove("flash-up", "flash-down"); void el.offsetWidth; el.classList.add(mark > was ? "flash-up" : "flash-down");
-        const change = el.nextElementSibling;
-        if (change) { change.textContent = fmtPct(m.change); change.className = `num ${dirClass(m.change)}`; }
-      }
     }
     document.dispatchEvent(new CustomEvent("marks", { detail: { marks, at: out?.at ?? Date.now() } }));
   }, 2_000);
+}
+
+/// The strip along the bottom: the majors' prices and whether prices are arriving.
+function startStatus() {
+  const host = $("#st-prices");
+  const last = {};
+  const money = (n) => `$${fmtPrice(n, n >= 1000 ? 2 : n >= 1 ? 2 : 4)}`;
+  const paint = () => {
+    const rows = perpMarkets();
+    if (!rows.length) return;
+    if (!host.childElementCount) {
+      host.innerHTML = MAJORS.map((symbol) => `<a href="/app/perps/${symbol}" data-link data-st="${symbol}">${logo(MARKET_LOGOS[symbol], symbol, 16)}<b class="num" data-price>—</b><small class="num" data-change></small></a>`).join("");
+    }
+    for (const symbol of MAJORS) {
+      const el = $(`[data-st="${symbol}"]`, host);
+      const now = perpPrice(symbol);
+      if (!el || !now) continue;
+      tick($("[data-price]", el), money(now), last[symbol] ? Math.sign(now - last[symbol]) : 0);
+      last[symbol] = now;
+      const change = perpMarket(symbol)?.change;
+      const small = $("[data-change]", el);
+      const text = change == null ? "" : `${change >= 0 ? "▲" : "▼"} ${Math.abs(change).toFixed(2)}%`;
+      if (small.textContent !== text) { small.textContent = text; small.className = `num ${dirClass(change)}`; }
+    }
+  };
+  onLive(paint);
+  let heard = Date.now();
+  onLive(() => { heard = Date.now(); });
+  setInterval(() => {
+    const quiet = Date.now() - heard > 15_000 || !navigator.onLine;
+    $("#st-dot").className = quiet ? "dot amber" : "dot";
+    $("#st-state").textContent = quiet ? "Reconnecting…" : "Live";
+  }, 3_000);
 }
 
 function startSearch() {
@@ -640,7 +657,7 @@ function startSearch() {
 
   const open = () => { overlay.hidden = false; input.value = ""; body.innerHTML = hint(); rows = []; setTimeout(() => input.focus(), 0); };
   const close = () => { overlay.hidden = true; };
-  const hint = () => `<div class="search-section">Try</div>${["MON", "vitalik.eth", "salmo.nad", "@dwr"].map((q) => `<div class="search-row" data-q="${q}"><span class="logo logo-28"><span>${q[0]}</span></span><div class="name"><b>${q}</b></div></div>`).join("")}`;
+  const hint = () => `<div class="search-section">Try</div>${["BTC", "SOL", "PEPE", "vitalik.eth"].map((q) => `<div class="search-row" data-q="${q}"><span class="logo logo-28"><span>${q[0]}</span></span><div class="name"><b>${q}</b></div></div>`).join("")}`;
 
   $("#search-open").addEventListener("click", open);
   overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
@@ -688,7 +705,9 @@ function startSearch() {
       wantsPerson ? api(`/api/traders?view=lookup&q=${encodeURIComponent(q)}`, { ttl: 60_000 }).catch(() => null) : Promise.resolve(null),
     ]);
     if (mine !== seq) return;
-    const perps = marketsNow.filter((m) => m.name.toLowerCase().startsWith(q.toLowerCase()));
+    const starts = (name) => name.toLowerCase().startsWith(q.toLowerCase());
+    const majors = perpMarkets().filter((m) => starts(m.symbol) || starts(m.name ?? "")).map((m) => ({ name: m.symbol, href: `/app/perps/${m.symbol}`, leverage: 50, price: `$${fmtPrice(perpPrice(m.symbol) ?? m.price, 2)}`, change: m.change / 100 }));
+    const perps = [...majors, ...marketsNow.filter((m) => starts(m.name) && !majors.some((x) => x.name === m.name)).map((m) => ({ name: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, price: `$${fmtPrice(m.mark, m.priceDecimals)}`, change: m.change }))];
     let html = "";
     rows = [];
     if (people?.address) {
@@ -700,16 +719,16 @@ function startSearch() {
       rows.push(1);
     }
     if (perps.length) {
-      html += `<div class="search-section">Perps on Perpl</div>` + perps.map((m) => { rows.push(1); return `<div class="search-row" data-href="/app/trade/${esc(m.name)}">
-        ${logo(MARKET_LOGOS[m.name], m.name, 28)}<div class="name"><b>${esc(m.name)}-PERP</b><span>Up to ${m.maxLeverage}× · AUSD</span></div>
-        <div class="right"><b class="num">${fmtPrice(m.mark, m.priceDecimals)}</b><small class="num ${dirClass(m.change)}">${fmtPct(m.change)}</small></div></div>`; }).join("");
+      html += `<div class="search-section">Perps</div>` + perps.map((m) => { rows.push(1); return `<div class="search-row" data-href="${esc(m.href)}">
+        ${logo(MARKET_LOGOS[m.name], m.name, 28)}<div class="name"><b>${esc(m.name)}</b><span>Long or short, up to ${Math.round(m.leverage)}×</span></div>
+        <div class="right"><b class="num">${m.price}</b><small class="num ${dirClass(m.change)}">${fmtPct(m.change)}</small></div></div>`; }).join("");
     }
     if (tokens.length) {
       html += `<div class="search-section">Tokens</div>` + tokens.slice(0, 12).map((t) => { rows.push(1); return `<div class="search-row" data-href="/app/token/${esc(t.chainIndex)}/${esc(t.contract)}">
-        ${logo(t.logoURL, t.symbol, 28)}<div class="name"><b>${esc(t.symbol)} <span class="muted" style="font-weight:500">${esc(t.name)}</span></b><span>${esc(t.chainName)} · ${esc(short(t.contract))}</span></div>
+        ${logo(t.logoURL, t.symbol, 28)}<div class="name"><b>${esc(t.symbol)} <span class="muted" style="font-weight:500">${esc(t.name)}</span></b><span>${t.marketCap > 0 ? `${fmtUsd(t.marketCap, { compact: true })} market cap` : esc(short(t.contract))}</span></div>
         <div class="right"><b class="num">${fmtUsd(t.price)}</b><small class="num ${dirClass(t.change)}">${fmtPct(t.change == null ? null : t.change / 100)}</small></div></div>`; }).join("");
     }
-    body.innerHTML = html || `<div class="empty">Nothing by that name on any chain.</div>`;
+    body.innerHTML = html || `<div class="empty">Nothing by that name.</div>`;
     selected = 0;
     paintSelection();
   }
@@ -717,7 +736,11 @@ function startSearch() {
 
 startWallet();
 $("#handoff").addEventListener("click", (event) => { if (event.target === $("#handoff") || event.target.closest("[data-close]")) $("#handoff").hidden = true; });
-startTicker();
+startDiscover();
+startLive();
+startMarkets();
+startStatus();
+startBalances();
 startSearch();
 // A trader in a drawer over the current page: who they are, what they hold on Perpl and
 // what they closed. The page underneath does not move; the full page is one tap away.

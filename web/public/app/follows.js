@@ -194,11 +194,11 @@ function paintAlerts() {
   } else if (alertsOn()) {
     status = `<div class="al-card al-on"><b><i class="dot"></i>Alerts are on in this browser</b><span class="sub">The moment a trader you follow opens, adds to, trims or closes a position, you hear about it, with this tab closed too.</span><button class="btn btn-ghost btn-xs" type="button" data-alerts-off>Turn off</button></div>`;
   } else {
-    status = `<div class="al-card"><b>Hear it the moment they trade</b><span class="sub">Opens, adds, trims and closes on Perpl, as notifications from this browser. Nothing else, and nothing once you unfollow.</span><button class="btn btn-primary btn-sm" type="button" data-alerts-on>Turn on alerts</button></div>`;
+    status = `<div class="al-card"><b>Hear it the moment they trade</b><span class="sub">Opens, adds, trims and closes, as notifications from this browser. Nothing else, and nothing once you unfollow.</span><button class="btn btn-primary btn-sm" type="button" data-alerts-on>Turn on alerts</button></div>`;
   }
   const rows = state.follows.length
     ? state.follows.map((row) => `<div class="al-row">${person(row.address, knownIdentity(row.address) ?? (row.name ? { name: row.name } : undefined), { size: 28 })}<button class="btn btn-line btn-xs" type="button" data-unfollow="${esc(row.address)}">Unfollow</button></div>`).join("")
-    : `<div class="sub" style="padding:6px 0 2px">Follow a trader from their profile, the Traders page, or a token's tape.</div>`;
+    : `<div class="sub" style="padding:6px 0 2px">Follow a trader from the Traders tab or a token's trades to see their moves here.</div>`;
   body.innerHTML = `${status}
     <div><div class="al-h">Following · ${state.follows.length}</div>${rows}</div>
     <div><div class="al-h">Latest moves</div><div id="alerts-feed">${feedHTML()}</div></div>
@@ -227,12 +227,12 @@ function feedHTML() {
   if (!feed) return `<div class="sub pulse">Reading…</div>`;
   if (feed.error) return `<div class="sub">The feed could not be read right now.</div>`;
   const perps = (feed.perps ?? []).map((row) => ({
-    time: Number(row.time), wallet: row.wallet, where: "Perpl",
+    time: Number(row.time), wallet: row.wallet, where: "Perp",
     text: `${VERBS[row.kind] ?? row.kind} ${row.market} ${row.side}${row.leverage ? ` ${Number(row.leverage) % 1 ? Number(row.leverage).toFixed(1) : Number(row.leverage)}×` : ""}`,
     amount: row.value != null ? fmtUsd(row.value, { compact: true }) : "",
   }));
   const spot = (feed.events ?? []).map((row) => ({
-    time: Number(row.time), wallet: row.wallet, where: row.chainIndex === "501" ? "Solana" : "Monad",
+    time: Number(row.time), wallet: row.wallet, where: "Token",
     text: `${row.side === "buy" ? "Bought" : "Sold"} ${row.symbol ?? "a token"}`,
     amount: row.value != null ? fmtUsd(row.value, { compact: true }) : "",
   }));
@@ -245,23 +245,18 @@ function feedHTML() {
 
 export function startFollows() {
   paintBell();
-  $("#alerts-open")?.addEventListener("click", () => openAlerts());
-  const overlay = $("#alerts");
-  overlay?.addEventListener("click", (event) => {
-    if (event.target === overlay || event.target.closest("[data-close]")) { closeAlerts(); return; }
+  // The list lives in the markets panel's Following tab, which comes and goes.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#alerts")) return;
     if (event.target.closest("[data-alerts-on]")) { enableAlerts(); return; }
     if (event.target.closest("[data-alerts-off]")) { disableAlerts(); return; }
     if (event.target.closest("[data-alerts-phone]")) {
-      closeAlerts();
       handoff({ title: "Alerts on your iPhone", sub: "Desk pushes the same alerts to your phone and can copy the trades under your rules. Scan to get Desk." });
       return;
     }
     const unfollow = event.target.closest("[data-unfollow]");
-    if (unfollow) { toggleFollow(unfollow.dataset.unfollow); return; }
-    // A trader or a link inside the sheet opens over the page; the sheet leaves first.
-    if (event.target.closest("a.person[data-person]") || event.target.closest("a[data-link]")) closeAlerts();
+    if (unfollow) toggleFollow(unfollow.dataset.unfollow);
   });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && overlay && !overlay.hidden) closeAlerts(); });
   if (!supported()) return;
   navigator.serviceWorker.addEventListener("message", (event) => {
     if (event.data?.type === "navigate" && typeof event.data.url === "string") {

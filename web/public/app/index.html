@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Desk · Trade perps on Monad</title>
+<title>Desk · Trade anything from one balance</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="Perpetuals on Monad, spot on every chain, and the traders behind them. The desk in a browser; every order signs in the app with Face ID.">
+<meta name="description" content="Tokens, perps and Up or Down rounds, paid from one AUSD balance. The same account as the app, signed in with your passkey.">
 <meta name="theme-color" content="#000000">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/brand/apple-touch-icon.png">
@@ -35,44 +35,36 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5M11 6l-6 6 6 6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
   <symbol id="i-predict" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 10l5-5 5 5M7 14l5 5 5-5"/></symbol>
+  <symbol id="i-collapse" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m11 6-6 6 6 6M19 6l-6 6 6 6"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h10"/></symbol>
+  <symbol id="i-star-line" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="m12 3.2 2.7 5.6 6.1.8-4.5 4.3 1.2 6.1L12 17l-5.5 3 1.2-6.1-4.5-4.3 6.1-.8z"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 21h4"/></symbol>
 </svg>
 
-<div class="shell">
-  <aside class="side" aria-label="Sections">
-    <a class="side-logo" href="/app" data-link>
-      <img src="/brand/mark.webp" alt="" width="26" height="26">
-      <b>Desk</b>
-    </a>
-    <nav class="side-nav" id="side-nav">
-      <a class="side-link" href="/app" data-link data-section="trade" data-label="Trade" aria-label="Trade"><svg><use href="#i-trade"/></svg><span>Trade</span></a>
-      <a class="side-link" href="/app/markets" data-link data-section="markets" data-label="Markets" aria-label="Markets"><svg><use href="#i-markets"/></svg><span>Markets</span><span class="tag">NEW</span></a>
-      <a class="side-link" href="/app/perps" data-link data-section="perps" data-label="Perps" aria-label="Perps"><svg><use href="#i-bolt"/></svg><span>Perps</span><span class="tag">NEW</span></a>
-      <a class="side-link" href="/app/predict" data-link data-section="predict" data-label="Up or Down" aria-label="Up or Down"><svg><use href="#i-predict"/></svg><span>Up or Down</span><span class="tag">NEW</span></a>
-      <a class="side-link" href="/app/traders" data-link data-section="traders" data-label="Traders" aria-label="Traders"><svg><use href="#i-traders"/></svg><span>Traders</span></a>
-      <a class="side-link" href="/app/portfolio" data-link data-section="portfolio" data-label="Portfolio" aria-label="Portfolio"><svg><use href="#i-wallet"/></svg><span>Portfolio</span></a>
-    </nav>
-    <div class="side-foot">
-      <a href="https://x.com/trydesk" target="_blank" rel="noopener" aria-label="Desk on X"><svg><use href="#i-x"/></svg></a>
-      <a href="/docs" aria-label="API docs"><svg><use href="#i-docs"/></svg></a>
-      <a href="/" aria-label="About Desk"><svg><use href="#i-ext"/></svg></a>
+<div class="app" id="app">
+  <header class="top">
+    <div class="top-left">
+      <button class="icon-btn disc-open" id="disc-open" type="button" aria-label="Show markets" title="Markets · ["><svg><use href="#i-list"/></svg></button>
+      <a class="brand" href="/app" data-link aria-label="Desk"><img src="/brand/mark.webp" alt="" width="28" height="28"><b>Desk</b></a>
+      <nav class="top-nav" id="top-nav" aria-label="Sections">
+        <a href="/app" data-link data-section="trade">Trade</a>
+        <a href="/app/portfolio" data-link data-section="portfolio">Portfolio</a>
+      </nav>
     </div>
-  </aside>
-
-  <div class="main">
-    <header class="top">
-      <div class="top-search">
-        <button class="search-box" id="search-open" type="button" aria-label="Search tokens and people">
-          <svg><use href="#i-search"/></svg>
-          <span>Search</span>
-          <kbd class="kbd">/</kbd>
-        </button>
-      </div>
-      <div class="top-actions">
-        <button class="icon-btn" id="alerts-open" type="button" aria-label="Following and alerts" title="Following"><svg><use href="#i-bell"/></svg><i class="badge" id="alerts-badge" hidden></i></button>
-        <a class="icon-btn" href="/status" aria-label="Status" title="Status"><svg><use href="#i-more"/></svg></a>
-        <button class="btn btn-primary" id="connect" type="button">Connect wallet</button>
-        <div class="popover" id="connect-sheet" role="dialog" aria-label="Connect a wallet" hidden>
+    <div class="top-search">
+      <button class="search-box" id="search-open" type="button" aria-label="Search tokens, perps and traders">
+        <svg><use href="#i-search"/></svg>
+        <span>Search tokens, perps or traders…</span>
+        <kbd class="kbd">/</kbd>
+      </button>
+    </div>
+    <div class="top-actions">
+      <a class="cash" id="cash" href="/app/portfolio" data-link hidden><b class="num" id="cash-total">—</b><span>AUSD balance</span></a>
+      <button class="btn btn-primary" id="connect" type="button">Sign in</button>
+      <div class="popover" id="connect-sheet" role="dialog" aria-label="Connect a wallet" hidden>
           <h2>Sign in</h2>
           <button class="connect-row" type="button" data-connect="passkey">
             <span class="logo logo-44 sq" style="background:#111"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1M15 10v1M12 10v3h-1"/><path d="M9.5 15.5c1.4 1.1 3.6 1.1 5 0"/></svg></span>
@@ -105,27 +97,35 @@
           <button type="button" data-unlock hidden>Unlock with passkey</button>
           <button type="button" data-disconnect>Disconnect</button>
         </div>
-      </div>
-    </header>
-
-    <div class="ticker" aria-label="Perpl markets">
-      <div class="ticker-live"><i class="dot" id="ticker-dot"></i>LIVE</div>
-      <div class="ticker-track"><div class="ticker-run" id="ticker-run"></div></div>
     </div>
+  </header>
 
+  <div class="work" id="work">
+    <aside class="disc" id="discover" aria-label="Markets"></aside>
     <main class="view" id="view"></main>
   </div>
+
+  <footer class="status" id="status">
+    <div class="st-prices" id="st-prices"></div>
+    <div class="st-right">
+      <span class="st-live"><i class="dot" id="st-dot"></i><span id="st-state">Live</span></span>
+      <a href="/docs">API</a>
+      <a href="/status">Status</a>
+      <a href="https://x.com/trydesk" target="_blank" rel="noopener" aria-label="Desk on X"><svg><use href="#i-x"/></svg></a>
+      <a href="https://testflight.apple.com/join/zjQdZzMX" target="_blank" rel="noopener"><svg width="11" height="13"><use href="#i-apple"/></svg>Get the app</a>
+    </div>
+  </footer>
 </div>
 
 <div class="overlay" id="search" hidden>
   <div class="sheet" role="dialog" aria-label="Search">
     <div class="search-head">
       <svg><use href="#i-search"/></svg>
-      <input id="search-input" type="text" placeholder="Token, contract, .nad, .eth, @handle or address" autocomplete="off" spellcheck="false">
+      <input id="search-input" type="text" placeholder="Token, perp, @tag, name or address" autocomplete="off" spellcheck="false">
       <kbd class="kbd">esc</kbd>
     </div>
     <div class="search-body" id="search-body"></div>
-    <div class="search-foot"><span>↑↓ move</span><span>↵ open</span><span>Tokens on every chain · People by .nad, .eth, Farcaster</span></div>
+    <div class="search-foot"><span>↑↓ move</span><span>↵ open</span><span>Tokens, perps and people</span></div>
   </div>
 </div>
 
@@ -160,16 +160,6 @@
       <button class="btn btn-primary" type="button" id="person-follow">Follow</button>
       <a class="btn btn-ghost" id="person-full" href="/app/portfolio" data-link>Full page</a>
     </div>
-  </div>
-</div>
-
-<div class="overlay drawer" id="alerts" hidden>
-  <div class="sheet sheet-drawer sheet-person" role="dialog" aria-label="Following and alerts">
-    <div class="person-head">
-      <div class="person-title"><b style="font-size:17px">Following</b><div class="sub">The traders you follow, and the alerts that follow them.</div></div>
-      <button class="person-close" type="button" data-close aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
-    </div>
-    <div class="al-body" id="alerts-body"></div>
   </div>
 </div>
 
