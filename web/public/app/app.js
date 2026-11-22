@@ -11,13 +11,20 @@ const cache = new Map();
 const inflight = new Map();
 
 /// GET a same-origin path. `ttl` keeps a good answer that long; a request already on the
-/// wire is shared rather than repeated.
+/// wire is shared rather than repeated. A caller's `signal` stops that caller waiting; the
+/// request itself carries on for whoever else shares it.
 export async function api(path, { ttl = 0, signal } = {}) {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
-  if (inflight.has(path)) return inflight.get(path);
+  const shared = inflight.get(path) ?? request(path);
+  if (!signal) return shared;
+  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  return Promise.race([shared, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }))]);
+}
+
+function request(path) {
   const run = (async () => {
-    const response = await fetch(path, { signal, headers: { accept: "application/json" } });
+    const response = await fetch(path, { headers: { accept: "application/json" } });
     const body = await response.json().catch(() => null);
     if (!response.ok) {
       const error = new Error(body?.detail ?? body?.error ?? `HTTP ${response.status}`);
@@ -29,7 +36,18 @@ export async function api(path, { ttl = 0, signal } = {}) {
     return value;
   })();
   inflight.set(path, run);
-  try { return await run; } finally { inflight.delete(path); }
+  run.catch(() => {}).finally(() => inflight.delete(path));
+  return run;
+}
+
+/// Writes a number into `el` and flashes it green or red when it moved.
+export function tick(el, text, direction = 0) {
+  if (!el || el.textContent === text) return;
+  el.textContent = text;
+  if (!direction) return;
+  el.classList.remove("flash-up", "flash-down");
+  void el.offsetWidth;
+  el.classList.add(direction > 0 ? "flash-up" : "flash-down");
 }
 
 export function poll(tick, ms) {
@@ -518,8 +536,14 @@ async function render() {
   try {
     const module = await import(`/app/views/${route.view}.js`);
     if (token !== mountToken) return;
-    view.innerHTML = "";
-    unmount = (await module.default(view, params)) ?? null;
+    // Each mount gets its own node. A view that finishes mounting after the next one began
+    // paints into a node that has already left the page, and is torn down at once.
+    const host = document.createElement("div");
+    host.className = "view-host";
+    view.replaceChildren(host);
+    const stop = (await module.default(host, params)) ?? null;
+    if (token !== mountToken) { try { stop?.(); } catch {} return; }
+    unmount = stop;
   } catch (error) {
     if (token !== mountToken) return;
     view.innerHTML = `<div class="empty">This page could not load.<br><span class="faint">${esc(error.message)}</span></div>`;
