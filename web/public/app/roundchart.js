@@ -119,10 +119,13 @@ export function createRoundChart(host, { read, format }) {
     // Grid and its numbers: a line about every 40 pixels, so the scale reads all the way down.
     const step = niceStep(hi - lo, Math.max(4, Math.round(plotH / 40)));
     ctx.font = `600 11px ${FONT}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    // A number that would sit under one of the two tags on the scale is left out.
+    const tags = [target, shown].filter((v) => v != null).map(Y);
     for (let v = Math.ceil(lo / step) * step; v < hi; v += step) {
       const y = Math.round(Y(v)) + 0.5;
       ctx.strokeStyle = "rgba(255,255,255,0.045)"; ctx.lineWidth = 1; ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW, y); ctx.stroke();
+      if (tags.some((tag) => Math.abs(tag - y) < 15)) continue;
       ctx.fillStyle = "rgba(255,255,255,0.34)";
       ctx.fillText(step >= 1 ? whole(format(v)) : format(v), plotW + 10, y);
     }
