@@ -131,12 +131,18 @@ export function createRoundChart(host, { read, format }) {
     const clockText = (t, seconds = false) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) }).replace(/\s?[AP]M$/i, "");
     ctx.textBaseline = "middle"; ctx.fillStyle = "rgba(255,255,255,0.34)";
     const minutes = (end - start) / 60, every = minutes > 8 ? 5 : 1;
-    for (let m = 0; m <= minutes; m += every) {
-      const t = start + m * 60, x = X(t);
-      ctx.textAlign = m === 0 ? "left" : m === minutes ? "right" : "center";
-      ctx.fillText(m === 0 ? `Start ${clockText(t)}` : m === minutes ? `Close ${clockText(t)}` : clockText(t), m === 0 ? x + 6 : m === minutes ? x - 6 : x, height - FOOT / 2);
-      if (m === 0) { ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, TOP); ctx.lineTo(Math.round(x) + 0.5, TOP + plotH); ctx.stroke(); ctx.setLineDash([]); }
+    // The start and the close are always named; a minute between them is, where there is room.
+    const narrow = plotW < 460;
+    const startText = narrow ? clockText(start) : `Start ${clockText(start)}`, closeText = narrow ? clockText(end) : `Close ${clockText(end)}`;
+    const startRight = X(start) + 6 + ctx.measureText(startText).width, closeLeft = X(end) - 6 - ctx.measureText(closeText).width;
+    ctx.textAlign = "left"; ctx.fillText(startText, X(start) + 6, height - FOOT / 2);
+    ctx.textAlign = "right"; ctx.fillText(closeText, X(end) - 6, height - FOOT / 2);
+    ctx.textAlign = "center";
+    for (let m = every; m < minutes; m += every) {
+      const text = clockText(start + m * 60), x = X(start + m * 60), half = ctx.measureText(text).width / 2;
+      if (x - half > startRight + 10 && x + half < closeLeft - 10) ctx.fillText(text, x, height - FOOT / 2);
     }
+    { const x = Math.round(X(start)) + 0.5; ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(x, TOP); ctx.lineTo(x, TOP + plotH); ctx.stroke(); ctx.setLineDash([]); }
     ctx.strokeStyle = "rgba(255,255,255,0.08)";
     ctx.beginPath(); ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, height - FOOT); ctx.stroke();
 
