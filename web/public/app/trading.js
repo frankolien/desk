@@ -1,0 +1,59 @@
+import { PERPS, PREDICTION, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
+import { deriveSolanaKey } from "./keys.js";
+import { session } from "./session.js";
+
+// The trades a signed-in browser makes on the side that pays for perps and bets, as the
+// phone makes them. Each one derives the key for that one action and wipes it after; a
+// transaction is signed only if it is addressed to the account and calls nothing but the
+// programs that kind of trade uses.
+
+const read = (view, who) => fetch(`/api/market-snapshot?view=${view}&owner=${who}`, { cache: "no-store" }).then((r) => r.json());
+
+/// The first bet or trade sets the account up, and that one is the phone's.
+async function requireSetUp(who) {
+  const account = await read("bets", who);
+  if (account.balance && !account.balance.fuelled && account.fuel > 0) {
+    throw new Refused("Your first trade sets up your account, so make it in the app. After that, trade here any time.");
+  }
+  return account;
+}
+
+async function withKey(run) {
+  const current = session();
+  if (!current) throw new Refused("Unlock with your passkey first.");
+  const key = deriveSolanaKey(current.prf);
+  try { return await run(key, current); } finally { key.seed.fill(0); }
+}
+
+export function openPerp({ symbol, side, usd, leverage, progress = () => {} }) {
+  return withKey(async (key, current) => {
+    const who = key.address;
+    await requireSetUp(who);
+    const short = usd - ((await read("perps", who)).usdc ?? 0);
+    if (short > 0.005) {
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await read("perps", who)).usdc ?? 0) >= usd - 0.005 });
+    }
+    progress("Opening your trade…");
+    const trade = await postJSON("/api/market-snapshot?view=perp-open", { owner: who, market: symbol, side, usd, leverage });
+    await postJSON("/api/market-snapshot?view=perp-send", { transaction: signSolana(trade.transaction, key, PERPS), action: trade.action });
+    return trade;
+  });
+}
+
+export function closePerp(position) {
+  return withKey(async (key) => {
+    const trade = await postJSON("/api/market-snapshot?view=perp-close", { owner: key.address, position });
+    await postJSON("/api/market-snapshot?view=perp-send", { transaction: signSolana(trade.transaction, key, PERPS), action: trade.action });
+    return trade;
+  });
+}
+
+export function claimBet(position) {
+  return withKey(async (key) => {
+    const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: key.address, position });
+    await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
+    return claim;
+  });
+}
+
+export { Refused };
