@@ -355,14 +355,16 @@ export async function handleBoard(req, res, { fetchImpl = fetch, store = redisSt
       const ask_ = { category: String(req.query.category ?? "all"), sport: req.query.sport ? String(req.query.sport) : null, league: req.query.league ? String(req.query.league) : null,
         kind: ["games", "props"].includes(req.query.kind) ? req.query.kind : null, live: flag(req.query.live), start: Number(req.query.start) || 0 };
       const key = `swr:board:1:${ask_.category}:${ask_.sport ?? ""}:${ask_.league ?? ""}:${ask_.kind ?? ""}:${ask_.live ? 1 : 0}:${ask_.start}`.slice(0, 180);
-      const { value, stale } = await lastGood(store, key, { freshMs: ask_.live ? 6_000 : 12_000, keepS: 3_600 }, () => list({ fetchImpl, ...ask_ }));
+      // Kept under a minute: a list nobody has looked at for a while is read again rather
+      // than shown as it was. On 22 Nov 2026 a live match came up twenty minutes behind.
+      const { value, stale } = await lastGood(store, key, { freshMs: ask_.live ? 6_000 : 12_000, keepS: 45 }, () => list({ fetchImpl, ...ask_ }));
       res.setHeader("Cache-Control", "public, s-maxage=4, stale-while-revalidate=20");
       return res.status(200).json({ observedAt: Date.now(), stale, ...value });
     }
     if (view === "board-event") {
       const id = String(req.query.id ?? "");
       if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ error: "An event is required." });
-      const { value, stale } = await lastGood(store, `swr:board-event:1:${id}`, { freshMs: 3_000, keepS: 600 }, () => detail({ fetchImpl, id }));
+      const { value, stale } = await lastGood(store, `swr:board-event:1:${id}`, { freshMs: 3_000, keepS: 20 }, () => detail({ fetchImpl, id }));
       if (!value) return res.status(404).json({ error: "That market isn't open." });
       res.setHeader("Cache-Control", "public, s-maxage=2, stale-while-revalidate=10");
       return res.status(200).json({ observedAt: Date.now(), stale, event: value });
