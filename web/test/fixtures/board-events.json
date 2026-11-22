@@ -1,0 +1,2555 @@
+{
+ "match": {
+  "eventId": "POLY-1346996",
+  "isActive": true,
+  "isLive": true,
+  "category": "sports",
+  "subcategory": "lal",
+  "tags": [
+   "sports",
+   "games",
+   "soccer",
+   "la-liga",
+   "lal"
+  ],
+  "metadata": {
+   "slug": "lal-bar-vil-2026-11-22",
+   "title": "FC Barcelona vs. Villarreal CF",
+   "isLive": false,
+   "league": "La Liga 2025",
+   "series": "polymarket",
+   "eventId": "POLY-1346996",
+   "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/league-lal.png",
+   "subtitle": "",
+   "closeTime": "2026-11-22T13:00:00Z"
+  },
+  "volumeUsd": "1491606000000",
+  "volume24hr": "1458617000000",
+  "beginAt": "1795352400",
+  "closeCondition": "This market will close and expire after a winner is declared.",
+  "rulesPdf": "",
+  "markets": [
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-7196129",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Goalscorer: Raphinha",
+    "openTime": 1795179754,
+    "closeTime": 1795352400,
+    "isTeamMarket": false,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 1000000,
+     "volume": 20101
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "140805179261",
+     "842334271681"
+    ],
+    "conditionId": "0x0ba6a3a45a3a2f1883c0ba0d15e3eecc09e0b483e1a5eab605787d28934a0c7c",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": "soccer_anytime_goalscorer",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898364-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 840000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 678
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "839921077760",
+     "110397656185"
+    ],
+    "conditionId": "0x001eea237734a60942c2d0dc06f0737c1f62de2cc41e3e1facfefb19e98ef4e6",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL +5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898365-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 589000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 0
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "141787492672",
+     "112306871250"
+    ],
+    "conditionId": "0x932ba3bbde419d6ad58040b8d4f64c1bb3e5046097a0e79ca36773911842306e",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL -5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898365-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 411000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 0
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "141787492672",
+     "112306871250"
+    ],
+    "conditionId": "0x932ba3bbde419d6ad58040b8d4f64c1bb3e5046097a0e79ca36773911842306e",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR +5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898366-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 999000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 11059
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "849668879531",
+     "387337299722"
+    ],
+    "conditionId": "0xacb2ddf1ba064e7a332af2d24bc31f3c00d9260b404b58d1a8c38e11156d4606",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 0.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "0.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898366-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 11059
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "849668879531",
+     "387337299722"
+    ],
+    "conditionId": "0xacb2ddf1ba064e7a332af2d24bc31f3c00d9260b404b58d1a8c38e11156d4606",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 0.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "0.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898367-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 999000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 1130
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "224101345764",
+     "303223518903"
+    ],
+    "conditionId": "0xf81ced8c417d4d2aa2c23365b687db2263a7374f8a12c2f7a39520469edb671c",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6895883",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794207612,
+    "closeTime": 1795352400,
+    "isTeamMarket": false,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 500000,
+     "sellYesPriceUsd": 490000,
+     "sellNoPriceUsd": 500000,
+     "buyNoPriceUsd": 510000,
+     "volume": 1019243
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "110483853904",
+     "242451929947"
+    ],
+    "conditionId": "0x0a798d7c48acab019ab858160fbdef87b672f733689079e4316ecd84eec3280c",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": "moneyline",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898356-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 710000,
+     "sellYesPriceUsd": 700000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 89604
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "441181969528",
+     "874089084305"
+    ],
+    "conditionId": "0xb0a6bf87ea4a1115e359dd9d76e7667cebf13066551e5c23032782892c5445f4",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL +1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898357-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 873000,
+     "sellYesPriceUsd": 870000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 208864
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "998584090135",
+     "356825885185"
+    ],
+    "conditionId": "0x4a28598a06191f8103bc63fdfa9be7876be2ec3e952f23a770c3bbf0aef36188",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR +1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898358-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 860000,
+     "sellYesPriceUsd": 850000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 47163
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "698340548614",
+     "893909851918"
+    ],
+    "conditionId": "0x89c6781a77f646a81b1676f2a0804ca7cae75f1f5fa5d59ec4537b980ee5204e",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL +2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898359-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 965000,
+     "sellYesPriceUsd": 961000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 18472
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "112287444079",
+     "825340544432"
+    ],
+    "conditionId": "0x1265f7ebd95ebdfe3584e201d360a8d6db4c3acf8aa51d5859c07721f0e7fa86",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR +2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898360-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 940000,
+     "sellYesPriceUsd": 930000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 5018
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "397714815139",
+     "362483789818"
+    ],
+    "conditionId": "0xbf0fc60bf0bd21bf828aca03ddcd8aa3801ef9aece14b75a861bd29e7014584b",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL +3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6895884",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Draw",
+    "openTime": 1794207612,
+    "closeTime": 1795352400,
+    "isTeamMarket": false,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 200000,
+     "sellYesPriceUsd": 190000,
+     "sellNoPriceUsd": 800000,
+     "buyNoPriceUsd": 810000,
+     "volume": 162699
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "999060964294",
+     "840678430079"
+    ],
+    "conditionId": "0x0151c0a9ccd5b19670a37f94e6c515f49ef8fbd4ec10954343b9ebe2e1194998",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": "moneyline",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6895885",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794207612,
+    "closeTime": 1795352400,
+    "isTeamMarket": false,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 320000,
+     "sellYesPriceUsd": 310000,
+     "sellNoPriceUsd": 680000,
+     "buyNoPriceUsd": 690000,
+     "volume": 309664
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "412358052804",
+     "427868227834"
+    ],
+    "conditionId": "0x62825c8d55a118056c7ad63eb82a8440214cc4f1a37048dc1a33b90f1218b43b",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": "moneyline",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898356-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 300000,
+     "sellYesPriceUsd": 290000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 89604
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "441181969528",
+     "874089084305"
+    ],
+    "conditionId": "0xb0a6bf87ea4a1115e359dd9d76e7667cebf13066551e5c23032782892c5445f4",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR -1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898358-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 150000,
+     "sellYesPriceUsd": 140000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 47163
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "698340548614",
+     "893909851918"
+    ],
+    "conditionId": "0x89c6781a77f646a81b1676f2a0804ca7cae75f1f5fa5d59ec4537b980ee5204e",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR -2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898359-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 39000,
+     "sellYesPriceUsd": 35000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 18472
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "112287444079",
+     "825340544432"
+    ],
+    "conditionId": "0x1265f7ebd95ebdfe3584e201d360a8d6db4c3acf8aa51d5859c07721f0e7fa86",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL -2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898361-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 15000,
+     "sellYesPriceUsd": 2000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 188
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "820228194455",
+     "976490944931"
+    ],
+    "conditionId": "0x7b23bce375397c883a388613074dbff6497cc184e9a44f756a1b596254f5545f",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL -3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898363-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 465000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 0
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "780469834898",
+     "159966625523"
+    ],
+    "conditionId": "0x594ccac230ac500c369c720f8a3a59806da0c711585de3969d584b4bf4eb7525",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL -4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898363-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000000,
+     "sellYesPriceUsd": 535000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 0
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "780469834898",
+     "159966625523"
+    ],
+    "conditionId": "0x594ccac230ac500c369c720f8a3a59806da0c711585de3969d584b4bf4eb7525",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR +4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898369-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 940000,
+     "sellYesPriceUsd": 920000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 3516
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "864004056800",
+     "220650075998"
+    ],
+    "conditionId": "0x619d6296d290bebd045cbf03bf0aa235184285c4611f088ee5b76b0e41ee7f5f",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898369-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 80000,
+     "sellYesPriceUsd": 60000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 3516
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "864004056800",
+     "220650075998"
+    ],
+    "conditionId": "0x619d6296d290bebd045cbf03bf0aa235184285c4611f088ee5b76b0e41ee7f5f",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898370-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 830000,
+     "sellYesPriceUsd": 820000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 62446
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "309095580327",
+     "851467087521"
+    ],
+    "conditionId": "0x36d7100b66fabae6831ffc31c51a815770ab8ba46baa571d46a855d2fefbf628",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898374-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 880000,
+     "sellYesPriceUsd": 864000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 3044
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "384081609850",
+     "543704992799"
+    ],
+    "conditionId": "0x9ee746a2cd2865f3e17dcf5a2839b34d8be2416b85887751f25e3dd8af8e0a83",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 8.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "8.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898374-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 136000,
+     "sellYesPriceUsd": 120000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 3044
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "384081609850",
+     "543704992799"
+    ],
+    "conditionId": "0x9ee746a2cd2865f3e17dcf5a2839b34d8be2416b85887751f25e3dd8af8e0a83",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 8.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "8.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898368-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 18000,
+     "sellYesPriceUsd": 7000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 21182
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "108805960369",
+     "841030018192"
+    ],
+    "conditionId": "0x04eedd3680dfa6c8882754757370911a5f04fe43252accd4f360979df4a4e343",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898357-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 130000,
+     "sellYesPriceUsd": 127000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 208864
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "998584090135",
+     "356825885185"
+    ],
+    "conditionId": "0x4a28598a06191f8103bc63fdfa9be7876be2ec3e952f23a770c3bbf0aef36188",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL -1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898360-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 70000,
+     "sellYesPriceUsd": 60000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 5018
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "397714815139",
+     "362483789818"
+    ],
+    "conditionId": "0xbf0fc60bf0bd21bf828aca03ddcd8aa3801ef9aece14b75a861bd29e7014584b",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR -3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898361-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 998000,
+     "sellYesPriceUsd": 985000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 188
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "Villarreal CF",
+     "FC Barcelona"
+    ],
+    "clobTokenIds": [
+     "820228194455",
+     "976490944931"
+    ],
+    "conditionId": "0x7b23bce375397c883a388613074dbff6497cc184e9a44f756a1b596254f5545f",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR +3.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-3.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898362-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211301,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 80000,
+     "sellYesPriceUsd": 10000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 28
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "682069483314",
+     "732339298355"
+    ],
+    "conditionId": "0x8fd7102941e206291eee9acf5445f675333e26b6667187eed6a685ee8f8f3406",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR -4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898362-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Villarreal CF",
+    "openTime": 1794211301,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 990000,
+     "sellYesPriceUsd": 920000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 28
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Villarreal CF",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/Villarreal CF-9abb0147d5.png",
+     "color": "#cdbb47",
+     "abbreviation": "vil"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "682069483314",
+     "732339298355"
+    ],
+    "conditionId": "0x8fd7102941e206291eee9acf5445f675333e26b6667187eed6a685ee8f8f3406",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "VIL +4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898364-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "FC Barcelona",
+    "openTime": 1794211300,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 160000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 678
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "FC Barcelona",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/FC Barcelona-14a786f332.png",
+     "color": "#144E8C",
+     "abbreviation": "bar"
+    },
+    "outcomes": [
+     "FC Barcelona",
+     "Villarreal CF"
+    ],
+    "clobTokenIds": [
+     "839921077760",
+     "110397656185"
+    ],
+    "conditionId": "0x001eea237734a60942c2d0dc06f0737c1f62de2cc41e3e1facfefb19e98ef4e6",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "BAR -5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "spreads",
+    "sportsLine": "-5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898367-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 1000,
+     "sellYesPriceUsd": 0,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 1130
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "224101345764",
+     "303223518903"
+    ],
+    "conditionId": "0xf81ced8c417d4d2aa2c23365b687db2263a7374f8a12c2f7a39520469edb671c",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 1.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "1.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898368-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 993000,
+     "sellYesPriceUsd": 982000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 21182
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "108805960369",
+     "841030018192"
+    ],
+    "conditionId": "0x04eedd3680dfa6c8882754757370911a5f04fe43252accd4f360979df4a4e343",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 2.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "2.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898370-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 180000,
+     "sellYesPriceUsd": 170000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 62446
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "309095580327",
+     "851467087521"
+    ],
+    "conditionId": "0x36d7100b66fabae6831ffc31c51a815770ab8ba46baa571d46a855d2fefbf628",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 4.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "4.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898371-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 620000,
+     "sellYesPriceUsd": 600000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 2883
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "540151665588",
+     "159830280749"
+    ],
+    "conditionId": "0x759faba33265ca1543abeb879ab4dafa5cf563e95d00e77c9a156390d4b905f5",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898371-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 400000,
+     "sellYesPriceUsd": 380000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 2883
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "540151665588",
+     "159830280749"
+    ],
+    "conditionId": "0x759faba33265ca1543abeb879ab4dafa5cf563e95d00e77c9a156390d4b905f5",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 5.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "5.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898372-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 420000,
+     "sellYesPriceUsd": 400000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 1445
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "547346966264",
+     "473043503415"
+    ],
+    "conditionId": "0x0facfa649d9ba300c1d5a6361e608e59abb1999acd512cada3ee5952a6d9e309",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 6.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "6.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898372-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211263,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 600000,
+     "sellYesPriceUsd": 580000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 1445
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "547346966264",
+     "473043503415"
+    ],
+    "conditionId": "0x0facfa649d9ba300c1d5a6361e608e59abb1999acd512cada3ee5952a6d9e309",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 6.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "6.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898373-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Over",
+    "openTime": 1794211301,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 250000,
+     "sellYesPriceUsd": 230000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 958
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "760865904402",
+     "112030521257"
+    ],
+    "conditionId": "0xf52234c65933577ab38ccf77c2537826b826ec19d4c1ba6ccc26caf4e1540db5",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "O 7.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "7.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6898373-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Under",
+    "openTime": 1794211301,
+    "closeTime": 1795352400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming La Liga game between FC Barcelona and Villarreal CF, originally scheduled for Sunday, November 22, 2026 ",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 770000,
+     "sellYesPriceUsd": 750000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 958
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Over",
+     "Under"
+    ],
+    "clobTokenIds": [
+     "760865904402",
+     "112030521257"
+    ],
+    "conditionId": "0xf52234c65933577ab38ccf77c2537826b826ec19d4c1ba6ccc26caf4e1540db5",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "U 7.5",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "totals",
+    "sportsLine": "7.5",
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   }
+  ],
+  "sportsMarketGroups": []
+ },
+ "nfl": {
+  "eventId": "POLY-1301066",
+  "isActive": true,
+  "isLive": false,
+  "category": "sports",
+  "subcategory": "nfl",
+  "tags": [
+   "sports",
+   "nfl",
+   "games"
+  ],
+  "metadata": {
+   "slug": "nfl-bal-car-2026-11-22",
+   "title": "Ravens vs. Panthers",
+   "isLive": false,
+   "league": "NFL 2026",
+   "series": "polymarket",
+   "eventId": "POLY-1301066",
+   "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/nfl.png",
+   "subtitle": "",
+   "closeTime": "2026-11-22T18:00:00Z"
+  },
+  "volumeUsd": "359831000000",
+  "volume24hr": "432379000000",
+  "beginAt": "1795370400",
+  "closeCondition": "This market will close and expire after a winner is declared.",
+  "rulesPdf": "",
+  "markets": [
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6577544-0",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Ravens",
+    "openTime": 1793624450,
+    "closeTime": 1795370400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming NFL football game between Ravens and Panthers, originally scheduled for Sunday, November 22, 2026 at 1:0",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 430000,
+     "sellYesPriceUsd": 420000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 309887
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Baltimore Ravens",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/NFL+Team+Logos/BAL.png",
+     "color": "#4040A0",
+     "abbreviation": "bal"
+    },
+    "outcomes": [
+     "Ravens",
+     "Panthers"
+    ],
+    "clobTokenIds": [
+     "499780355114",
+     "161529751158"
+    ],
+    "conditionId": "0x6e610e1d2341e2bb60db4c80177840196357a66d124ac458453bb5b3966d1d38",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Ravens",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "moneyline",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-6577544-1",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Panthers",
+    "openTime": 1793624450,
+    "closeTime": 1795370400,
+    "isTeamMarket": true,
+    "rulesPrimary": "In the upcoming NFL football game between Ravens and Panthers, originally scheduled for Sunday, November 22, 2026 at 1:0",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 580000,
+     "sellYesPriceUsd": 570000,
+     "sellNoPriceUsd": 0,
+     "buyNoPriceUsd": 0,
+     "volume": 309887
+    },
+    "imageUrl": null,
+    "team": {
+     "name": "Carolina Panthers",
+     "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/NFL+Team+Logos/CAR.png",
+     "color": "#0080C0",
+     "abbreviation": "car"
+    },
+    "outcomes": [
+     "Ravens",
+     "Panthers"
+    ],
+    "clobTokenIds": [
+     "499780355114",
+     "161529751158"
+    ],
+    "conditionId": "0x6e610e1d2341e2bb60db4c80177840196357a66d124ac458453bb5b3966d1d38",
+    "comboStatus": "enabled",
+    "marketOptions": [
+     {
+      "label": "Panthers",
+      "buyYes": true
+     }
+    ],
+    "sportsMarketType": "moneyline",
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   }
+  ],
+  "sportsMarketGroups": []
+ },
+ "question": {
+  "eventId": "POLY-659671",
+  "isActive": true,
+  "isLive": false,
+  "category": "sports",
+  "subcategory": "ucl",
+  "tags": [
+   "props",
+   "ucl",
+   "sports",
+   "champions-league",
+   "soccer",
+   "ucl-matchday"
+  ],
+  "metadata": {
+   "slug": "uefa-champions-league-2027-champion-20260701202025549",
+   "title": "UEFA Champions League: 2027 Champion",
+   "isLive": false,
+   "series": "polymarket",
+   "eventId": "POLY-659671",
+   "imageUrl": "https://polymarket-upload.s3.us-east-2.amazonaws.com/uefa-champions-league-2025-26-which-teams-qualify-StbSIjaEx2St.png",
+   "subtitle": "",
+   "closeTime": "2027-05-30T23:59:00Z"
+  },
+  "volumeUsd": "77921162000000",
+  "volume24hr": "561051000000",
+  "beginAt": null,
+  "closeCondition": "This market will close and expire after a winner is declared.",
+  "rulesPdf": "",
+  "markets": [
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772176",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Barcelona",
+    "openTime": 1783019044,
+    "closeTime": 1811721540,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 230000,
+     "sellYesPriceUsd": 220000,
+     "sellNoPriceUsd": 770000,
+     "buyNoPriceUsd": 780000,
+     "volume": 2008301
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "105424657244",
+     "349453583996"
+    ],
+    "conditionId": "0xa23467e95abf6544819a9dcb90b7719846aacf300b991ea07204e1f1649097cb",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772166",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Paris Saint-Germain",
+    "openTime": 1783018982,
+    "closeTime": 1811721540,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 190000,
+     "sellYesPriceUsd": 180000,
+     "sellNoPriceUsd": 810000,
+     "buyNoPriceUsd": 820000,
+     "volume": 2038811
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "422173229410",
+     "578823034947"
+    ],
+    "conditionId": "0x282ce6c97ce923e33bbe05eaa72d64d1fa9179e72f7a6de7cc30840106d5fb39",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772177",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Real Madrid",
+    "openTime": 1783019057,
+    "closeTime": 1811721540,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 140000,
+     "sellYesPriceUsd": 130000,
+     "sellNoPriceUsd": 860000,
+     "buyNoPriceUsd": 870000,
+     "volume": 1379192
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "732617539876",
+     "496049898838"
+    ],
+    "conditionId": "0x3f67a0bbef53b112984c3fe112b98ade275b2f7aa7e3c44e7bc61ff0ed55d899",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772168",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Arsenal",
+    "openTime": 1783018996,
+    "closeTime": 1813463940,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 140000,
+     "sellYesPriceUsd": 130000,
+     "sellNoPriceUsd": 860000,
+     "buyNoPriceUsd": 870000,
+     "volume": 957165
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "439014057859",
+     "840228319487"
+    ],
+    "conditionId": "0x73463cf40eb2c83e845becbf16ad35e0a8a07863194bc76fd3af9a9d630b387f",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772181",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Bayern Munich",
+    "openTime": 1783019077,
+    "closeTime": 1813463940,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 130000,
+     "sellYesPriceUsd": 120000,
+     "sellNoPriceUsd": 870000,
+     "buyNoPriceUsd": 880000,
+     "volume": 775716
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "366476821210",
+     "669283369959"
+    ],
+    "conditionId": "0xd9121fe8396b86e4a35fcc812f1ff2699ecf4ccfad909dfba7b269f413d7ee84",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772169",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Manchester City",
+    "openTime": 1783019011,
+    "closeTime": 1813463940,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 60000,
+     "sellYesPriceUsd": 50000,
+     "sellNoPriceUsd": 940000,
+     "buyNoPriceUsd": 950000,
+     "volume": 1047994
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "428557353193",
+     "752014524748"
+    ],
+    "conditionId": "0xd961e85c58d27699749eaa069e629519e2f4af701a7c2a02a486dca77e101fdc",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772171",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Liverpool",
+    "openTime": 1783019018,
+    "closeTime": 1813463940,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 38000,
+     "sellYesPriceUsd": 36000,
+     "sellNoPriceUsd": 962000,
+     "buyNoPriceUsd": 964000,
+     "volume": 761350
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "819368125531",
+     "104558363662"
+    ],
+    "conditionId": "0x67a633090f9ce7993fe2e310a591444f5a9e1ba74f60b9674ecaf7c42a0c7905",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   },
+   {
+    "provider": "polymarket",
+    "marketId": "POLY-2772179",
+    "status": "open",
+    "result": null,
+    "marketResultPubkey": null,
+    "title": "Atl\u00e9tico Madrid",
+    "openTime": 1783019071,
+    "closeTime": 1811721540,
+    "isTeamMarket": false,
+    "rulesPrimary": "This market will resolve according to the team that wins the 2026-27 UEFA Champions League Championship.\n\nIf at any poin",
+    "rulesSecondary": "",
+    "resolveAt": null,
+    "pricing": {
+     "buyYesPriceUsd": 25000,
+     "sellYesPriceUsd": 20000,
+     "sellNoPriceUsd": 975000,
+     "buyNoPriceUsd": 980000,
+     "volume": 1044143
+    },
+    "imageUrl": null,
+    "team": null,
+    "outcomes": [
+     "Yes",
+     "No"
+    ],
+    "clobTokenIds": [
+     "107520367305",
+     "952968518550"
+    ],
+    "conditionId": "0x5a49d7be46362712c7e8acf8168911fb88fdfdd5d5a779abec773ea2f3dea69b",
+    "comboStatus": "disabled",
+    "marketOptions": [
+     {
+      "label": "Yes",
+      "buyYes": true
+     },
+     {
+      "label": "No",
+      "buyYes": false
+     }
+    ],
+    "sportsMarketType": null,
+    "sportsLine": null,
+    "periodType": null,
+    "periodNumber": null,
+    "gameNumber": null
+   }
+  ],
+  "sportsMarketGroups": []
+ }
+}
