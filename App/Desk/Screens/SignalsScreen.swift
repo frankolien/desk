@@ -157,6 +157,17 @@ struct SignalsScreen: View {
             .fullScreenCover(item: $smartWallet) { wallet in
                 WalletProfileCover(address: wallet.address, model: model) { smartWallet = nil }
             }
+            #if DEBUG
+            .task {
+                // -open-movement shows a trade's sheet without a followed wallet having traded.
+                guard ProcessInfo.processInfo.arguments.contains("-open-movement") else { return }
+                try? await Task.sleep(for: .seconds(2))
+                selectedFollowingTrade = FollowingTrade(
+                    wallet: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", chainIndex: "501", time: (Date.now.timeIntervalSince1970 - 3 * 3_600) * 1_000,
+                    hash: "42KYnnyQ3vF8mT7cWq1ZpR5sLx9aB2dE6gH4jK6bsQg", token: "6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump", symbol: "VINE",
+                    side: ProcessInfo.processInfo.arguments.contains("-movement-buy") ? "buy" : "sell", amount: 148_000, value: 1_312.40, gain: 214.75)
+            }
+            #endif
             .sheet(item: $selectedFollowingTrade) { trade in
                 FollowingTradeDetailSheet(
                     trade: trade,
@@ -172,8 +183,6 @@ struct SignalsScreen: View {
                             openToken = .init(chainIndex: trade.chainIndex, contract: trade.token, symbol: trade.symbol)
                         }
                     })
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedTrader) { trader in
                 TraderProfileScreen(initial: trader, directory: directory, copier: copier, asSheet: true) { position in
