@@ -9,7 +9,7 @@ export const MAJORS = ["BTC", "ETH", "SOL"];
 const HL_INFO = "https://api.hyperliquid.xyz/info";
 const HL_WS = "wss://api.hyperliquid.xyz/ws";
 
-const state = { markets: [], maxLeverage: 50, minimum: 10, mids: {}, ratio: {}, listeners: new Set(), socket: null, heard: 0, started: false, queued: false };
+const state = { markets: [], maxLeverage: 50, minimum: 10, mids: {}, all: {}, ratio: {}, listeners: new Set(), socket: null, heard: 0, started: false, queued: false };
 
 export const perpMarkets = () => state.markets;
 export const perpLimits = () => ({ maxLeverage: state.maxLeverage, minimum: state.minimum });
@@ -53,8 +53,12 @@ export function noteMarkets(out) {
   emit();
 }
 
+/// Hyperliquid's own mid for any coin it lists, unscaled: what a round's price is watched by.
+export const midPrice = (symbol) => { const n = Number(state.all[symbol]); return n > 0 ? n : null; };
+
 function noteMids(mids) {
-  let moved = false;
+  if (mids && typeof mids === "object") state.all = mids;
+  let moved = Boolean(mids);
   for (const symbol of MAJORS) {
     const mid = Number(mids?.[symbol]);
     if (mid > 0 && mid !== state.mids[symbol]) { state.mids[symbol] = mid; moved = true; }

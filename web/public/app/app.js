@@ -506,7 +506,7 @@ const ROUTES = [
 
 const LAST_KEY = "desk.web.last";
 /// The pages built as a trading page (chart, table, ticket), which fill the window.
-const TERMINALS = new Set(["perps", "token"]);
+const TERMINALS = new Set(["perps", "token", "predict"]);
 let unmount = null;
 let mountToken = 0;
 

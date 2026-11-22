@@ -489,6 +489,9 @@ h3 { font-size: 14px; font-weight: 700; }
 .cbar button:hover { color: var(--text); background: var(--chip); }
 .cbar button[aria-selected="true"], .cbar button[aria-pressed="true"] { color: var(--text); background: var(--chip); }
 .cbar button svg { width: 16px; height: 16px; }
+.cbar a { display: inline-flex; }
+.cbar a > button { pointer-events: none; }
+.cbar a:hover > button { color: var(--text); background: var(--chip); }
 .cbar .gap { flex: 1; }
 .cbar .rule { width: 1px; height: 18px; margin: 0 6px; background: var(--line); flex: none; }
 .cbody { flex: 1; min-height: 0; display: flex; }

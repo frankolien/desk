@@ -1,61 +1,26 @@
-import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, toast } from "../app.js";
-import { PREDICTION, Refused, postJSON as post, signSolana, topUpSolana } from "../bets.js";
-import { deriveSolanaKey } from "../keys.js";
-import { isUnlocked, session } from "../session.js";
+import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, toast, tick, logo, MARKET_LOGOS } from "../app.js";
+import { balances, refreshBalances } from "../balance.js";
+import { hyperliquid, midPrice, onLive } from "../live.js";
+import { mountPositions } from "../positions.js";
+import { isUnlocked } from "../session.js";
+import { Refused, placeBet } from "../trading.js";
 
 const STYLE = `<style>
-.ud-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
-.ud-head .sub { margin-top: 4px; }
-.ud-pickers { display: flex; gap: 10px; flex-wrap: wrap; }
-.ud-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
-@media (max-width: 1100px) { .ud-grid { grid-template-columns: 1fr; } }
-.ud-round { padding: 20px; display: grid; gap: 18px; }
-.ud-title { display: flex; align-items: center; gap: 14px; }
-.ud-title img { width: 44px; height: 44px; border-radius: 50%; }
-.ud-title h2 { font-size: 18px; }
-.ud-clock { margin-left: auto; font: 700 22px/1 var(--mono); padding: 10px 14px; border-radius: 12px; background: var(--chip); }
 .ud-clock.hot { color: var(--amber); }
-.ud-prices { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.ud-prices .l { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.ud-prices .v { font: 800 30px/1.1 var(--mono); letter-spacing: -0.02em; }
-.ud-prices .right { text-align: right; }
-.ud-chart { height: 280px; position: relative; }
-.ud-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.ud-side { display: grid; gap: 4px; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); text-align: left; cursor: pointer; color: var(--text); font: inherit; }
-.ud-side:hover { border-color: var(--line-strong); }
-.ud-side b { font-size: 18px; }
-.ud-side.up b { color: var(--rise); }
-.ud-side.down b { color: var(--fall); }
-.ud-side span { font-size: 12px; color: var(--muted); }
-.ud-past { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.ud-past i { font-style: normal; font-weight: 800; }
-.ud-rail { display: grid; gap: 20px; }
-.ud-row { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.ud-row:last-child { border-bottom: 0; }
-.ud-row .grow { flex: 1; min-width: 0; }
-.ud-row .grow div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ud-row .meta { font-size: 11px; color: var(--muted); }
-.ud-row .amt { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-.ud-row .amt .meta { font-weight: 600; }
-.ud-net { padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.ud-net b { font: 800 22px/1.2 var(--mono); }
-.ud-note { padding: 14px 16px; font-size: 12px; color: var(--muted); }
-.ud-ticket { display: grid; gap: 12px; padding: 16px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--panel); }
-.ud-ticket[hidden] { display: none; }
-.ud-amounts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.ud-amounts input { width: 110px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font: 700 15px var(--mono); }
-.ud-quote { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
-.ud-quote b { color: var(--text); }
-.ud-place { height: 46px; font-size: 15px; font-weight: 800; }
-.ud-place.up { background: var(--rise); color: #000; }
-.ud-place.down { background: var(--fall); color: #000; }
-.ud-progress { font-size: 13px; color: var(--muted); }
-.ud-problem { font-size: 13px; color: var(--fall); }
+.ud-past { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ud-past i { font-style: normal; font-size: 10px; }
+.ud-how { padding: 16px; max-width: 760px; font-size: 13px; line-height: 1.6; color: var(--text-2); display: grid; gap: 10px; }
+.ud-net { display: flex; align-items: baseline; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.ud-net b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.tix-sides.ud button { height: 54px; display: grid; gap: 1px; align-content: center; justify-items: center; }
+.tix-sides.ud button small { font-size: 12px; font-weight: 600; opacity: 0.85; font-variant-numeric: tabular-nums; }
 </style>`;
 
 const COINS = ["btc", "eth", "sol", "xrp"];
-const WINDOWS = ["5m", "15m"];
-const HL = "https://api.hyperliquid.xyz/info";
+const NAMES = { btc: "Bitcoin", eth: "Ethereum", sol: "Solana", xrp: "XRP" };
+const WINDOWS = [["5m", "5 min"], ["15m", "15 min"]];
+const QUICK = [5, 10, 25, 50];
+const MINIMUM = 5;
 // The chart library reads times as UTC; shifting each point by the local offset makes its axis local.
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
 
@@ -68,282 +33,294 @@ const windowLabel = (start, end) => {
   return `${f(start).replace(/\s?[AP]M$/i, "")}–${f(end)}`;
 };
 
-async function hyperliquid(body) {
-  const response = await fetch(HL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.json();
-}
-
 export default async function mount(el, params) {
   const query = params?.query ?? {};
   const state = {
     coin: COINS.includes(query.coin) ? query.coin : "btc",
-    window: WINDOWS.includes(query.window) ? query.window : "5m",
-    round: null, live: null, points: [], chart: null, series: null, beatLine: null, failed: false,
-    side: ["up", "down"].includes(query.side) ? query.side : null, working: false,
+    window: WINDOWS.some(([w]) => w === query.window) ? query.window : "5m",
+    round: null, live: null, lastLive: null, points: [], chart: null, series: null, beatLine: null, failed: false,
+    side: query.side === "down" ? "down" : "up", working: false, problem: "", progress: "",
+    tab: "bets", bets: null, history: null,
   };
-  // ?owner= previews someone's bets, on a local server only.
-  const owner = () => connectedWallet()?.solana ?? (location.hostname === "localhost" ? query.owner ?? null : null);
+  const symbol = state.coin.toUpperCase();
+  const owner = () => connectedWallet()?.solana ?? null;
 
-  el.innerHTML = `${STYLE}
-    <div class="ud-head">
-      <div><h1>Up or Down</h1><div class="sub">Will the price be higher when the round ends? A new round every few minutes.</div></div>
-      <div class="ud-pickers">
-        <div class="seg seg-sm" id="ud-coin" role="tablist">${COINS.map((c) => `<button data-coin="${c}" aria-selected="${c === state.coin}">${c.toUpperCase()}</button>`).join("")}</div>
-        <div class="seg seg-sm" id="ud-window" role="tablist">${WINDOWS.map((w) => `<button data-window="${w}" aria-selected="${w === state.window}">${w}</button>`).join("")}</div>
-      </div>
-    </div>
-    <div class="ud-grid">
-      <div class="card ud-round" id="ud-round"><div class="skel"></div><div class="skel"></div></div>
-      <div class="ud-rail">
-        <div class="card" id="ud-bets"><div class="card-head"><h3>Your bets</h3></div><div class="ud-note">Reading…</div></div>
-        <div class="card" id="ud-results"><div class="card-head"><h3>Results</h3></div><div class="ud-note">Reading…</div></div>
-      </div>
-    </div>`;
-
-  const paintRound = () => {
-    const box = $("#ud-round", el);
-    const r = state.round;
-    if (!r) { box.innerHTML = state.failed ? `<div class="empty">This market isn't open right now.</div>` : `<div class="skel"></div>`; return; }
-    const gap = state.live != null && r.priceToBeat != null ? state.live - r.priceToBeat : null;
-    const left = r.end - Date.now() / 1000;
-    const past = (side) => side.past ? `${Math.round(side.past.rate * 100)}% of ${side.past.of} past rounds won from this price` : "Priced by the market";
-    if (!box.querySelector(".ud-chart")) {
-      box.innerHTML = `
-        <div class="ud-title"><img src="${esc(r.image)}" alt=""><div><h2>${esc(r.symbol)} Up or Down ${esc(r.window)}</h2><div class="sub" data-window></div></div><div class="ud-clock" data-clock></div></div>
-        <div class="ud-prices"><div><div class="l">Price to beat</div><div class="v" data-beat></div></div><div class="right"><div class="l" data-gap-l>Now</div><div class="v" data-now></div></div></div>
-        <div class="ud-chart" data-chart></div>
-        <div class="ud-past" data-past></div>
-        <div class="ud-sides">
-          <button class="ud-side up" data-side="up"><b data-up></b><span data-up-past></span></button>
-          <button class="ud-side down" data-side="down"><b data-down></b><span data-down-past></span></button>
+  el.innerHTML = `${STYLE}<div class="term">
+    <div class="term-main">
+      <header class="ahead">
+        <div class="ahead-id">${logo(MARKET_LOGOS[symbol], symbol, 36)}
+          <div class="ahead-name"><b><span>${symbol} Up or Down</span><i class="lev">${state.window}</i></b><small data-window>${NAMES[state.coin]} · a new round every ${state.window === "5m" ? "5" : "15"} minutes</small></div>
         </div>
-        <div class="ud-ticket" data-ticket hidden>
-          <div class="ud-amounts">
-            ${[5, 10, 25].map((v) => `<button class="chip" data-amount="${v}">$${v}</button>`).join("")}
-            <input data-usd inputmode="decimal" value="10" aria-label="Amount in dollars">
-          </div>
-          <div class="ud-quote"><span>Pays about, if right (before fees)</span><b data-pays>—</b></div>
-          <button class="btn ud-place" data-place></button>
-          <div class="ud-progress" data-progress></div>
-          <div class="ud-problem" data-problem></div>
-        </div>`;
-      buildChart($("[data-chart]", box));
-    }
-    $("[data-window]", box).textContent = windowLabel(r.start, r.end);
-    const clockEl = $("[data-clock]", box);
+        <div class="ahead-stats">
+          <div class="astat lead"><span>Closes in</span><b class="ud-clock" data-clock>—</b></div>
+          <div class="astat"><span>Price to beat</span><b data-beat>—</b></div>
+          <div class="astat"><span data-gap-l>Now</span><b data-now>—</b></div>
+          <div class="astat"><span>Up</span><b class="up" data-up>—</b></div>
+          <div class="astat"><span>Down</span><b class="down" data-down>—</b></div>
+          <div class="astat"><span>Bet so far</span><b data-volume>—</b></div>
+        </div>
+      </header>
+      <section class="pane cpane">
+        <div class="cbar">
+          ${WINDOWS.map(([w, label]) => `<a href="/app/predict?coin=${state.coin}&window=${w}" data-link><button type="button" aria-selected="${w === state.window}" tabindex="-1">${label}</button></a>`).join("")}
+          <span class="rule"></span>
+          ${COINS.map((c) => `<a href="/app/predict?coin=${c}&window=${state.window}" data-link><button type="button" aria-selected="${c === state.coin}" tabindex="-1">${c.toUpperCase()}</button></a>`).join("")}
+          <span class="gap"></span>
+          <span class="ud-past" data-past></span>
+        </div>
+        <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading this round…</div></div></div>
+      </section>
+      <section class="pane bpane">
+        <div class="bhead" role="tablist">
+          <button type="button" data-tab="bets" aria-selected="true">Your bets</button>
+          <button type="button" data-tab="results" aria-selected="false">Results</button>
+          <button type="button" data-tab="how" aria-selected="false">How it works</button>
+        </div>
+        <div class="bbody" data-table></div>
+      </section>
+    </div>
+    <aside class="term-side">
+      <section class="pane tix">
+        <div class="tix-sides ud">
+          <button class="rise" type="button" data-side="up"><span>Up</span><small data-up-price>—</small></button>
+          <button class="fall" type="button" data-side="down"><span>Down</span><small data-down-price>—</small></button>
+        </div>
+        <label class="tix-amount"><span>$</span><input data-usd inputmode="decimal" autocomplete="off" value="10" aria-label="How much you bet, in dollars"><span class="side"><b data-pays>—</b><small>if you're right</small></span></label>
+        <div class="tix-quick">${QUICK.map((v) => `<button type="button" data-amount="${v}">$${v}</button>`).join("")}</div>
+        <div class="tix-line" data-balance-line hidden><span>Balance</span><b data-balance></b></div>
+        <div class="tix-rule"></div>
+        <div class="tix-rows">
+          <div><span>Price</span><b data-pick-price>—</b></div>
+          <div><span>From this price, past rounds won</span><b data-pick-past>—</b></div>
+        </div>
+        <div class="tix-say" data-say></div>
+        <button class="tix-go" type="button" data-place></button>
+        <div class="tix-progress" data-progress></div>
+        <div class="tix-problem" data-problem></div>
+      </section>
+      <section data-mine></section>
+    </aside>
+  </div>`;
+
+  const q = (selector) => $(selector, el);
+  const stake = () => { const n = Number(q("[data-usd]").value); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; };
+
+  function paintRound() {
+    const r = state.round;
+    const note = q("[data-chart-note]");
+    if (!r) { note.hidden = false; note.textContent = state.failed ? "This market isn't open right now." : "Loading this round…"; return; }
+    note.hidden = true;
+    const left = r.end - Date.now() / 1000;
+    const gap = state.live != null && r.priceToBeat != null ? state.live - r.priceToBeat : null;
+    q("[data-window]").textContent = `${NAMES[state.coin]} · ${windowLabel(r.start, r.end)}`;
+    const clockEl = q("[data-clock]");
     clockEl.textContent = left > 0 ? clock(left) : "Settling";
     clockEl.classList.toggle("hot", left > 0 && left < 60);
-    $("[data-beat]", box).textContent = price(r.priceToBeat);
-    const now = $("[data-now]", box);
-    now.textContent = price(state.live);
-    now.className = `v ${gap == null ? "" : gap >= 0 ? "up" : "down"}`;
-    $("[data-gap-l]", box).textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}${price(Math.abs(gap)).slice(1)}`;
-    $("[data-up]", box).textContent = `↑ Up ${cents(r.up?.price)}`;
-    $("[data-down]", box).textContent = `↓ Down ${cents(r.down?.price)}`;
-    $("[data-up-past]", box).textContent = past(r.up ?? {});
-    $("[data-down-past]", box).textContent = past(r.down ?? {});
-    paintTicket(box);
-    $("[data-past]", box).innerHTML = (r.past ?? []).length
-      ? `Last rounds ${(r.past ?? []).map((p) => `<i class="${p === "up" ? "up" : "down"}">${p === "up" ? "▲" : "▼"}</i>`).join("")}` : "";
-  };
-
-  function buildChart(host) {
-    const LW = window.LightweightCharts;
-    if (!LW) return;
-    state.chart = LW.createChart(host, chartOptions(LW, { timeScale: { timeVisible: true, secondsVisible: true } }));
-    state.series = state.chart.addSeries ? state.chart.addSeries(LW.AreaSeries, areaStyle()) : state.chart.addAreaSeries(areaStyle());
-    if (state.points.length) state.series.setData(state.points);
-    drawBeat();
-    new ResizeObserver(() => state.chart?.applyOptions({ width: host.clientWidth, height: host.clientHeight })).observe(host);
+    q("[data-beat]").textContent = price(r.priceToBeat);
+    const now = q("[data-now]");
+    tick(now, price(state.live), state.live != null && state.lastLive != null ? Math.sign(state.live - state.lastLive) : 0);
+    state.lastLive = state.live;
+    now.classList.toggle("up", gap != null && gap >= 0);
+    now.classList.toggle("down", gap != null && gap < 0);
+    q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}${price(Math.abs(gap)).slice(1)}`;
+    q("[data-up]").textContent = cents(r.up?.price);
+    q("[data-down]").textContent = cents(r.down?.price);
+    q("[data-volume]").textContent = r.volume > 0 ? fmtUsd(r.volume, { compact: true }) : "—";
+    q("[data-up-price]").textContent = cents(r.up?.price);
+    q("[data-down-price]").textContent = cents(r.down?.price);
+    q("[data-past]").innerHTML = (r.past ?? []).length ? `Last rounds ${r.past.map((p) => `<i class="${p === "up" ? "up" : "down"}">${p === "up" ? "▲" : "▼"}</i>`).join("")}` : "";
+    paintTicket();
   }
+
+  function paintTicket() {
+    $$("[data-side]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.side === state.side)));
+    const usd = stake();
+    $$("[data-amount]", el).forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.amount) === usd)));
+    const r = state.round;
+    const side = r?.[state.side];
+    const pays = side?.price > 0 && usd > 0 ? usd / side.price : null;
+    q("[data-pays]").textContent = pays ? `≈ ${fmtUsd(pays)}` : "—";
+    q("[data-pick-price]").textContent = side ? cents(side.price) : "—";
+    q("[data-pick-past]").textContent = side?.past ? `${Math.round(side.past.rate * 100)}% of ${side.past.of.toLocaleString("en-US")}` : "—";
+    const say = r && pays ? `If ${symbol} ends ${state.side === "up" ? "above" : "below"} <b>${price(r.priceToBeat)}</b>, you get about <b>${fmtUsd(pays)}</b> before fees. If not, the <b>$${usd}</b> is lost.` : "";
+    if (q("[data-say]").innerHTML !== say) q("[data-say]").innerHTML = say;
+    const wallet = connectedWallet();
+    const have = balances().spendable;
+    q("[data-balance-line]").hidden = !(wallet && have != null);
+    q("[data-balance]").textContent = have != null ? fmtUsd(have) : "";
+    const closing = r ? r.end - Date.now() / 1000 < 30 : false;
+    const label = side?.label ?? (state.side === "up" ? "Up" : "Down");
+    const button = q("[data-place]");
+    let text, tone = state.side === "up" ? "rise" : "fall", disabled = state.working;
+    if (state.working) text = "Working…";
+    else if (!r) { text = "This market isn't open right now"; tone = ""; disabled = true; }
+    else if (closing) { text = "This round is closing"; tone = ""; disabled = true; }
+    else if (usd < MINIMUM) { text = `The smallest bet is $${MINIMUM}`; tone = ""; disabled = true; }
+    else if (!wallet) text = `Sign in to bet on ${label}`;
+    else if (wallet.via !== "passkey") { text = "Sign in with your passkey to bet"; tone = "plain"; }
+    else if (have != null && usd > have + 0.005) { text = `Not enough balance · ${fmtUsd(usd - have)} short`; tone = ""; disabled = true; }
+    else if (!isUnlocked()) text = `Unlock to bet on ${label}`;
+    else text = `Bet $${usd} on ${label} at ${cents(side?.price)}`;
+    button.className = `tix-go ${tone}`;
+    button.disabled = disabled;
+    if (button.textContent !== text) button.textContent = text;
+    q("[data-progress]").textContent = state.progress;
+    q("[data-problem]").textContent = state.problem;
+  }
+
+  // ---------- the chart: the price through the round, against the price to beat ----------
+
   const areaStyle = () => ({ lineColor: "#2fd67b", topColor: "rgba(47,214,123,0.28)", bottomColor: "rgba(47,214,123,0)", lineWidth: 2, priceLineVisible: false });
+  function buildChart() {
+    const LW = window.LightweightCharts;
+    if (!LW || state.chart) return;
+    state.chart = LW.createChart(q("[data-lw]"), chartOptions(LW, { autoSize: true, timeScale: { timeVisible: true, secondsVisible: true } }));
+    state.series = state.chart.addSeries ? state.chart.addSeries(LW.AreaSeries, areaStyle()) : state.chart.addAreaSeries(areaStyle());
+  }
   function drawBeat() {
     if (!state.series || state.round?.priceToBeat == null) return;
     if (state.beatLine) state.series.removePriceLine(state.beatLine);
     state.beatLine = state.series.createPriceLine({ price: state.round.priceToBeat, color: "rgba(255,255,255,0.55)", lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: "Price to beat" });
   }
+  // Minute closes since a little before the round, then the live price as it arrives.
+  async function seedPoints() {
+    const r = state.round;
+    try {
+      const candles = await hyperliquid({ type: "candleSnapshot", req: { coin: r.symbol, interval: "1m", startTime: (r.start - 600) * 1000, endTime: Date.now() } });
+      state.points = (Array.isArray(candles) ? candles : []).map((c) => ({ time: local(Math.floor(c.t / 1000) + 60), value: Number(c.c) })).filter((p) => p.time <= local(Math.floor(Date.now() / 1000)));
+    } catch { state.points = []; }
+    state.series?.setData(state.points);
+    state.chart?.timeScale().fitContent();
+  }
+  function tickLive() {
+    const value = midPrice(symbol);
+    if (!state.round || !value) return;
+    state.live = value;
+    const time = local(Math.floor(Date.now() / 1000));
+    const last = state.points.at(-1);
+    if (!last || time > last.time) state.points.push({ time, value }); else last.value = value;
+    state.series?.update(state.points.at(-1));
+  }
 
-  const loadRound = async () => {
+  // ---------- the table under the chart ----------
+
+  function paintTable() {
+    $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === state.tab)));
+    const host = q("[data-table]");
+    if (state.tab === "how") {
+      host.innerHTML = `<div class="ud-how">
+        <div>Each round has a <b>price to beat</b>: the price when it opened. Bet <b>Up</b> if you think ${symbol} will be higher when the round closes, <b>Down</b> if lower.</div>
+        <div>A side costs between 1¢ and 99¢. If you're right, each share pays $1, so a side bought at 50¢ about doubles your bet. If you're wrong, the bet is lost. The price of a side moves as the round goes on.</div>
+        <div>Your bet is paid from your balance. Wins come back to it, and you can collect them from Your positions.</div>
+        ${state.round?.rules ? `<div class="faint" style="font-size:12px">${esc(state.round.rules)}</div>` : ""}
+      </div>`;
+      return;
+    }
+    if (!owner()) { host.innerHTML = `<div class="bnote">${state.tab === "bets" ? "Sign in to see your bets." : "Sign in to see how your bets ended."}</div>`; return; }
+    if (state.tab === "bets") {
+      const rows = state.bets;
+      if (!rows) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
+      if (!rows.length) { host.innerHTML = `<div class="bnote">No open bets. Pick Up or Down on the right.</div>`; return; }
+      host.innerHTML = `<table class="table"><thead><tr><th class="left">Bet</th><th class="left">Round</th><th>Pays if right</th><th>Worth now</th><th>Ends</th></tr></thead><tbody>${rows.map((b) => {
+        const left = b.closes ? b.closes - Date.now() / 1000 : null;
+        return `<tr><td class="left"><span class="badge-side ${/up|yes/i.test(String(b.pick ?? b.side)) ? "up" : "down"}">${esc(b.pick ?? b.side)}</span></td>
+          <td class="left">${esc(String(b.title ?? "").replace(/ - .*$/, ""))}</td><td>${fmtUsd(b.shares)}</td>
+          <td>${fmtUsd(b.claimable ? b.payout ?? b.value : b.value)}</td>
+          <td class="${b.claimable ? "up" : "muted"}">${b.claimable ? "Won" : left == null ? "" : left <= 0 ? "Settling…" : clock(left)}</td></tr>`;
+      }).join("")}</tbody></table>`;
+      return;
+    }
+    const history = state.history;
+    if (!history) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
+    const rows = (history.rows ?? []).filter((r) => r.outcome !== "open").slice(0, 30);
+    if (!rows.length) { host.innerHTML = `<div class="bnote">Every bet you place shows here with how it ended.</div>`; return; }
+    const net = history.summary?.pnl ?? 0;
+    host.innerHTML = `<div class="ud-net"><span>Net on finished bets</span><b class="${net >= 0 ? "up" : "down"}">${signed(net)}</b><span>${history.summary.won} won · ${history.summary.lost} lost · ${history.summary.sold} sold</span></div>
+      <table class="table"><thead><tr><th class="left">Bet</th><th class="left">Round</th><th>Staked</th><th>Result</th><th>When</th></tr></thead><tbody>${rows.map((r) => {
+        const word = r.outcome === "won" ? (r.returned == null ? "Won · collecting" : "Won") : r.outcome === "lost" ? "Lost" : "Sold";
+        const tone = r.outcome === "won" ? "up" : r.outcome === "lost" ? "down" : (r.pnl ?? 0) >= 0 ? "up" : "down";
+        return `<tr><td class="left"><span class="badge-side ${/up|yes/i.test(String(r.pick)) ? "up" : "down"}">${esc(r.pick)}</span></td>
+          <td class="left">${esc(String(r.title ?? "").replace(/ - .*$/, ""))}</td>
+          <td>${fmtUsd(r.staked)}<small>at ${r.price != null ? Math.round(r.price * 100) + "¢" : "—"}</small></td>
+          <td class="${tone}">${signed(r.pnl ?? 0)}<small>${word}</small></td><td class="muted">${r.placedAt ? ago(r.placedAt * 1000) : ""}</td></tr>`;
+      }).join("")}</tbody></table>`;
+  }
+
+  // ---------- reads ----------
+
+  async function loadRound() {
     try {
       const data = await api(`/api/market-snapshot?view=updown&coin=${state.coin}&window=${state.window}`);
       const fresh = data.round;
       const changed = !state.round || state.round.id !== fresh.id;
       state.round = fresh;
       state.failed = false;
-      if (changed) await seedPoints();
-      paintRound();
-      if (changed) drawBeat();
+      buildChart();
+      if (changed) { await seedPoints(); drawBeat(); }
     } catch {
-      state.failed = true;
-      paintRound();
+      state.failed = !state.round;
     }
-  };
-
-  // Minute closes since a little before the round, then the live mid every second.
-  const seedPoints = async () => {
-    const r = state.round;
-    try {
-      const candles = await hyperliquid({ type: "candleSnapshot", req: { coin: r.symbol, interval: "1m", startTime: (r.start - 300) * 1000, endTime: Date.now() } });
-      state.points = (Array.isArray(candles) ? candles : []).map((c) => ({ time: local(Math.floor(c.t / 1000) + 60), value: Number(c.c) })).filter((p) => p.time <= local(Math.floor(Date.now() / 1000)));
-    } catch { state.points = []; }
-    state.series?.setData(state.points);
-  };
-
-  const tickLive = async () => {
-    if (!state.round) return;
-    try {
-      const mids = await hyperliquid({ type: "allMids" });
-      const value = Number(mids?.[state.round.symbol]);
-      if (!Number.isFinite(value)) return;
-      state.live = value;
-      const time = local(Math.floor(Date.now() / 1000));
-      const last = state.points.at(-1);
-      if (!last || time > last.time) state.points.push({ time, value }); else last.value = value;
-      state.series?.update(state.points.at(-1));
-      paintRound();
-    } catch {}
-  };
-
-  const loadBets = async () => {
-    const box = $("#ud-bets", el), results = $("#ud-results", el);
+    paintRound();
+  }
+  async function loadBets() {
     const who = owner();
-    if (!who) {
-      const note = connectedWallet()
-        ? `Sign in with your passkey once on this browser to see your bets.`
-        : `Connect with your passkey to see your bets.`;
-      box.innerHTML = `<div class="card-head"><h3>Your bets</h3></div><div class="ud-note">${note}</div>`;
-      results.innerHTML = `<div class="card-head"><h3>Results</h3></div><div class="ud-note">Every bet you place shows here with how it ended.</div>`;
-      return;
-    }
+    if (!who) { state.bets = state.history = null; paintTable(); return; }
     const [open, history] = await Promise.all([
       api(`/api/market-snapshot?view=bets&owner=${who}`).catch(() => null),
-      api(`/api/market-snapshot?view=bet-history&owner=${who}`).catch(() => null),
+      api(`/api/market-snapshot?view=bet-history&owner=${who}`, { ttl: 5_000 }).catch(() => null),
     ]);
-    const bets = (open?.bets ?? []).filter((b) => !b.claimed);
-    box.innerHTML = `<div class="card-head"><h3>Your bets</h3></div>` + (bets.length
-      ? bets.map((b) => {
-          const left = b.closes ? b.closes - Date.now() / 1000 : null;
-          const status = b.claimable ? `<span class="up">Won · collect in the app</span>` : left != null && left <= 0 ? "Round over · settling…" : `Pays ${fmtUsd(b.shares)} if right${left != null ? ` · ends in ${clock(left)}` : ""}`;
-          return `<div class="ud-row"><div class="grow"><div><b>${esc(b.pick ?? b.side)}</b> · ${esc(b.title)}</div><div class="meta">${status}</div></div><div class="amt">${fmtUsd(b.claimable ? b.payout ?? b.value : b.value)}<div class="meta">now</div></div></div>`;
-        }).join("")
-      : `<div class="ud-note">No open bets.</div>`);
-    const rows = (history?.rows ?? []).filter((r) => r.outcome !== "open").slice(0, 12);
-    const net = rows.length ? (history.summary?.pnl ?? 0) : null;
-    results.innerHTML = `<div class="card-head"><h3>Results</h3></div>` + (rows.length
-      ? `<div class="ud-net"><div class="meta sub">Net on finished bets</div><b class="${net >= 0 ? "up" : "down"}">${signed(net)}</b><div class="sub">${history.summary.won} won · ${history.summary.lost} lost · ${history.summary.sold} sold</div></div>` +
-        rows.map((r) => {
-          const word = r.outcome === "won" ? (r.returned == null ? "Won · collecting" : "Won") : r.outcome === "lost" ? "Lost" : "Sold";
-          const tint = r.outcome === "won" ? "up" : r.outcome === "lost" ? "down" : (r.pnl ?? 0) >= 0 ? "up" : "down";
-          const when = r.placedAt ? ago(r.placedAt * 1000) : "";
-          return `<div class="ud-row"><div class="grow"><div><b>${esc(r.pick)}</b> · ${esc(r.title.replace(/ - .*$/, ""))}</div><div class="meta">${fmtUsd(r.staked)} at ${r.price != null ? Math.round(r.price * 100) + "¢" : "—"} · ${when}</div></div><div class="amt ${tint}">${signed(r.pnl ?? 0)}<div class="meta">${word}</div></div></div>`;
-        }).join("")
-      : `<div class="ud-note">Every bet you place shows here with how it ended.</div>`);
-  };
-
-  el.addEventListener("click", (event) => {
-    const coin = event.target.closest("[data-coin]");
-    const win = event.target.closest("[data-window]");
-    if (coin || (win && win.closest("#ud-window"))) {
-      if (coin) state.coin = coin.dataset.coin;
-      if (win) state.window = win.dataset.window;
-      $$("#ud-coin button", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.coin === state.coin)));
-      $$("#ud-window button", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.window === state.window)));
-      history.replaceState({}, "", `/app/predict?coin=${state.coin}&window=${state.window}`);
-      state.round = null; state.points = []; state.live = null;
-      state.chart?.remove(); state.chart = null; state.series = null; state.beatLine = null;
-      $("#ud-round", el).innerHTML = `<div class="skel"></div>`;
-      loadRound();
-      return;
-    }
-    const side = event.target.closest("[data-side]");
-    if (side) { state.side = side.dataset.side; paintTicket($("#ud-round", el)); return; }
-    const amount = event.target.closest("[data-amount]");
-    if (amount) { const input = $("[data-usd]", el); input.value = amount.dataset.amount; paintTicket($("#ud-round", el)); return; }
-    if (event.target.closest("[data-place]")) place();
-  });
-  el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket($("#ud-round", el)); });
-
-  const stake = () => { const n = Number($("[data-usd]", el)?.value); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
-
-  function paintTicket(box) {
-    const ticket = $("[data-ticket]", box);
-    if (!ticket) return;
-    ticket.hidden = !state.side;
-    if (!state.side || !state.round) return;
-    const side = state.round[state.side];
-    const usd = stake();
-    $("[data-pays]", ticket).textContent = side?.price > 0 && usd > 0 ? fmtUsd(usd / side.price) : "—";
-    const button = $("[data-place]", ticket);
-    const closing = state.round.end - Date.now() / 1000 < 30;
-    button.className = `btn ud-place ${state.side}`;
-    button.disabled = Boolean(state.working) || closing || usd < 5;
-    button.textContent = state.working ? "Working…"
-      : closing ? "This round is closing"
-      : usd < 5 ? "The smallest bet is $5"
-      : !isUnlocked() ? `Unlock with your passkey to bet $${usd} on ${side?.label ?? state.side}`
-      : `Bet $${usd} on ${side?.label ?? state.side} at ${cents(side?.price)}`;
-    $$(".ud-side", box).forEach((b) => b.style.borderColor = b.dataset.side === state.side ? "var(--line-strong)" : "");
+    if (open) state.bets = (open.bets ?? []).filter((b) => !b.claimed);
+    if (history) state.history = history;
+    if (state.tab !== "how") paintTable();
   }
 
-  const fresh = (owner) => fetch(`/api/market-snapshot?view=bets&owner=${owner}`, { cache: "no-store" }).then((r) => r.json());
-
-  /// The phone's bet, from the browser: wins collected, AUSD moved across if the Solana side is
-  /// short (the send checked line for line before the wallet signs it), then the bet, checked
-  /// against a bet's programs before the Solana key signs it. The keys are wiped after.
+  /// The phone's bet, from the browser; trading.js collects waiting wins, moves the AUSD across
+  /// if it has to, and signs only a bet addressed to this account.
   async function place() {
-    if (!isUnlocked()) { document.dispatchEvent(new CustomEvent("desk:unlock")); return; }
-    const box = $("#ud-round", el);
-    const progress = (text) => { $("[data-progress]", box).textContent = text; };
-    const round = state.round, sideKey = state.side, usd = stake();
-    const side = round?.[sideKey];
+    const wallet = connectedWallet();
+    if (wallet && wallet.via !== "passkey") { $("#connect")?.click(); return; }
+    if (!wallet || !isUnlocked()) { document.dispatchEvent(new CustomEvent("desk:unlock")); return; }
+    const round = state.round, pick = state.side, usd = stake();
+    const side = round?.[pick];
     if (!round || !side) return;
     const seen = side.price;
-    state.working = true;
-    $("[data-problem]", box).textContent = "";
-    paintTicket(box);
-    const current = session();
-    const key = deriveSolanaKey(current.prf);
-    const owner = key.address;
+    state.working = true; state.problem = ""; state.progress = "";
+    paintTicket();
     try {
-      let overview = await fresh(owner);
-      if (overview.balance && !overview.balance.fuelled && overview.fuel > 0) {
-        throw new Refused("Your first bet sets up your account, so place it in the app. After that, bet here any time.");
-      }
-      for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
-        progress("Collecting a win first…");
-        const claim = await post("/api/market-snapshot?view=bet-claim", { owner, position: bet.id });
-        await post("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
-      }
-      overview = await fresh(owner);
-      const short = usd - (overview.balance?.dollars ?? 0);
-      if (short > 0.005) {
-        await topUpSolana({ current, owner, short, progress, arrived: async () => ((await fresh(owner)).balance?.dollars ?? 0) >= usd - 0.005 });
-      }
-      progress("Placing your bet…");
-      const order = await post("/api/market-snapshot?view=bet-order", { owner, event: round.id, market: round.market, side: sideKey === "up" ? 0 : 1, usd, price: seen });
-      await post("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
-      progress("");
+      await placeBet({ round, side: pick, usd, price: seen, progress: (text) => { state.progress = text; paintTicket(); } });
       toast({ title: `Bet $${usd} on ${side.label}`, sub: `${round.symbol} ${windowLabel(round.start, round.end)} · pays ${fmtUsd(usd / seen)} if right` });
-      state.side = null;
-      loadBets();
+      loadBets(); refreshBalances(); document.dispatchEvent(new CustomEvent("positions"));
     } catch (error) {
-      progress("");
-      $("[data-problem]", box).textContent = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
+      state.problem = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
     } finally {
-      key.seed.fill(0);
-      state.working = false;
-      paintTicket(box);
+      state.working = false; state.progress = "";
+      paintTicket();
     }
   }
 
-  const stops = [
-    poll(loadRound, 5_000),
-    poll(tickLive, 1_000),
-    poll(loadBets, 6_000),
-    poll(async () => paintRound(), 1_000),
-  ];
-  const onWallet = () => loadBets();
+  el.addEventListener("click", (event) => {
+    const side = event.target.closest("[data-side]");
+    if (side) { state.side = side.dataset.side; paintTicket(); return; }
+    const amount = event.target.closest("[data-amount]");
+    if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
+    if (event.target.closest("[data-place]")) { event.stopPropagation(); place(); return; }
+    const tab = event.target.closest("[data-tab]");
+    if (tab) { state.tab = tab.dataset.tab; paintTable(); }
+  });
+  el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket(); });
+
+  paintTicket(); paintTable();
+  const stopPositions = mountPositions(q("[data-mine]"));
+  const timer = setInterval(() => { paintRound(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
+  const stops = [poll(loadRound, 5_000), poll(loadBets, 6_000), onLive(() => { tickLive(); })];
+  const onWallet = () => { loadBets(); paintTicket(); };
+  const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);
-  return () => { stops.forEach((stop) => stop()); document.removeEventListener("wallet", onWallet); state.chart?.remove(); };
+  document.addEventListener("session", onWallet);
+  document.addEventListener("balances", onBalances);
+  return () => {
+    stops.forEach((stop) => stop()); stopPositions(); clearInterval(timer);
+    document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet); document.removeEventListener("balances", onBalances);
+    state.chart?.remove(); state.chart = null;
+  };
 }

@@ -56,6 +56,30 @@ export function claimBet(position) {
   });
 }
 
+/// An Up or Down bet: wins waiting to be collected are collected first, AUSD moves across if
+/// the dollars there are short, then the bet is placed at the price that was on screen.
+export function placeBet({ round, side, usd, price, progress = () => {} }) {
+  return withKey(async (key, current) => {
+    const who = key.address;
+    let overview = await requireSetUp(who);
+    for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
+      progress("Collecting a win first…");
+      const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: who, position: bet.id });
+      await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
+      overview = null;
+    }
+    overview ??= await read("bets", who);
+    const short = usd - (overview.balance?.dollars ?? 0);
+    if (short > 0.005) {
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await read("bets", who)).balance?.dollars ?? 0) >= usd - 0.005 });
+    }
+    progress("Placing your bet…");
+    const order = await postJSON("/api/market-snapshot?view=bet-order", { owner: who, event: round.id, market: round.market, side: side === "up" ? 0 : 1, usd, price });
+    await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+    return order;
+  });
+}
+
 /// Buys `usd` dollars of a token from the dollars on that side, topped up from the wallet first
 /// when they are short.
 export function buyToken({ mint, symbol, usd, progress = () => {} }) {
