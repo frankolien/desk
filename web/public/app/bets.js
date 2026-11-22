@@ -127,7 +127,11 @@ export function checkMonSwap(quote, wei) {
 export async function postJSON(path, body) {
   const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Refused(json.error ?? "Desk couldn't do that right now.");
+  if (!response.ok) {
+    const refused = new Refused(json.error ?? "Desk couldn't do that right now.");
+    refused.reason = json.reason ?? null;
+    throw refused;
+  }
   return json;
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

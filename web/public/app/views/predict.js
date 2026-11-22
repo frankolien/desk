@@ -6,7 +6,7 @@ import { spotAge, spotNow, spotPoints, spotPrice, watchSpot } from "../spot.js";
 import { watchOdds } from "../odds.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
-import { Refused, placeBet } from "../trading.js";
+import { Refused, afterBet, betOutcome, placeBet, prepareBet } from "../trading.js";
 
 const STYLE = `<style>
 .ud-clock.hot { color: var(--amber); }
@@ -24,6 +24,8 @@ const NAMES = { btc: "Bitcoin", eth: "Ethereum", sol: "Solana", xrp: "XRP" };
 const WINDOWS = [["5m", "5 min"], ["15m", "15 min"]];
 const QUICK = [5, 10, 25, 50];
 const MINIMUM = 5;
+/// A side at or under 2c, or at or over 98c, is all but decided: the server won't build a bet on it.
+const DECIDED = 0.02;
 
 const price = (n) => (n == null ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: n < 10 ? 4 : 2, maximumFractionDigits: n < 10 ? 4 : 2 }));
 const cents = (p) => (p == null ? "—" : `${Math.round(p * 100)}¢`);
@@ -42,6 +44,7 @@ export default async function mount(el, params) {
     round: null, live: null, lastLive: null, rough: [], minutes: [], calibrated: false, chart: null, failed: false,
     side: query.side === "down" ? "down" : "up", working: false, problem: "", progress: "",
     tab: "bets", bets: null, history: null, oddsFor: null, oddsAt: 0, stopOdds: null,
+    account: null, prepared: null, preparing: false, prepareAfter: 0,
   };
   const symbol = state.coin.toUpperCase();
   const owner = () => connectedWallet()?.solana ?? null;
@@ -168,10 +171,11 @@ export default async function mount(el, params) {
     const label = side?.label ?? (state.side === "up" ? "Up" : "Down");
     const button = q("[data-place]");
     let text, tone = state.side === "up" ? "rise" : "fall", disabled = state.working;
-    if (state.working) text = "Working…";
+    if (state.working) text = "Placing…";
     else if (!r) { text = "This market isn't open right now"; tone = ""; disabled = true; }
     else if (closing) { text = "This round is closing"; tone = ""; disabled = true; }
     else if (usd < MINIMUM) { text = `The smallest bet is $${MINIMUM}`; tone = ""; disabled = true; }
+    else if (side && (side.price <= DECIDED || side.price >= 1 - DECIDED)) { text = `${label} is all but decided`; tone = ""; disabled = true; }
     else if (!wallet) text = `Sign in to bet on ${label}`;
     else if (wallet.via !== "passkey") { text = "Sign in with your passkey to bet"; tone = "plain"; }
     else if (have != null && usd > have + 0.005) { text = `Not enough balance · ${fmtUsd(usd - have)} short`; tone = ""; disabled = true; }
@@ -336,12 +340,42 @@ export default async function mount(el, params) {
       api(`/api/market-snapshot?view=bet-history&owner=${who}`, { ttl: 5_000 }).catch(() => null),
     ]);
     if (open) state.bets = (open.bets ?? []).filter((b) => !b.claimed);
+    if (open?.balance) state.account = { balance: open.balance, bets: open.bets ?? [], at: Date.now(), owner: who };
     if (history) state.history = history;
     if (state.tab !== "how") paintTable();
   }
 
-  /// The phone's bet, from the browser; trading.js collects waiting wins, moves the AUSD across
-  /// if it has to, and signs only a bet addressed to this account.
+  // ---------- the bet, built before the tap ----------
+  // A bet is fast only if nothing is left to do when the button is pressed. While the ticket
+  // is open and the account can pay, the bet for the side and amount on it is kept built, so
+  // pressing the button signs it and sends it and does nothing else.
+
+  /// The page's own read of that side, while it is recent enough to act on without asking again.
+  const knownAccount = () => (state.account && state.account.owner === owner() && Date.now() - state.account.at < 30_000 ? state.account : null);
+  const betKey = () => (state.round ? `${state.round.id}|${state.side}|${stake()}` : "");
+  /// Worse for the buyer by more than 2c, or by more than a tenth: the server's own rule.
+  const movedAgainst = (seen, now) => seen > 0 && now > 0 && now - seen > Math.max(0.02, seen * 0.1);
+
+  function keepBetBuilt() {
+    const round = state.round, usd = stake(), side = round?.[state.side], who = owner(), account = knownAccount();
+    const wanted = Boolean(round && side && who && account) && !state.working && !document.hidden && isUnlocked()
+      && usd >= MINIMUM && account.balance.fuelled && account.balance.dollars >= usd - 0.005
+      && round.end - Date.now() / 1000 > 32 && side.price > DECIDED && side.price < 1 - DECIDED;
+    if (!wanted) { if (state.prepared?.key !== betKey()) state.prepared = null; return; }
+    const key = betKey(), have = state.prepared?.key === key ? state.prepared : null;
+    const age = have ? Date.now() - have.at : Infinity;
+    const stale = !have || age > 15_000 || (age > 3_000 && Math.abs(side.price - have.shown) >= 0.01);
+    if (!stale || state.preparing || Date.now() < state.prepareAfter) return;
+    state.preparing = true;
+    const shown = side.price;
+    prepareBet({ owner: who, round, side: state.side, usd, price: shown })
+      .then((order) => { state.prepared = { key, order, at: Date.now(), shown }; state.prepareAfter = 0; })
+      .catch(() => { state.prepareAfter = Date.now() + 5_000; })
+      .finally(() => { state.preparing = false; });
+  }
+
+  /// Sends the bet. With one already built and the money in place this is a signature and one
+  /// request; trading.js takes the long way only when the account is short.
   async function place() {
     const wallet = connectedWallet();
     if (wallet && wallet.via !== "passkey") { $("#connect")?.click(); return; }
@@ -350,12 +384,26 @@ export default async function mount(el, params) {
     const side = round?.[pick];
     if (!round || !side) return;
     const seen = side.price;
+    const account = knownAccount();
+    const built = state.prepared?.key === betKey() && !movedAgainst(state.prepared.shown, seen) ? state.prepared : null;
+    state.prepared = null;
     state.working = true; state.problem = ""; state.progress = "";
     paintTicket();
     try {
-      await placeBet({ round, side: pick, usd, price: seen, progress: (text) => { state.progress = text; paintTicket(); } });
+      const order = await placeBet({ round, side: pick, usd, price: seen, account, prepared: built, progress: (text) => { state.progress = text; paintTicket(); } });
       toast({ title: `Bet $${usd} on ${side.label}`, sub: `${round.symbol} ${windowLabel(round.start, round.end)} · pays ${fmtUsd(usd / seen)} if right` });
-      loadBets(); refreshBalances(); document.dispatchEvent(new CustomEvent("positions"));
+      // What was just spent, until the next read says so itself.
+      if (state.account) state.account = { ...state.account, balance: { ...state.account.balance, dollars: Math.max(0, state.account.balance.dollars - usd) } };
+      const reload = () => { loadBets(); refreshBalances(); document.dispatchEvent(new CustomEvent("positions")); };
+      reload();
+      betOutcome(order).then((outcome) => {
+        if (outcome === "failed") toast({ title: "That bet couldn't be filled", sub: `Your $${usd} is back in your balance.` });
+        reload();
+      });
+      afterBet({ winners: (account?.bets ?? []).filter((b) => b.claimable && !b.claimed) }).then((done) => {
+        if (done.fees) toast({ title: "Set aside $1.50 for network fees", sub: "So your next bets go straight through. It stays yours." });
+        if (done.collected || done.fees) reload();
+      });
     } catch (error) {
       state.problem = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
     } finally {
@@ -366,9 +414,9 @@ export default async function mount(el, params) {
 
   el.addEventListener("click", (event) => {
     const side = event.target.closest("[data-side]");
-    if (side) { state.side = side.dataset.side; paintTicket(); return; }
+    if (side) { state.side = side.dataset.side; paintTicket(); keepBetBuilt(); return; }
     const amount = event.target.closest("[data-amount]");
-    if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
+    if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); keepBetBuilt(); return; }
     if (event.target.closest("[data-place]")) { event.stopPropagation(); place(); return; }
     const tab = event.target.closest("[data-tab]");
     if (tab) { state.tab = tab.dataset.tab; paintTable(); }
@@ -377,10 +425,10 @@ export default async function mount(el, params) {
 
   paintTicket(); paintTable();
   const stopPositions = mountPositions(q("[data-mine]"));
-  const timer = setInterval(() => { paintRound(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
+  const timer = setInterval(() => { paintRound(); keepBetBuilt(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
   state.live = spotPrice(symbol);
   const stops = [poll(loadRound, 5_000), poll(loadBets, 12_000), watchSpot(symbol, onSpot)];
-  const onWallet = () => { loadBets(); paintTicket(); };
+  const onWallet = () => { state.prepared = null; loadBets(); paintTicket(); };
   const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);
   document.addEventListener("session", onWallet);

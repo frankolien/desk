@@ -94,29 +94,103 @@ export function claimBet(position) {
 
 /// An Up or Down bet: wins waiting to be collected are collected first, AUSD moves across if
 /// the dollars there are short, then the bet is placed at the price that was on screen.
-export function placeBet({ round, side, usd, price, progress = () => {} }) {
+/// A bet built before anyone taps, so that the tap only has to sign and send it. Only the
+/// account's address is needed, and nothing is signed or spent by building one.
+export function prepareBet({ owner, round, side, usd, price }) {
+  return postJSON("/api/market-snapshot?view=bet-order", { owner, event: round.id, market: round.market, side: side === "up" ? 0 : 1, usd, price });
+}
+
+/// How long a bet built ahead may wait for its tap: Solana takes a transaction for about a
+/// minute after it was built.
+const PREPARED_MS = 30_000;
+/// Why a bet was turned down for good. Anything else on the quick way (a balance that was out
+/// of date, a build that had gone stale) is tried once more the long way, with fresh reads.
+const FINAL = new Set(["closing", "closed", "decided", "moved", "unlisted", "minimum", "invalid", "unknown"]);
+
+/// Places an Up or Down bet.
+///
+/// The quick way, when the page already knows the money is there (`account`, its own recent
+/// read of that side): sign the bet built ahead (`prepared`) and send it. Nothing is read and
+/// nothing is moved, so it takes as long as Solana does to land it.
+///
+/// The long way, when that side is short: waiting wins are collected, AUSD is moved across,
+/// fees are set aside if they have to be, and then the bet is placed.
+export function placeBet({ round, side, usd, price, account = null, prepared = null, progress = () => {} }) {
   return withKey(async (key, current) => {
     const who = key.address;
-    let overview = await read("bets", who);
-    for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
-      progress("Collecting a win first…");
-      const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: who, position: bet.id });
-      await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
-      overview = null;
+    const build = () => prepareBet({ owner: who, round, side, usd, price });
+    const send = (order) => postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+
+    if (account?.balance?.fuelled && account.balance.dollars >= usd - 0.005) {
+      try {
+        const order = prepared && Date.now() - prepared.at < PREPARED_MS ? prepared.order : await build();
+        await send(order);
+        return order;
+      } catch (error) {
+        if (!(error instanceof Refused) || FINAL.has(error.reason)) throw error;
+      }
     }
-    overview ??= await read("bets", who);
-    const needs = usd + (overview.balance.fuelled ? 0 : FEES_USD);
-    const short = needs - overview.balance.dollars;
-    if (short > 0.005) {
-      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("bets", who))?.balance?.dollars ?? 0) >= needs - 0.005 });
+
+    let overview = await read("bets", who);
+    const short = () => usd + (overview.balance.fuelled ? 0 : FEES_USD) - overview.balance.dollars;
+    // One line, said once, and only when there is something to wait for.
+    if (short() > 0.005 || !overview.balance.fuelled) progress("Getting your balance ready. This takes a few seconds, once.");
+    if (short() > 0.005) {
+      for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
+        const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: who, position: bet.id });
+        await send(claim);
+        overview = null;
+      }
+      overview ??= await read("bets", who);
+    }
+    if (short() > 0.005) {
+      const needs = usd + (overview.balance.fuelled ? 0 : FEES_USD);
+      await topUpSolana({ current, owner: who, short: short(), arrived: async () => ((await peek("bets", who))?.balance?.dollars ?? 0) >= needs - 0.005 });
       overview = await read("bets", who);
     }
-    await ensureFees(key, who, overview, progress);
-    progress("Placing your bet…");
-    const order = await postJSON("/api/market-snapshot?view=bet-order", { owner: who, event: round.id, market: round.market, side: side === "up" ? 0 : 1, usd, price });
-    await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+    await ensureFees(key, who, overview, () => {});
+    const order = await build();
+    await send(order);
     return order;
   });
+}
+
+/// After a bet, out of the person's way: wins that were waiting are collected, and once the
+/// bet's own deposits have come back, fees are set aside if the next bet would otherwise have
+/// to stop for them. Resolves to what was done, for the page to say.
+export function afterBet({ winners = [] } = {}) {
+  return withKey(async (key) => {
+    const who = key.address;
+    const done = { collected: 0, fees: false };
+    for (const bet of winners) {
+      try {
+        const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: who, position: bet.id });
+        await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(claim.transaction, key, PREDICTION) });
+        done.collected += 1;
+      } catch { /* it stays in the list with its Collect button */ }
+    }
+    // A bet holds some SOL for a few seconds until it has filled: looked at sooner, the
+    // account reads as short of fees when it isn't.
+    await wait(10_000);
+    const account = await peek("bets", who);
+    if (account && !account.balance.fuelled && account.balance.canFuel) {
+      await ensureFees(key, who, account, () => {});
+      done.fees = true;
+    }
+    return done;
+  }).catch(() => ({ collected: 0, fees: false }));
+}
+
+/// Where a placed bet ended up: "filled", "failed" (the stake came back) or "pending".
+export async function betOutcome(order) {
+  const id = order?.order?.id;
+  if (!id) return "pending";
+  for (let i = 0; i < 20; i += 1) {
+    await wait(1_200);
+    const seen = await fetch(`/api/market-snapshot?view=bet-status&order=${id}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+    if (seen?.status === "filled" || seen?.status === "failed") return seen.status;
+  }
+  return "pending";
 }
 
 /// Buys `usd` dollars of a token from the dollars on that side, topped up from the wallet first
