@@ -339,7 +339,7 @@ export default async function mount(el, params) {
   const stopPositions = mountPositions(q("[data-mine]"));
   const timer = setInterval(() => { paintRound(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
   state.live = spotPrice(symbol);
-  const stops = [poll(loadRound, 5_000), poll(loadBets, 6_000), watchSpot(symbol, onSpot)];
+  const stops = [poll(loadRound, 5_000), poll(loadBets, 12_000), watchSpot(symbol, onSpot)];
   const onWallet = () => { loadBets(); paintTicket(); };
   const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);

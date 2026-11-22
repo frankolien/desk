@@ -197,7 +197,7 @@ export async function order({ fetchImpl = fetch, owner, event, market, side, usd
   if (index !== 0 && index !== 1) return refusal(400, "Pick a side.", "invalid");
   const amount = Number(usd);
   if (!Number.isFinite(amount) || amount < MIN_USD) return refusal(400, `The smallest bet is $${MIN_USD}.`, "minimum");
-  const held = await holdings({ fetchImpl, owner });
+  const held = await holdings({ fetchImpl, owner, fresh: true });
   if (!held) return refusal(502, "Your predictions balance could not be read right now.", "unavailable");
   if (held.sol < MIN_SOL) return refusal(409, "Your predictions balance needs setting up first.", "fuel");
   const mint = mintFor(held, amount);

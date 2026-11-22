@@ -57,5 +57,5 @@ export async function refreshBalances() {
 export function startBalances() {
   document.addEventListener("wallet", () => refreshBalances());
   refreshBalances();
-  setInterval(() => { if (!document.hidden && connectedWallet()) refreshBalances(); }, 20_000);
+  setInterval(() => { if (!document.hidden && connectedWallet()) refreshBalances(); }, 30_000);
 }

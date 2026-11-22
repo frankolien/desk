@@ -463,7 +463,7 @@ export default async function mount(el, params) {
   paintHeader(); paintTicket(); paintTable();
   const stopPositions = mountPositions(q("[data-mine]"));
   const stops = [
-    poll(loadOverview, 6_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000),
+    poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000),
     onLive(() => { paintHeader(); tickCandle(); if (!state.working) paintTicket(); }),
   ];
   const onWallet = () => { loadOverview(); loadTrades(); paintTicket(); };

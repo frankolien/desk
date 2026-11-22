@@ -233,10 +233,48 @@ export async function sendSigned({ fetchImpl = fetch, transaction, apiKey }) {
 }
 
 /// What a wallet holds on Solana that matters to betting: both dollars and the SOL that pays fees.
-export async function holdings({ fetchImpl = fetch, owner, apiKey }) {
+async function readHoldings(fetchImpl, owner, apiKey) {
+  const { ok, json } = await call(fetchImpl, `/holdings/${owner}`, { base: ULTRA, apiKey }).catch(() => ({ ok: false }));
+  return ok && json ? json : null;
+}
+
+const HELD = new Map();
+const HELD_FRESH_MS = 8_000;
+const HELD_STANDS_MS = 60_000;
+
+/// Jupiter's answer for what the owner holds on that side, as it sent it. Jupiter answers this
+/// only a few times a window, and several pages ask at once (balance, positions, the ticket,
+/// the tokens held), so an answer is kept for eight seconds and shared by everyone asking in
+/// that time; when Jupiter won't answer, the last one stands for up to a minute rather than
+/// the page being told nothing. `fresh` asks again regardless, for the moment before money
+/// moves, and falls back the same way.
+export async function holdingsJSON({ fetchImpl = fetch, owner, apiKey, fresh = false }) {
   if (!solanaAddress(owner)) return null;
-  const { ok, json } = await call(fetchImpl, `/holdings/${owner}`, { base: ULTRA, apiKey });
-  if (!ok || !json) return null;
+  // A caller that brings its own fetch (a test) gets no memory.
+  if (fetchImpl !== fetch) return readHoldings(fetchImpl, owner, apiKey);
+  const seen = HELD.get(owner);
+  if (seen?.value && !fresh && Date.now() - seen.at < HELD_FRESH_MS) return seen.value;
+  if (seen?.pending) return seen.pending;
+  const pending = (async () => {
+    let value = await readHoldings(fetchImpl, owner, apiKey);
+    if (!value) {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      value = await readHoldings(fetchImpl, owner, apiKey);
+    }
+    const last = HELD.get(owner);
+    if (value) { HELD.set(owner, { at: Date.now(), value }); return value; }
+    HELD.set(owner, { at: last?.at ?? 0, value: last?.value ?? null });
+    return last?.value && Date.now() - last.at < HELD_STANDS_MS ? last.value : null;
+  })();
+  HELD.set(owner, { at: seen?.at ?? 0, value: seen?.value ?? null, pending });
+  if (HELD.size > 2_000) for (const [key, entry] of HELD) { if (!entry.pending && Date.now() - entry.at > HELD_STANDS_MS) HELD.delete(key); }
+  return pending;
+}
+
+/// The dollars and SOL on that side: USDC that arrived from Desk, JupUSD that bets paid out.
+export async function holdings({ fetchImpl = fetch, owner, apiKey, fresh = false }) {
+  const json = await holdingsJSON({ fetchImpl, owner, apiKey, fresh });
+  if (!json) return null;
   const held = (mint) => (Array.isArray(json.tokens?.[mint]) ? json.tokens[mint] : []).reduce((sum, account) => sum + (Number(account?.uiAmount) || 0), 0);
   const raw = (mint) => (Array.isArray(json.tokens?.[mint]) ? json.tokens[mint] : []).reduce((sum, account) => sum + (Number(account?.amount) || 0), 0);
   return { sol: Number(json.uiAmount) || 0, usdc: held(USDC), jupusd: held(JUPUSD), usdcRaw: raw(USDC), jupusdRaw: raw(JUPUSD) };

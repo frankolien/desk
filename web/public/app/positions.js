@@ -180,7 +180,7 @@ export function mountPositions(host) {
   });
 
   paint();
-  const stops = [poll(load, 8_000)];
+  const stops = [poll(load, 15_000)];
   // Between reads, profit follows the price on screen and bets count down.
   const timer = setInterval(() => { if (state.tab === "open" && cache.open?.rows.some((r) => r.kind !== "tokens") && !state.working && !host.matches(":hover")) paint(); }, 1_000);
   const onWallet = () => { paint(); load(); };

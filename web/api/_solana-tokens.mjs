@@ -11,7 +11,7 @@
 ///   POST view=meme-order            { owner, mint, side: buy, usd } or { owner, mint, side: sell, fraction }
 ///   POST view=meme-send             { transaction, request, kind } → sent
 
-import { JUPUSD, SOL, USDC, swapSend } from "./_jupiter.mjs";
+import { JUPUSD, SOL, USDC, holdingsJSON, swapSend } from "./_jupiter.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
 import { expect, landed } from "./_usage.mjs";
 
@@ -138,8 +138,9 @@ async function describe(fetchImpl, mints) {
 /// What the owner holds on Ultra's reading, raw amounts kept as strings: memecoin supplies
 /// overflow a double's exact range.
 async function rawHoldings(fetchImpl, owner) {
-  const { ok, json } = await getJSON(fetchImpl, `${ULTRA}/holdings/${owner}`);
-  if (!ok || !json) return null;
+  // The same answer the balance is read from, so the two never ask Jupiter twice.
+  const json = await holdingsJSON({ fetchImpl, owner });
+  if (!json) return null;
   const tokens = json.tokens && typeof json.tokens === "object" ? json.tokens : {};
   return Object.entries(tokens).map(([mint, accounts]) => {
     const list = Array.isArray(accounts) ? accounts : [];
