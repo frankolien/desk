@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { hashTypedData, verifyTypedData } from "viem";
 
-import { PERPS, PREDICTION, Refused, SOLANA_CHAIN, SWAPS, checkAnyChainSend, signSolana } from "../public/app/bets.js";
+import { PERPS, PREDICTION, Refused, SOLANA_CHAIN, SWAPS, checkAnyChainSend, checkMonSwap, signSolana } from "../public/app/bets.js";
+import { swapTransaction, summarizeSwap } from "../api/swap-quote.mjs";
 import { SWAP_PROGRAMS } from "../api/_solana-tokens.mjs";
 import { deriveSolanaKey, deriveWallet } from "../public/app/keys.js";
 import { compileTransaction } from "../api/_solana-tx.mjs";
@@ -79,4 +80,23 @@ test("a token swap is signed against the same programs the server holds it to, a
   assert.throws(() => signSolana(tx("PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"), solana, SWAPS), /program/);
   assert.throws(() => signSolana(tx("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"), solana, SWAPS), /program/);
   assert.throws(() => signSolana(tx("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re"), solana, SWAPS), /isn't addressed to your account/);
+});
+
+test("a MON-for-AUSD swap is signed only as the server builds one: to the allowance holder, carrying exactly the MON sold", () => {
+  const wei = 100n * 10n ** 18n;
+  // What 0x answers, shaped as the server's own check and summary leave it.
+  const answer = { sellAmount: wei.toString(), buyAmount: "1316419", minBuyAmount: "1303255", totalNetworkFee: "44886885000000000",
+    transaction: { to: "0x0000000000001ff3684f28c67538d4d072c22734", data: "0x2213bc0b" + "00".repeat(64), value: wei.toString() } };
+  const side = "MON";
+  const built = swapTransaction(answer, wei.toString(), side);
+  assert.ok(built, "the server accepts its own shape");
+  const quote = summarizeSwap(answer, built, wei.toString(), side);
+  assert.deepEqual(checkMonSwap(quote, wei), built);
+  const changed = (mutate) => { const q = JSON.parse(JSON.stringify(quote)); mutate(q); return checkMonSwap(q, wei); };
+  assert.equal(changed((q) => { q.transaction.to = "0x1111111111111111111111111111111111111111"; }), null);
+  assert.equal(changed((q) => { q.transaction.value = (wei + 1n).toString(); }), null);
+  assert.equal(changed((q) => { q.transaction.chainId = 1; }), null);
+  assert.equal(changed((q) => { q.receive.symbol = "MON"; }), null);
+  assert.equal(changed((q) => { q.receive.minimum = "0"; }), null);
+  assert.equal(checkMonSwap(quote, wei - 1n), null);
 });

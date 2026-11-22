@@ -106,6 +106,22 @@ export function checkAnyChainSend(prepared, { wallet, amountRaw, chainId, recipi
   };
 }
 
+// ---------- MON to AUSD ----------
+
+const ALLOWANCE_HOLDER = "0x0000000000001ff3684f28c67538d4d072c22734";
+
+/// A prepared MON-for-AUSD swap, held to the rule the server applies before handing one over:
+/// it calls 0x's allowance holder on Monad and carries exactly the MON being sold, so the most
+/// a bad route can take is that MON. Returns the transaction to sign, or null.
+export function checkMonSwap(quote, wei) {
+  const tx = quote?.transaction;
+  const ok = tx && Number(tx.chainId) === MONAD && String(tx.to ?? "").toLowerCase() === ALLOWANCE_HOLDER
+    && /^0x[0-9a-fA-F]{8,}$/.test(tx.data ?? "") && /^\d+$/.test(String(tx.value ?? "")) && BigInt(tx.value) === wei
+    && quote.pay?.symbol === "MON" && quote.pay?.wei === wei.toString()
+    && quote.receive?.symbol === "AUSD" && Number(quote.receive?.minimum) > 0;
+  return ok ? tx : null;
+}
+
 // ---------- moving AUSD to the Solana side ----------
 
 export async function postJSON(path, body) {

@@ -1,4 +1,5 @@
-import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, navigate } from "../app.js";
+import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, navigate, refreshView } from "../app.js";
+import { openConvert } from "../convert.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 
 const CSS = `<style>
@@ -29,6 +30,8 @@ const CSS = `<style>
 .wl-list { display: grid; }
 .wl-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px solid var(--line); color: inherit; }
 .wl-row:last-child { border-bottom: 0; }
+.wl-convert { justify-self: start; height: 22px; padding: 0 9px; margin-top: 2px; border-radius: 7px; background: var(--brand-soft); color: #b3a6ff; font-size: 12px; font-weight: 700; }
+.wl-convert:hover { background: var(--brand); color: #fff; }
 a.wl-row:hover { background: rgba(255, 255, 255, 0.025); }
 .wl-row .name { display: grid; gap: 1px; min-width: 0; }
 .wl-row .name b { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -246,6 +249,12 @@ export default async function mount(el, params) {
 
   const list = $("[data-list]", el);
   const foot = $("[data-foot]", el);
+  list.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-convert]")) return;
+    event.preventDefault();
+    // The wallet is read again once the swap has settled, so the MON is gone and the AUSD is there.
+    openConvert({ onDone: () => setTimeout(refreshView, 2_500) });
+  });
   const tabs = {
     positions() {
       if (!holdings.length) return [`<div class="empty">Nothing held here.</div>`, ""];
@@ -256,8 +265,10 @@ export default async function mount(el, params) {
           ? `<span class="num ${dirClass(lt.unrealized)}">${fmtPct(lt.unrealized / cost)}</span>`
           : `<span class="muted">${fmtAmount(h.balance)} ${esc(h.symbol)}</span>`;
         const where = h.desk ? "Set aside for perps" : h.chain;
+        // MON left in your own wallet isn't part of the AUSD balance until it is converted.
+        const spare = own && connectedWallet()?.via === "passkey" && !h.desk && !h.contract && h.chainIndex === "143" && h.symbol === "MON" && (h.value ?? 0) >= 0.5;
         const inner = `${logo(tokenLogo(h.chainIndex, h.contract), h.symbol, 36)}
-          <div class="name"><b>${esc(h.symbol)}</b><span>${esc(where)}</span></div>
+          <div class="name"><b>${esc(h.symbol)}</b>${spare ? `<button class="wl-convert" type="button" data-convert>Convert to AUSD</button>` : `<span>${esc(where)}</span>`}</div>
           <div class="right"><b class="num">${fmtUsd(h.value)}</b>${under}</div>`;
         if (h.desk) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
         return h.contract ? `<a class="wl-row" href="/app/token/${esc(h.chainIndex)}/${esc(h.contract)}" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;

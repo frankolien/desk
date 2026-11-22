@@ -510,6 +510,13 @@ const TERMINALS = new Set(["perps", "token", "predict", "trade"]);
 let unmount = null;
 let mountToken = 0;
 
+/// Mounts the page on screen again, reading everything anew: for a page whose numbers just
+/// changed because of something done on it.
+export function refreshView() {
+  cache.clear();
+  render();
+}
+
 export function navigate(path, { replace = false } = {}) {
   if (path === location.pathname + location.search) return;
   history[replace ? "replaceState" : "pushState"]({}, "", path);
