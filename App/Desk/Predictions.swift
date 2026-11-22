@@ -256,6 +256,8 @@ final class PredictionsAccount {
     private(set) var owner: String?
     private(set) var overview: BetsOverview?
     private var wallet: String?
+    /// When the balance was last read. A read this recent is acted on without asking again.
+    private var readAt: Date?
 
     var isOn: Bool { owner != nil }
     var dollars: Double { overview?.balance.dollars ?? 0 }
@@ -274,6 +276,8 @@ final class PredictionsAccount {
         self.wallet = wallet
         owner = wallet.flatMap { UserDefaults.standard.string(forKey: Self.key($0)) }
         overview = nil
+        readAt = nil
+        built = nil
         #if DEBUG
         // Another balance, to look at: nothing can be signed for it.
         let arguments = ProcessInfo.processInfo.arguments
@@ -324,7 +328,7 @@ final class PredictionsAccount {
         }
         #endif
         guard let owner else { return }
-        if let fresh = try? await BetsAPI.overview(owner: owner), owner == self.owner { overview = fresh }
+        if let fresh = try? await BetsAPI.overview(owner: owner), owner == self.owner { overview = fresh; readAt = .now }
     }
 
     /// One Face ID, to learn the address the balance lives at. Nothing is signed.
@@ -412,25 +416,105 @@ final class PredictionsAccount {
         await refresh()
     }
 
-    /// One bet, paid from wherever the money is, under one Face ID: the predictions side is
-    /// topped up from the wallet if it's short, set up if this is the first bet, and then the
-    /// bet is placed. Returns the bet and how its fill ended: filled, failed or pending.
+    // MARK: A bet built ahead
+
+    /// A bet built while its ticket is open, so that the hold only has to sign it and send it.
+    private struct Built { let key: String; let order: BetOrder; let at: Date; let shown: Double }
+    private var built: Built?
+    private var isBuilding = false
+    private var buildAfter = Date.distantPast
+
+    private static func builtKey(_ event: String, _ market: String, _ side: Int, _ usd: Double) -> String { "\(event)|\(market)|\(side)|\(usd)" }
+
+    /// Whether the predictions side alone can pay for a bet of `usd` right now, going by a
+    /// read recent enough to act on without asking again.
+    func paysNow(_ usd: Double) -> Bool {
+        guard let balance = overview?.balance, let readAt, Date.now.timeIntervalSince(readAt) < 30 else { return false }
+        return balance.fuelled && balance.dollars >= usd - 0.005
+    }
+
+    /// Called about once a second while a ticket is open: keeps the bet on it built, as long
+    /// as the predictions side can pay for it. Built again when the ticket changes, when the
+    /// price has moved a cent, and every fifteen seconds. Nothing is signed or spent by it.
+    func keepBuilt(event: String, market: String, side: Int, usd: Double, shown: Double) async {
+        guard let owner, paysNow(usd) else { return }
+        let key = Self.builtKey(event, market, side, usd)
+        let have = built?.key == key ? built : nil
+        let age = have.map { Date.now.timeIntervalSince($0.at) } ?? .infinity
+        let stale = have == nil || age > 15 || (age > 3 && abs(shown - (have?.shown ?? shown)) >= 0.01)
+        guard stale, !isBuilding, Date.now >= buildAfter else { return }
+        isBuilding = true
+        defer { isBuilding = false }
+        do {
+            let order = try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd, price: shown)
+            built = Built(key: key, order: order, at: .now, shown: shown)
+        } catch {
+            buildAfter = Date.now.addingTimeInterval(5)
+        }
+    }
+
+    /// The bet built ahead for exactly this, if it is fresh enough to send (Solana takes a
+    /// transaction for about a minute) and the price hasn't moved against the person since.
+    /// Taken once: whatever happens to it, the next bet is a new one.
+    private func takeBuilt(event: String, market: String, side: Int, usd: Double, seen: Double?) -> BetOrder? {
+        defer { built = nil }
+        guard let built, built.key == Self.builtKey(event, market, side, usd), Date.now.timeIntervalSince(built.at) < 30 else { return nil }
+        if let seen, seen - built.shown > max(0.02, built.shown * 0.1) { return nil }
+        return built.order
+    }
+
+    /// What the quick way carries on from: the build said the side can't pay as it stands, so
+    /// the read of it was out of date. Nothing was sent, so nothing can land twice. A bet
+    /// that was sent and refused, or whose outcome isn't known, is never sent again unasked.
+    private static let cannotPay: Set<String> = ["funds", "fuel", "unavailable"]
+
+    /// One bet, paid from wherever the money is, under one Face ID.
+    ///
+    /// The quick way, when the predictions side can pay: the bet built while the ticket was
+    /// open is signed and sent, and nothing else happens first. Wins are collected and the
+    /// balances read afterwards, out of the way.
+    ///
+    /// The long way, when it is short: the side is topped up from the wallet, set up if this
+    /// is the first bet, and then the bet is placed. Returns the bet; its fill is followed by
+    /// `settle`.
     func bet(event: String, market: String, side: Int, usd: Double, price: Double? = nil, model: AppModel,
              progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> (order: BetOrder, status: String) {
         guard let wallet = model.address else { throw BetsAPI.Failure(sentence: "Sign in to bet.", reason: "off") }
+        if paysNow(usd) {
+            let ready = takeBuilt(event: event, market: market, side: side, usd: usd, seen: price)
+            do {
+                let order: BetOrder = try await model.withSolana { solana in
+                    let order: BetOrder
+                    if let ready { order = ready } else {
+                        order = try await BetsAPI.order(owner: solana.address, event: event, market: market, side: side, usd: usd, price: price)
+                    }
+                    let signed = try Self.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
+                    try await BetsAPI.send(signed)
+                    return order
+                }
+                Task { await self.refresh(); await model.refreshBalances() }
+                return (order, "pending")
+            } catch let failure as BetsAPI.Failure where Self.cannotPay.contains(failure.reason ?? "") {
+                await refresh()
+            }
+        }
+
+        // One line, said once: the steps behind it aren't the person's to follow.
+        progress("Getting your balance ready…")
+        let quiet: @MainActor @Sendable (String) -> Void = { _ in }
         let short = shortfall(for: usd)
-        if short > 0 { try await model.coverFromTrading(short * 1.012 + 0.05, progress: progress) }
+        if short > 0 { try await model.coverFromTrading(short * 1.012 + 0.05, progress: quiet) }
         let inWallet = model.walletAUSD.value ?? .zero
         let order: BetOrder = try await model.withWalletAndSolana { [self] walletKey, solana in
             let owner = solana.address
             await self.adopt(owner)
             // Winnings are spent like any other money: claimed here, inside the same Face ID.
-            try await self.claimWins(owner: owner, key: solana, progress: progress)
+            try await self.claimWins(owner: owner, key: solana, progress: quiet)
 
             try await self.fund(short: await self.shortfall(for: usd), inWallet: inWallet, wallet: wallet, owner: owner,
-                                walletKey: walletKey, solana: solana, progress: progress) { await self.shortfall(for: usd) <= 0.005 }
+                                walletKey: walletKey, solana: solana, progress: quiet) { await self.shortfall(for: usd) <= 0.005 }
 
-            await progress("Placing your bet…")
+            await progress("Placing…")
             let order = try await BetsAPI.order(owner: owner, event: event, market: market, side: side, usd: usd, price: price)
             let signed = try Self.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
             try await BetsAPI.send(signed)
@@ -438,8 +522,18 @@ final class PredictionsAccount {
         }
         // Jupiter's execute answers once the bet has landed; the fill follows in a few seconds
         // and is followed in the background (`settle`), so nobody watches a spinner for it.
-        await model.refreshBalances()
+        Task { await model.refreshBalances() }
         return (order, "pending")
+    }
+
+    /// After a bet has filled, inside an open trading session: if the next bet would have to
+    /// stop to set fees aside, they are set aside now. Looked at a few seconds after the fill,
+    /// since a bet holds some SOL until then and the side reads as short when it isn't.
+    func readyNext(model: AppModel) async {
+        try? await Task.sleep(for: .seconds(8))
+        await refresh()
+        guard let balance = overview?.balance, !balance.fuelled, balance.canFuel, model.isTradingSessionOpen else { return }
+        try? await fuel(model: model)
     }
 
     /// Gets the Solana side ready to spend: tops it up from the wallet when it's `short` of

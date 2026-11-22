@@ -48,6 +48,7 @@ struct BetTicketSheet: View {
         case placed(BetOrder, filled: Bool)
         case failed(String)
     }
+    private struct BuildKey: Equatable { let first: Bool; let amount: String; let cents: Int }
 
     /// A bet takes a few seconds to land, and one that tops up first longer, so the last
     /// stretch of a round is closed to new ones.
@@ -104,6 +105,22 @@ struct BetTicketSheet: View {
         .task {
             await account.refresh()
             await app.refreshBalances()
+        }
+        // The bet for what the ticket says is kept built while it's open, so the hold only
+        // signs and sends. Restarted when the side, the amount or the price (to the cent)
+        // changes; the short pause keeps typing an amount from building one per digit.
+        .task(id: BuildKey(first: isFirst, amount: amount, cents: Int((picked.price * 100).rounded()))) {
+            try? await Task.sleep(for: .milliseconds(250))
+            var seconds = 0
+            while !Task.isCancelled {
+                if seconds % 10 == 9 { await account.refresh() }
+                if let market = ticket.market, phase == .idle, stake >= Self.minimum, picked.price > 0.02, picked.price < 0.98,
+                   (ticket.closes.map { $0.timeIntervalSinceNow } ?? .infinity) > 32 {
+                    await account.keepBuilt(event: ticket.event, market: market, side: isFirst ? 0 : 1, usd: stake, shown: picked.price)
+                }
+                try? await Task.sleep(for: .seconds(1))
+                seconds += 1
+            }
         }
         #if DEBUG
         .onAppear {
@@ -287,8 +304,9 @@ struct BetTicketSheet: View {
         case .idle, .failed:
             if ticket.market == nil {
                 primary("Betting opens soon", disabled: true) {}
-            } else if picked.price <= 0 || picked.price >= 1 {
-                // Priced at nothing or a full dollar: it's as good as decided, so nobody sells it.
+            } else if picked.price <= 0.02 || picked.price >= 0.98 {
+                // At 2c or 98c it's as good as decided, and the server won't build a bet on it:
+                // said here, before the hold, not after it.
                 primary("\(name) can't be bet on now", disabled: true) {}
             } else if stake <= 0 {
                 primary("Enter amount", disabled: true) {}
@@ -351,13 +369,14 @@ struct BetTicketSheet: View {
         // The price on screen when the person tapped: the bet is refused if it's worse by the
         // time their money has crossed over.
         let seen = picked.price
-        phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
+        phase = .working(app.isTradingSessionOpen ? "Placing…" : "Confirm with Face ID")
         Task {
             do {
                 let placed = try await account.bet(event: ticket.event, market: market, side: side, usd: usd, price: seen, model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 withAnimation(.snappy) { phase = .placed(placed.order, filled: false) }
                 let settled = await account.settle(placed.order)
+                Task { await account.readyNext(model: app) }
                 if settled == "failed" {
                     phase = .failed("Jupiter couldn't fill this bet. Your stake is back in your balance.")
                 } else if case .placed = phase {
