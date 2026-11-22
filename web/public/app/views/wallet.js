@@ -1,4 +1,5 @@
 import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, navigate, refreshView } from "../app.js";
+import { balances, refreshBalances } from "../balance.js";
 import { openConvert } from "../convert.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 
@@ -91,6 +92,10 @@ export default async function mount(el, params) {
     el.innerHTML = `${CSS}<div class="wl"><div class="empty">This wallet could not be read right now.</div></div>`;
     return;
   }
+  // Your own portfolio is everything the balance at the top counts. The dollars that pay for
+  // perps and bets don't sit in this wallet, so the wallet's read alone leaves them out: on
+  // 22 Nov 2026 that made $33 read as $2.93 here while the top of the page still said $33.
+  const side = own ? (balances().side ?? (await refreshBalances().catch(() => null))?.side ?? null) : null;
   if (!el.isConnected) return;
   remember(address);
 
@@ -100,7 +105,11 @@ export default async function mount(el, params) {
   const ready = ledger.status === "ready";
   const indexing = ledger.status === "indexing";
   const logos = data.logos ?? {};
-  const holdings = [...(data.holdings ?? [])].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const held = [...(data.holdings ?? [])];
+  const ausd = held.find((h) => h.symbol === "AUSD" && h.chainIndex === "143" && !h.desk);
+  if (side > 0.004) held.push({ symbol: "AUSD", chainIndex: "143", contract: ausd?.contract ?? null, chain: "", value: side, balance: side, ready: true });
+  const holdings = held.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const portfolio = data.portfolio == null && !(side > 0) ? null : (data.portfolio ?? 0) + (side ?? 0);
   const ledgerTokens = new Map((ledger.tokens ?? []).map((t) => [String(t.token).toLowerCase(), t]));
   const trades = [...(ledger.trades ?? [])].sort((a, b) => b.time - a.time);
   const explorer = isEvm ? `https://monadscan.com/address/${address}` : `https://solscan.io/account/${address}`;
@@ -127,6 +136,8 @@ export default async function mount(el, params) {
           <span class="sub">${desk.account ? `AUSD set aside for perps${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
         <div class="cell stat"><span class="eyebrow">Wallet AUSD</span><span class="num">${fmtUsd(desk.walletAusd)}</span>
           ${own ? `<a class="sub" href="/app" data-link>${desk.account ? "Add funds or trade" : "Open your desk on Trade"}</a>` : `<span class="sub">Ready to deposit</span>`}</div>
+        ${side > 0.004 ? `<div class="cell stat" style="grid-column:1 / -1"><span class="eyebrow">Ready for perps and bets</span><span class="num">${fmtUsd(side)}</span>
+          <span class="sub">Part of your AUSD balance, already in place so trades and bets go straight through</span></div>` : ""}
       </div>` : "";
   const tab0 = ["positions", "closed", "activity"].includes(params.query?.tab) ? params.query.tab : "positions";
   let window_ = WINDOWS.some(([k]) => k === params.query?.window) ? params.query.window : "7d";
@@ -143,7 +154,7 @@ export default async function mount(el, params) {
         <div class="seg seg-sm" role="tablist" data-windows>${WINDOWS.map(([k, label]) => `<button type="button" role="tab" data-window="${k}" aria-selected="${k === window_}">${label}</button>`).join("")}</div></div>
       <div data-pnl></div>
       <div class="wl-cells">
-        <div class="cell stat"><span class="eyebrow">Portfolio value</span><span class="num">${fmtUsd(data.portfolio, { compact: true })}</span>${chainChips}</div>
+        <div class="cell stat"><span class="eyebrow">Portfolio value</span><span class="num">${fmtUsd(portfolio, { compact: true })}</span>${chainChips}</div>
         <div class="cell stat"><span class="eyebrow">Unrealized</span><span class="num ${dirClass(unreal)}">${indexing ? "…" : fmtUsd(unreal, { sign: true })}</span></div>
       </div>
       ${deskCells}
@@ -264,13 +275,13 @@ export default async function mount(el, params) {
         const under = !h.desk && lt && cost > 0 && lt.unrealized != null
           ? `<span class="num ${dirClass(lt.unrealized)}">${fmtPct(lt.unrealized / cost)}</span>`
           : `<span class="muted">${fmtAmount(h.balance)} ${esc(h.symbol)}</span>`;
-        const where = h.desk ? "Set aside for perps" : h.chain;
+        const where = h.ready ? "Ready for perps and bets" : h.desk ? "Set aside for perps" : h.chain;
         // MON left in your own wallet isn't part of the AUSD balance until it is converted.
         const spare = own && connectedWallet()?.via === "passkey" && !h.desk && !h.contract && h.chainIndex === "143" && h.symbol === "MON" && (h.value ?? 0) >= 0.5;
         const inner = `${logo(tokenLogo(h.chainIndex, h.contract), h.symbol, 36)}
           <div class="name"><b>${esc(h.symbol)}</b>${spare ? `<button class="wl-convert" type="button" data-convert>Convert to AUSD</button>` : `<span>${esc(where)}</span>`}</div>
           <div class="right"><b class="num">${fmtUsd(h.value)}</b>${under}</div>`;
-        if (h.desk) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
+        if (h.desk || h.ready) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
         return h.contract ? `<a class="wl-row" href="/app/token/${esc(h.chainIndex)}/${esc(h.contract)}" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
       });
       return [rows.join(""), `Showing ${rows.length} of ${holdings.length} assets`];
