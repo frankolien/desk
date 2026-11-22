@@ -23,9 +23,12 @@ struct MarketScreen: View {
     @State private var tokenShelf: TokenShelves.Kind = .crypto
     @State private var tokenShelves = TokenShelves()
     @State private var tokensExpanded = false
-    @State private var predictions = PredictionsModel()
-    @State private var predictionCategory: PredictionCategory = .trending
-    @State private var openEvent: PredictionEvent?
+    @State private var board = BoardModel()
+    @State private var boardCategory: BoardShelf = .all
+    @State private var openEvent: BoardEvent?
+    /// The whole board, opened as a sheet, narrowed to where the person came from.
+    @State private var boardSheet: BoardEntry?
+    @State private var boardPick: BoardScreen.Pick?
     @State private var showsUpDown = false
     @State private var selectedTrader: TraderSnapshot?
     @State private var openToken: TokenOpenRequest.Target?
@@ -120,13 +123,28 @@ struct MarketScreen: View {
                 SpotTokenPage(target: target, model: model)
                     .toolbar(.hidden, for: .tabBar)
             }
-            .navigationDestination(item: $openEvent) { event in PredictionDetailScreen(summary: event, app: model) }
+            .navigationDestination(item: $openEvent) { event in BoardEventScreen(summary: event, app: model) }
+            .sheet(item: $boardSheet) { entry in
+                BoardScreen(app: model, board: board, filter: entry.filter)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $boardPick) { pick in
+                BetTicketSheet(app: model, ticket: BetTicket(event: pick.event, option: pick.option), first: pick.option.side == 0)
+                    .presentationDragIndicator(.visible)
+            }
             .navigationDestination(item: $openWallet) { address in
                 TrackedWalletProfile(address: address, model: model)
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
-            .task { await predictions.load(.trending) }
+            .task {
+                await board.loadTop()
+                while !Task.isCancelled {
+                    await board.load(BoardFilter())
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
@@ -170,12 +188,18 @@ struct MarketScreen: View {
                     try? await Task.sleep(for: .seconds(6))
                     jumpToExplore += 1
                 }
-                if arguments.contains("-predictions-soon") { predictionCategory = .soon }
                 if arguments.contains("-open-updown") { showsUpDown = true }
+                if arguments.contains("-open-board") {
+                    var filter = BoardFilter()
+                    if arguments.contains("-board-sports") { filter.category = "sports" }
+                    if let index = arguments.firstIndex(of: "-board-sport"), index + 1 < arguments.count { filter.category = "sports"; filter.sport = arguments[index + 1] }
+                    if arguments.contains("-board-live") { filter.liveOnly = true }
+                    boardSheet = BoardEntry(filter: filter)
+                }
                 guard arguments.contains("-open-prediction") else { return }
-                while predictions.lists[.trending] == nil { try? await Task.sleep(for: .milliseconds(300)) }
-                let events = predictions.lists[.trending] ?? []
-                openEvent = events.first { $0.count > 3 } ?? events.first
+                while board.pages[BoardFilter()] == nil { try? await Task.sleep(for: .milliseconds(300)) }
+                let events = board.pages[BoardFilter()]?.events ?? []
+                openEvent = arguments.contains("-prediction-question") ? events.first { !$0.isGame } : events.first { $0.isGame } ?? events.first
             }
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("-open-news") else { return }
@@ -340,20 +364,30 @@ struct MarketScreen: View {
     /// The same strip as Hot Markets, for what people are betting on today.
     private var hotPredictions: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                sectionTitle("Hot Predictions")
-                Text("Most traded on Polymarket today")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(DeskColor.nightMuted.color)
+            Button { boardSheet = BoardEntry(filter: BoardFilter()) } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        sectionTitle("Predictions")
+                        Text("Sports, crypto, politics: most traded today")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(DeskColor.nightMuted.color)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     Button { showsUpDown = true } label: { UpDownEntryCard() }
                         .buttonStyle(.plain)
-                    if let events = predictions.lists[.trending], !events.isEmpty {
+                    if let events = board.pages[BoardFilter()]?.events, !events.isEmpty {
                         ForEach(events.prefix(8)) { event in
-                            Button { openEvent = event } label: { HotPredictionCard(event: event) }
+                            Button { openEvent = event } label: { BoardHotCard(event: event) }
                                 .buttonStyle(.plain)
                         }
                     } else {
@@ -362,25 +396,42 @@ struct MarketScreen: View {
                 }
                 .padding(.horizontal, 16)
             }
+            if !board.top.isEmpty {
+                BoardTopCategories(ranks: board.top) { rank in
+                    boardSheet = BoardEntry(filter: BoardFilter(category: rank?.id ?? "all"))
+                }
+                .padding(.horizontal, 16)
+            }
         }
     }
 
     @ViewBuilder
     private var predictionRows: some View {
-        let events = predictions.lists[predictionCategory] ?? []
-        if events.isEmpty {
-            if predictions.failed.contains(predictionCategory) {
-                emptyShelf("Predictions couldn't load. Pull down to try again.")
-            } else {
-                placeholderRows(3)
-            }
-        } else {
-            VStack(spacing: 10) {
-                ForEach(events) { event in
-                    Button { openEvent = event } label: { PredictionEventCard(event: event) }
-                        .buttonStyle(.plain)
+        let filter = boardCategory.filter
+        if let page = board.pages[filter], !page.events.isEmpty {
+            VStack(spacing: 12) {
+                ForEach(page.events.prefix(6)) { event in
+                    if event.isGame && event.teams.count == 2 {
+                        BoardGameCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                    } else {
+                        BoardQuestionCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                    }
                 }
+                Button { boardSheet = BoardEntry(filter: filter) } label: {
+                    Text(boardCategory == .all ? "See all predictions" : "See all in \(boardCategory.rawValue)")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightText.color)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(Color.white.opacity(0.07), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
+        } else if board.failed.contains(filter) {
+            emptyShelf("Predictions couldn't load. Pull down to try again.")
+        } else {
+            placeholderRows(3)
         }
     }
 
@@ -437,13 +488,13 @@ struct MarketScreen: View {
                     }
                     .padding(.bottom, 6)
                 }
-                subChips(PredictionCategory.allCases, selected: predictionCategory) { predictionCategory = $0 }
+                subChips(BoardShelf.allCases, selected: boardCategory) { boardCategory = $0 }
                 predictionRows
             case .watchlist: watchlistRows
             }
         }
         .task(id: tokenShelf) { await tokenShelves.load(tokenShelf) }
-        .task(id: predictionCategory) { await predictions.load(predictionCategory) }
+        .task(id: boardCategory) { await board.load(boardCategory.filter) }
     }
 
     /// The second row under Tokens: quieter than the shelves above it.
