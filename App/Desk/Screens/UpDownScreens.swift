@@ -57,6 +57,9 @@ final class UpDownFeed {
     enum Source: Equatable { case chainlink, approximate }
 
     private(set) var points: [Point] = []
+    /// The part of the round from before the screen was open; see `fill(start:beat:)`.
+    private(set) var rough: [Point] = []
+    private var filled: String?
     private(set) var source: Source = .chainlink
     private var symbol: String?
     private var generation = 0
@@ -86,6 +89,8 @@ final class UpDownFeed {
         guard feed != symbol else { return }
         symbol = feed
         points = []
+        rough = []
+        filled = nil
         raw = []
         offset = nil
         calibrated = nil
@@ -121,6 +126,44 @@ final class UpDownFeed {
             guard let average = await Self.minuteBefore(start, coin: coin), mine == generation else { return }
             apply(offset: average - beat)
         }
+    }
+
+    /// Chainlink's price is only heard from now on, and for the last minute. The part of a
+    /// round before that is another market's minute prices, moved to pass exactly through the
+    /// two prices that are known: the price to beat at `start`, and the first price heard.
+    /// The chart draws it fainter than the line it leads into.
+    func fill(start: Date, beat: Double) {
+        guard source == .chainlink, beat > 0 else { return }
+        let lead = start.addingTimeInterval(-90)
+        guard let first = points.first(where: { $0.time >= lead }) else { return }
+        let key = "\(start.timeIntervalSince1970):\(first.time.timeIntervalSince1970)"
+        guard key != filled else { return }
+        filled = key
+        // Everything since the round opened was heard: nothing to fill.
+        guard first.time > start.addingTimeInterval(2) else { rough = []; return }
+        let mine = generation, coin = hyperliquidCoin
+        Task {
+            let prices = await Self.opensAndCloses(coin: coin, since: start.addingTimeInterval(-120))
+            guard mine == generation, filled == key, source == .chainlink,
+                  let atStart = Self.value(of: prices, at: start), let atFirst = Self.value(of: prices, at: first.time) else { return }
+            let offStart = beat - atStart, offFirst = first.price - atFirst
+            let span = first.time.timeIntervalSince(start)
+            let between = prices.filter { $0.time > start && $0.time < first.time.addingTimeInterval(-1) }
+            rough = [Point(time: start, price: beat)] + between.map { point in
+                Point(time: point.time, price: point.price + offStart + (offFirst - offStart) * point.time.timeIntervalSince(start) / span)
+            }
+        }
+    }
+
+    /// The price at `date` on the straight line between the two points either side of it.
+    nonisolated private static func value(of points: [Point], at date: Date) -> Double? {
+        guard let first = points.first, let last = points.last, date >= first.time else { return nil }
+        if date >= last.time { return last.price }
+        for (before, after) in zip(points, points.dropFirst()) where date >= before.time && date <= after.time {
+            let length = after.time.timeIntervalSince(before.time)
+            return length > 0 ? before.price + (after.price - before.price) * date.timeIntervalSince(before.time) / length : before.price
+        }
+        return nil
     }
 
     private var hyperliquidCoin: String { (symbol ?? "btc/usd").split(separator: "/").first.map { $0.uppercased() } ?? "BTC" }
@@ -201,6 +244,8 @@ final class UpDownFeed {
         task?.cancel(with: .goingAway, reason: nil)
         source = .approximate
         points = []
+        rough = []
+        filled = nil
         raw = []
         offset = nil
         calibrated = nil
@@ -280,6 +325,28 @@ final class UpDownFeed {
         }
     }
 
+    /// Hyperliquid's one-minute candles since `since` as a price at each minute's open and
+    /// close, the minute still running included.
+    nonisolated private static func opensAndCloses(coin: String, since: Date) async -> [Point] {
+        guard let url = URL(string: "https://api.hyperliquid.xyz/info") else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = ["type": "candleSnapshot", "req": ["coin": coin, "interval": "1m",
+                                   "startTime": Int(since.timeIntervalSince1970 * 1000), "endTime": Int(Date.now.timeIntervalSince1970 * 1000)]]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let candles = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        var prices: [Date: Double] = [:]
+        for candle in candles {
+            guard let opened = candle["t"] as? Double, let open = (candle["o"] as? String).flatMap(Double.init),
+                  let close = (candle["c"] as? String).flatMap(Double.init) else { continue }
+            prices[Date(timeIntervalSince1970: opened / 1000)] = open
+            prices[Date(timeIntervalSince1970: opened / 1000 + 60)] = close
+        }
+        return prices.map { Point(time: $0.key, price: $0.value) }.sorted { $0.time < $1.time }
+    }
+
     /// Hyperliquid's average over the minute before `start`, from its one-minute candle.
     nonisolated private static func minuteBefore(_ start: Date, coin: String) async -> Double? {
         let candles = await minutes(coin: coin, since: start.addingTimeInterval(-60), until: start.addingTimeInterval(-1))
@@ -325,6 +392,7 @@ final class UpDownModel {
             round = next
             failed = false
             if let beat = next.priceToBeat, beat > 0 { feed.calibrate(beat: beat, start: next.startDate) }
+            if let beat = priceToBeat, beat > 0 { feed.fill(start: next.startDate, beat: beat) }
         } catch {
             guard asked == (coin, window) else { return }
             failed = round == nil
@@ -375,8 +443,9 @@ struct UpDownScreen: View {
                             priceBoard(round)
                             approximateNote
                         }
-                        UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
-                            .frame(height: 230)
+                        UpDownChart(points: model.feed.points, rough: model.feed.rough, priceToBeat: model.priceToBeat,
+                                    start: round.startDate, end: round.endDate)
+                            .frame(height: 260)
                         pastResults(round)
                         yourBets
                     } else {
@@ -513,7 +582,8 @@ struct UpDownScreen: View {
                 header(round)
                 liveGap
                 approximateNote
-                UpDownChart(points: chartPoints(round), priceToBeat: model.priceToBeat, end: round.endDate)
+                UpDownChart(points: model.feed.points, rough: model.feed.rough, priceToBeat: model.priceToBeat,
+                            start: round.startDate, end: round.endDate)
                     .frame(maxHeight: .infinity)
                 if duoPosture != .seated { facts(round) }
             } else {
@@ -784,12 +854,6 @@ struct UpDownScreen: View {
         .padding(.top, 6)
     }
 
-    private func chartPoints(_ round: UpDownRound) -> [UpDownFeed.Point] {
-        let since = round.startDate
-        let inWindow = model.feed.points.filter { $0.time >= since }
-        return inWindow.count >= 2 ? inWindow : model.feed.points
-    }
-
     /// Dollars at the precision the coin's price needs: five places under $1, four under $10,
     /// two above.
     /// A gap is shown at its coin's precision, not its own, so BTC moves by cents.
@@ -818,71 +882,6 @@ struct UpDownScreen: View {
 }
 
 extension UpDownRound.Side: Identifiable { var id: String { label } }
-
-/// The live price since the window opened, with the price to beat as a dashed line. The axis
-/// always includes that line, so it's clear at a glance which side is winning.
-struct UpDownChart: View {
-    let points: [UpDownFeed.Point]
-    let priceToBeat: Double?
-    let end: Date
-
-    private var winning: Bool {
-        guard let last = points.last?.price, let priceToBeat else { return true }
-        return last >= priceToBeat
-    }
-
-    private var domain: ClosedRange<Double> {
-        let prices = points.map(\.price) + (priceToBeat.map { [$0] } ?? [])
-        guard let low = prices.min(), let high = prices.max() else { return 0...1 }
-        let pad = max((high - low) * 0.15, high * 0.0002)
-        return (low - pad)...(high + pad)
-    }
-
-    var body: some View {
-        let tint = winning ? DeskColor.rise.color : DeskColor.fall.color
-        let floor = domain.lowerBound
-        Chart {
-            ForEach(points, id: \.time) { point in
-                AreaMark(x: .value("Time", point.time), yStart: .value("Floor", floor), yEnd: .value("Price", point.price))
-                    .foregroundStyle(LinearGradient(colors: [tint.opacity(0.28), tint.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                LineMark(x: .value("Time", point.time), y: .value("Price", point.price))
-                    .foregroundStyle(tint)
-                    .lineStyle(StrokeStyle(lineWidth: 2))
-            }
-            if let priceToBeat {
-                RuleMark(y: .value("Price to beat", priceToBeat))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .annotation(position: .top, alignment: .leading, spacing: 3) {
-                        Text("Price to beat")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-            }
-            if let last = points.last {
-                PointMark(x: .value("Time", last.time), y: .value("Price", last.price))
-                    .foregroundStyle(tint)
-                    .symbolSize(70)
-            }
-        }
-        .chartYScale(domain: domain)
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
-                AxisValueLabel {
-                    if let price = value.as(Double.self) {
-                        Text(UpDownScreen.usd(price)).font(.system(size: 11, weight: .medium, design: .rounded))
-                    }
-                }
-            }
-        }
-        .overlay {
-            if points.count < 2 {
-                ProgressView().tint(.white)
-            }
-        }
-    }
-}
 
 /// The way into Up or Down from Markets: a wide card in the predictions strip.
 struct UpDownEntryCard: View {
