@@ -211,6 +211,9 @@ export const PERPS = {
     return false;
   },
 };
+/// A swap filled by a market maker who also pays the network fee, which is how dollars become
+/// the SOL that pays later fees: the phone's SolanaPrograms.quotedSwap.
+export const QUOTED = new Set([SOLANA_PROGRAMS.computeBudget, "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH"]);
 /// Buying and selling a token through Jupiter Ultra: the routers a swap was seen calling
 /// (Metis, DFlow, Jupiter's RFQ) with the token and system programs they use, and nothing
 /// else. The same list the server holds a swap to before handing it over.

@@ -1,4 +1,4 @@
-import { PERPS, PREDICTION, SWAPS, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
+import { PERPS, PREDICTION, QUOTED, SWAPS, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
 import { deriveSolanaKey } from "./keys.js";
 import { session } from "./session.js";
 
@@ -25,13 +25,30 @@ async function read(view, who) {
 /// One look, for watching money arrive: null when it can't be read this time.
 const peek = async (view, who) => { const out = await fetchView(view, who); return readable(view, out) ? out : null; };
 
-/// The first bet or trade sets the account up, and that one is the phone's.
-async function requireSetUp(who) {
-  const account = await read("bets", who);
-  if (account.balance && !account.balance.fuelled && account.fuel > 0) {
-    throw new Refused("Your first trade sets up your account, so make it in the app. After that, trade here any time.");
+/// What is swapped into SOL when the account is short of it.
+const FEES_USD = 1.5;
+
+/// Network fees on that side are paid in SOL. Desk covers an account's first; after that,
+/// when it runs low, $1.50 of the balance is swapped into SOL, which stays the account's.
+/// The swap costs no SOL to make, and is signed only as a swap addressed to this account.
+async function ensureFees(key, who, account, progress) {
+  if (account.balance.fuelled || !account.balance.canFuel) return account;
+  progress("Setting aside $1.50 for network fees…");
+  try {
+    const fuel = await postJSON("/api/market-snapshot?view=bet-fuel", { owner: who });
+    await postJSON("/api/market-snapshot?view=bet-fuel-send", { transaction: signSolana(fuel.transaction, key, QUOTED), request: fuel.request });
+  } catch (error) {
+    // Already covered between the read and now: carry on. Anything else stops the trade.
+    const again = await read("bets", who);
+    if (again.balance.fuelled) return again;
+    throw error;
   }
-  return account;
+  for (let i = 0; i < 10; i += 1) {
+    await wait(1_500);
+    const next = await peek("bets", who);
+    if (next?.balance.fuelled) return next;
+  }
+  return read("bets", who);
 }
 
 async function withKey(run) {
@@ -44,11 +61,14 @@ async function withKey(run) {
 export function openPerp({ symbol, side, usd, leverage, progress = () => {} }) {
   return withKey(async (key, current) => {
     const who = key.address;
-    await requireSetUp(who);
-    const short = usd - ((await read("perps", who)).usdc ?? 0);
+    const account = await read("bets", who);
+    // Short of SOL as well, the fee swap comes out of the dollars moved across.
+    const needs = usd + (account.balance.fuelled ? 0 : FEES_USD);
+    const short = needs - (await read("perps", who)).usdc;
     if (short > 0.005) {
-      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("perps", who))?.usdc ?? 0) >= usd - 0.005 });
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("perps", who))?.usdc ?? 0) >= needs - 0.005 });
     }
+    await ensureFees(key, who, short > 0.005 ? await read("bets", who) : account, progress);
     progress("Opening your trade…");
     const trade = await postJSON("/api/market-snapshot?view=perp-open", { owner: who, market: symbol, side, usd, leverage });
     await postJSON("/api/market-snapshot?view=perp-send", { transaction: signSolana(trade.transaction, key, PERPS), action: trade.action });
@@ -77,7 +97,7 @@ export function claimBet(position) {
 export function placeBet({ round, side, usd, price, progress = () => {} }) {
   return withKey(async (key, current) => {
     const who = key.address;
-    let overview = await requireSetUp(who);
+    let overview = await read("bets", who);
     for (const bet of (overview.bets ?? []).filter((b) => b.claimable && !b.claimed)) {
       progress("Collecting a win first…");
       const claim = await postJSON("/api/market-snapshot?view=bet-claim", { owner: who, position: bet.id });
@@ -85,10 +105,13 @@ export function placeBet({ round, side, usd, price, progress = () => {} }) {
       overview = null;
     }
     overview ??= await read("bets", who);
-    const short = usd - (overview.balance?.dollars ?? 0);
+    const needs = usd + (overview.balance.fuelled ? 0 : FEES_USD);
+    const short = needs - overview.balance.dollars;
     if (short > 0.005) {
-      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("bets", who))?.balance?.dollars ?? 0) >= usd - 0.005 });
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("bets", who))?.balance?.dollars ?? 0) >= needs - 0.005 });
+      overview = await read("bets", who);
     }
+    await ensureFees(key, who, overview, progress);
     progress("Placing your bet…");
     const order = await postJSON("/api/market-snapshot?view=bet-order", { owner: who, event: round.id, market: round.market, side: side === "up" ? 0 : 1, usd, price });
     await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
@@ -101,11 +124,13 @@ export function placeBet({ round, side, usd, price, progress = () => {} }) {
 export function buyToken({ mint, symbol, usd, progress = () => {} }) {
   return withKey(async (key, current) => {
     const who = key.address;
-    await requireSetUp(who);
-    const short = usd - ((await read("perps", who)).usdc ?? 0);
+    const account = await read("bets", who);
+    const needs = usd + (account.balance.fuelled ? 0 : FEES_USD);
+    const short = needs - (await read("perps", who)).usdc;
     if (short > 0.005) {
-      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("perps", who))?.usdc ?? 0) >= usd - 0.005 });
+      await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("perps", who))?.usdc ?? 0) >= needs - 0.005 });
     }
+    await ensureFees(key, who, short > 0.005 ? await read("bets", who) : account, progress);
     progress(`Buying ${symbol}…`);
     const order = await postJSON("/api/market-snapshot?view=meme-order", { owner: who, mint, side: "buy", usd, symbol });
     await postJSON("/api/market-snapshot?view=meme-send", { transaction: signSolana(order.transaction, key, SWAPS), request: order.request });
