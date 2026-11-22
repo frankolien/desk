@@ -1,6 +1,8 @@
-import { $, $$, esc, api, poll, fmtUsd, ago, chartOptions, connectedWallet, toast, tick, logo, MARKET_LOGOS } from "../app.js";
+import { $, $$, esc, api, poll, fmtUsd, ago, connectedWallet, toast, tick, logo, MARKET_LOGOS } from "../app.js";
 import { balances, refreshBalances } from "../balance.js";
-import { hyperliquid, midPrice, onLive } from "../live.js";
+import { hyperliquid } from "../live.js";
+import { createRoundChart } from "../roundchart.js";
+import { spotAge, spotNow, spotPoints, spotPrice, watchSpot } from "../spot.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, placeBet } from "../trading.js";
@@ -21,8 +23,6 @@ const NAMES = { btc: "Bitcoin", eth: "Ethereum", sol: "Solana", xrp: "XRP" };
 const WINDOWS = [["5m", "5 min"], ["15m", "15 min"]];
 const QUICK = [5, 10, 25, 50];
 const MINIMUM = 5;
-// The chart library reads times as UTC; shifting each point by the local offset makes its axis local.
-const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
 
 const price = (n) => (n == null ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: n < 10 ? 4 : 2, maximumFractionDigits: n < 10 ? 4 : 2 }));
 const cents = (p) => (p == null ? "—" : `${Math.round(p * 100)}¢`);
@@ -38,7 +38,7 @@ export default async function mount(el, params) {
   const state = {
     coin: COINS.includes(query.coin) ? query.coin : "btc",
     window: WINDOWS.some(([w]) => w === query.window) ? query.window : "5m",
-    round: null, live: null, lastLive: null, points: [], chart: null, series: null, beatLine: null, failed: false,
+    round: null, live: null, lastLive: null, rough: [], minutes: [], calibrated: false, chart: null, failed: false,
     side: query.side === "down" ? "down" : "up", working: false, problem: "", progress: "",
     tab: "bets", bets: null, history: null,
   };
@@ -68,7 +68,7 @@ export default async function mount(el, params) {
           <span class="gap"></span>
           <span class="ud-past" data-past></span>
         </div>
-        <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading this round…</div></div></div>
+        <div class="cbody"><div class="cchart" data-chart><div class="cnote" data-chart-note>Loading this round…</div></div></div>
       </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
@@ -109,7 +109,10 @@ export default async function mount(el, params) {
     const r = state.round;
     const note = q("[data-chart-note]");
     if (!r) { note.hidden = false; note.textContent = state.failed ? "This market isn't open right now." : "Loading this round…"; return; }
-    note.hidden = true;
+    // The line is the price the round is settled on; without it nothing is drawn in its place.
+    const quiet = spotAge(symbol) > 8;
+    note.hidden = !quiet;
+    if (quiet) note.textContent = state.live == null ? "Waiting for the live price…" : "The live price has paused. Reconnecting…";
     const left = r.end - Date.now() / 1000;
     const gap = state.live != null && r.priceToBeat != null ? state.live - r.priceToBeat : null;
     q("[data-window]").textContent = `${NAMES[state.coin]} · ${windowLabel(r.start, r.end)}`;
@@ -122,7 +125,7 @@ export default async function mount(el, params) {
     state.lastLive = state.live;
     now.classList.toggle("up", gap != null && gap >= 0);
     now.classList.toggle("down", gap != null && gap < 0);
-    q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}${price(Math.abs(gap)).slice(1)}`;
+    q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}$${Math.abs(gap).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
     q("[data-up]").textContent = cents(r.up?.price);
     q("[data-down]").textContent = cents(r.down?.price);
     q("[data-volume]").textContent = r.volume > 0 ? fmtUsd(r.volume, { compact: true }) : "—";
@@ -168,38 +171,61 @@ export default async function mount(el, params) {
     q("[data-problem]").textContent = state.problem;
   }
 
-  // ---------- the chart: the price through the round, against the price to beat ----------
+  // ---------- the chart: the settlement price through the round, against the price to beat ----------
 
-  const areaStyle = () => ({ lineColor: "#2fd67b", topColor: "rgba(47,214,123,0.28)", bottomColor: "rgba(47,214,123,0)", lineWidth: 2, priceLineVisible: false });
+  const window_ = () => { const r = state.round; return r ? { from: r.start - (r.end - r.start) * 0.12, to: r.end } : null; };
+
   function buildChart() {
-    const LW = window.LightweightCharts;
-    if (!LW || state.chart) return;
-    state.chart = LW.createChart(q("[data-lw]"), chartOptions(LW, { autoSize: true, timeScale: { timeVisible: true, secondsVisible: true } }));
-    state.series = state.chart.addSeries ? state.chart.addSeries(LW.AreaSeries, areaStyle()) : state.chart.addAreaSeries(areaStyle());
+    if (state.chart) return;
+    state.chart = createRoundChart(q("[data-chart]"), {
+      format: price,
+      read: () => {
+        const r = state.round;
+        if (!r) return null;
+        return { start: r.start, end: r.end, target: r.priceToBeat ?? null, now: spotNow(symbol), exact: spotPoints(symbol), rough: state.rough, settled: Date.now() / 1000 >= r.end };
+      },
+    });
   }
-  function drawBeat() {
-    if (!state.series || state.round?.priceToBeat == null) return;
-    if (state.beatLine) state.series.removePriceLine(state.beatLine);
-    state.beatLine = state.series.createPriceLine({ price: state.round.priceToBeat, color: "rgba(255,255,255,0.55)", lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: "Price to beat" });
+
+  /// The part of the round from before this page was open. The settlement price is only heard
+  /// from now on (and for the last minute), so the earlier part is another market's minute
+  /// closes, moved to pass exactly through the two prices that are known: the price to beat
+  /// at the start, and the first price heard. It is drawn fainter and marked "≈" under the pointer.
+  function calibrate() {
+    const r = state.round, minutes = state.minutes, win = window_();
+    state.rough = [];
+    if (!r || !win || r.priceToBeat == null || !minutes.length) return;
+    const first = spotPoints(symbol).find((p) => p.t >= win.from);
+    if (!first) return;
+    state.calibrated = true;
+    if (first.t <= r.start + 2) return;
+    const at = (t) => {
+      for (let i = 1; i < minutes.length; i += 1) {
+        const a = minutes[i - 1], b = minutes[i];
+        if (t >= a.t && t <= b.t) return a.v + (b.v - a.v) * ((t - a.t) / (b.t - a.t || 1));
+      }
+      return null;
+    };
+    const atStart = at(r.start), atFirst = at(first.t);
+    if (atStart == null || atFirst == null) return;
+    const offStart = r.priceToBeat - atStart, offFirst = first.v - atFirst, span = first.t - r.start;
+    state.rough = [{ t: r.start, v: r.priceToBeat }, ...minutes.filter((p) => p.t > r.start && p.t < first.t - 1).map((p) => ({ t: p.t, v: p.v + offStart + (offFirst - offStart) * ((p.t - r.start) / span) }))];
   }
-  // Minute closes since a little before the round, then the live price as it arrives.
-  async function seedPoints() {
+  async function seedRough() {
     const r = state.round;
+    state.minutes = []; state.rough = []; state.calibrated = false;
     try {
-      const candles = await hyperliquid({ type: "candleSnapshot", req: { coin: r.symbol, interval: "1m", startTime: (r.start - 600) * 1000, endTime: Date.now() } });
-      state.points = (Array.isArray(candles) ? candles : []).map((c) => ({ time: local(Math.floor(c.t / 1000) + 60), value: Number(c.c) })).filter((p) => p.time <= local(Math.floor(Date.now() / 1000)));
-    } catch { state.points = []; }
-    state.series?.setData(state.points);
-    state.chart?.timeScale().fitContent();
+      const candles = await hyperliquid({ type: "candleSnapshot", req: { coin: r.symbol, interval: "1m", startTime: (r.start - 120) * 1000, endTime: Date.now() } });
+      const seen = new Map();
+      for (const c of Array.isArray(candles) ? candles : []) { seen.set(c.t / 1000, Number(c.o)); seen.set(c.t / 1000 + 60, Number(c.c)); }
+      if (state.round?.id === r.id) state.minutes = [...seen].map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t);
+    } catch {}
+    calibrate();
   }
-  function tickLive() {
-    const value = midPrice(symbol);
-    if (!state.round || !value) return;
-    state.live = value;
-    const time = local(Math.floor(Date.now() / 1000));
-    const last = state.points.at(-1);
-    if (!last || time > last.time) state.points.push({ time, value }); else last.value = value;
-    state.series?.update(state.points.at(-1));
+  function onSpot() {
+    state.live = spotPrice(symbol);
+    if (!state.calibrated) calibrate();
+    paintRound();
   }
 
   // ---------- the table under the chart ----------
@@ -256,7 +282,7 @@ export default async function mount(el, params) {
       state.round = fresh;
       state.failed = false;
       buildChart();
-      if (changed) { await seedPoints(); drawBeat(); }
+      if (changed) { state.chart?.reset(); seedRough(); }
     } catch {
       state.failed = !state.round;
     }
@@ -312,7 +338,8 @@ export default async function mount(el, params) {
   paintTicket(); paintTable();
   const stopPositions = mountPositions(q("[data-mine]"));
   const timer = setInterval(() => { paintRound(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
-  const stops = [poll(loadRound, 5_000), poll(loadBets, 6_000), onLive(() => { tickLive(); })];
+  state.live = spotPrice(symbol);
+  const stops = [poll(loadRound, 5_000), poll(loadBets, 6_000), watchSpot(symbol, onSpot)];
   const onWallet = () => { loadBets(); paintTicket(); };
   const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);
@@ -321,6 +348,6 @@ export default async function mount(el, params) {
   return () => {
     stops.forEach((stop) => stop()); stopPositions(); clearInterval(timer);
     document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet); document.removeEventListener("balances", onBalances);
-    state.chart?.remove(); state.chart = null;
+    state.chart?.destroy(); state.chart = null;
   };
 }
