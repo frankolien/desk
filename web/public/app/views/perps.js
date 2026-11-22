@@ -1,4 +1,5 @@
-import { $, $$, esc, api, poll, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, markets, navigate, tick, toast, logo, MARKET_LOGOS } from "../app.js";
+import { $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, head, hydratePeople, identity, knownIdentity, markets, navigate, openPerson, person, tick, toast, logo, MARKET_LOGOS } from "../app.js";
+import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
 import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpPrice, perpRatio } from "../live.js";
@@ -11,6 +12,9 @@ const BARS = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400]
 const LEVERAGES = [2, 5, 10, 20, 50];
 const QUICK = [10, 25, 50, 100];
 const BAR_KEY = "desk.web.perpbar";
+const FACES_KEY = "desk.web.perpfaces";
+/// How many traders are drawn on the candles at once, largest positions first.
+const FACES_MAX = 16;
 /// Jupiter's open fee (0.06%) and its usual price impact at these sizes (0.01%), as the app shows.
 const FEE_RATE = 0.0007;
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
@@ -33,9 +37,10 @@ export default async function mount(el, params) {
   try { savedBar = localStorage.getItem(BAR_KEY) ?? "15m"; } catch {}
   const state = {
     side: query.side === "short" ? "short" : "long", leverage: 5, bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
-    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "leaders",
+    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
   };
+  try { state.faces = localStorage.getItem(FACES_KEY) !== "off"; } catch {}
   const owner = () => connectedWallet()?.solana ?? null;
   const now = () => perpPrice(symbol);
 
@@ -64,13 +69,16 @@ export default async function mount(el, params) {
         <div class="cbar">
           ${BARS.map(([b]) => `<button type="button" data-bar="${b}" aria-selected="${b === state.bar}">${b}</button>`).join("")}
           <span class="gap"></span>
+          <button type="button" data-faces aria-pressed="${state.faces}" title="Show traders where they opened, on the candles">Traders</button>
           <button type="button" data-full aria-label="Full screen" title="Full screen">${icon("i-expand")}</button>
         </div>
-        <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
+        <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cfaces" data-faces-layer></div><div class="ctip" data-tip hidden></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
       </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="leaders" aria-selected="true">Top traders</button>
+          <button type="button" data-tab="holders" aria-selected="true">Holders<i data-holders-count></i></button>
+          <button type="button" data-tab="latest" aria-selected="false">Latest</button>
+          <button type="button" data-tab="leaders" aria-selected="false">Top traders</button>
           <button type="button" data-tab="trades" aria-selected="false">Your trades</button>
           <span class="gap"></span><span class="hint" data-hint></span>
         </div>
@@ -176,6 +184,8 @@ export default async function mount(el, params) {
     state.volume = add("HistogramSeries", "addHistogramSeries", { priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
     state.chart.priceScale("").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     state.legend = chartLegend(q("[data-chart]"), { title: NAMES[symbol], bar: state.bar, format: (n) => price(n).slice(1) });
+    state.chart.timeScale().subscribeVisibleLogicalRangeChange(() => placeFaces());
+    new ResizeObserver(() => placeFaces()).observe(host);
     state.chart.subscribeCrosshairMove((move) => {
       const at = move?.time != null ? state.bars.findIndex((b) => b.time === move.time) : -1;
       const index = at >= 0 ? at : state.bars.length - 1;
@@ -202,6 +212,7 @@ export default async function mount(el, params) {
       if (load === state.loads && !state.bars.length) { note.hidden = false; note.textContent = "The chart couldn't be loaded. Trying again…"; }
     }
     drawLines();
+    placeFaces();
   }
 
   /// The price on screen moves the last candle, and starts the next one when its time comes.
@@ -213,6 +224,7 @@ export default async function mount(el, params) {
     if (bucket > last.time) state.bars.push({ time: bucket, open: last.close, high: Math.max(last.close, live), low: Math.min(last.close, live), close: live, volume: 0 });
     else { last.close = live; last.high = Math.max(last.high, live); last.low = Math.min(last.low, live); }
     state.series.update(state.bars.at(-1));
+    placeFaces();
   }
 
   function drawLines() {
@@ -225,12 +237,106 @@ export default async function mount(el, params) {
     }
   }
 
+  // ---------- the people in the trade ----------
+
+  /// When a position was opened, from the block it was opened in.
+  const openedAt = (block) => { const h = head(); return h?.block && block ? h.time - (h.block - block) * (h.blockMs ?? 400) : null; };
+  const lev = (x) => (Number.isFinite(Number(x)) ? `${Number(x) >= 10 ? Math.round(Number(x)) : Number(Number(x).toFixed(1))}×` : "");
+
+  function faceHTML(address, size) {
+    const id = knownIdentity(address);
+    return id?.avatar ? `<img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback>` : `<span style="background:${gradient(address)}"></span>`;
+  }
+
+  /// The largest open positions, each drawn at the candle and price it was opened at.
+  function placeFaces() {
+    const layer = q("[data-faces-layer]");
+    if (!layer) return;
+    const rows = state.faces && state.chart && state.bars.length ? state.holders?.rows ?? [] : [];
+    const first = state.bars[0]?.time, seconds = barSeconds();
+    const dots = [];
+    for (const h of rows) {
+      const at = openedAt(h.entryBlock);
+      if (!at) continue;
+      const time = local(Math.floor(at / 1000 / seconds) * seconds);
+      if (first == null || time < first) continue;
+      const x = state.chart.timeScale().timeToCoordinate(time);
+      const y = state.series.priceToCoordinate(Number(h.entry));
+      if (x == null || y == null || x < 10 || y < 10 || y > layer.clientHeight - 30) continue;
+      // Two faces on the same spot would hide each other: the later one steps aside.
+      const taken = dots.filter((d) => Math.abs(d.x - x) < 18 && Math.abs(d.y - y) < 18).length;
+      if (taken > 2) continue;
+      dots.push({ h, x, y: y + taken * 14 });
+      if (dots.length >= FACES_MAX) break;
+    }
+    const signature = dots.map((d) => `${d.h.address}:${Math.round(d.x)}:${Math.round(d.y)}:${knownIdentity(d.h.address)?.avatar ? 1 : 0}`).join("|");
+    if (layer.dataset.signature === signature) return;
+    layer.dataset.signature = signature;
+    layer.innerHTML = dots.map((d) => `<button class="cface ${d.h.side}" type="button" data-face="${esc(d.h.address)}" style="left:${d.x.toFixed(1)}px;top:${d.y.toFixed(1)}px" aria-label="A trader's entry">${faceHTML(d.h.address)}</button>`).join("");
+  }
+
+  function showTip(address, target) {
+    const h = state.holders?.rows.find((x) => x.address === address);
+    const tip = q("[data-tip]");
+    if (!h || !tip) return;
+    const pnl = Number(h.pnl), at = openedAt(h.entryBlock);
+    tip.innerHTML = `<b>${esc(knownIdentity(address)?.name ?? short(address))}</b>
+      <span><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i> ${fmtUsd(Number(h.value), { compact: true })}</span>
+      <span class="muted">Opened at ${price(Number(h.entry))}${at ? ` · ${ago(at)}` : ""}</span>
+      <span class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${fmtUsd(pnl, { sign: true })}${h.pnlPercent == null ? "" : ` (${h.pnlPercent >= 0 ? "+" : ""}${Number(h.pnlPercent).toFixed(1)}%)`}</span>`;
+    tip.hidden = false;
+    const box = q("[data-chart]").getBoundingClientRect(), dot = target.getBoundingClientRect();
+    const left = dot.left - box.left + 18, top = dot.top - box.top - 8;
+    tip.style.left = `${Math.max(6, Math.min(box.width - tip.offsetWidth - 70, left))}px`;
+    tip.style.top = `${Math.max(6, Math.min(box.height - tip.offsetHeight - 30, top))}px`;
+  }
+
+  async function loadHolders() {
+    try {
+      const out = await api(`/api/traders?view=holders&market=${symbol}`, { ttl: 8_000 });
+      const rows = (out.holders ?? []).filter((h) => /^0x[0-9a-fA-F]{40}$/.test(h.address ?? "")).sort((a, b) => Number(b.value) - Number(a.value));
+      state.holders = { count: out.count ?? rows.length, rows };
+      // Names and pictures arrive a moment after the positions do.
+      Promise.all(rows.slice(0, FACES_MAX + 8).map((h) => identity(h.address))).then(() => placeFaces());
+    } catch { state.holders ??= { count: 0, rows: [] }; }
+    q("[data-holders-count]").textContent = state.holders.count ? ` (${state.holders.count})` : "";
+    if (state.tab === "holders" || state.tab === "latest") paintTable();
+    placeFaces();
+  }
+
+  function holderRows(rows, latest) {
+    return `<table class="table rows-tall"><thead><tr><th class="left">Trader</th><th class="left">Side</th><th>Position</th><th>Profit</th><th>Entry</th><th>${latest ? "Opened" : "Held for"}</th><th></th></tr></thead><tbody>${rows.map((h) => {
+      const pnl = Number(h.pnl), at = openedAt(h.entryBlock);
+      return `<tr>
+        <td class="left">${person(h.address, undefined, { size: 32, via: false })}</td>
+        <td class="left"><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i></td>
+        <td>${fmtUsd(Number(h.value))}<small>${Number(h.size).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${symbol}</small></td>
+        <td class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${fmtUsd(pnl, { sign: true })}<small class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${h.pnlPercent == null ? "" : `${h.pnlPercent >= 0 ? "▲" : "▼"} ${Math.abs(Number(h.pnlPercent)).toFixed(2)}%`}</small></td>
+        <td>${price(Number(h.entry))}</td>
+        <td class="muted">${at ? ago(at, { suffix: latest }) : "—"}</td>
+        <td><button class="btn btn-ghost btn-xs" type="button" data-follow="${esc(h.address)}">${isFollowing(h.address) ? "Following" : "Follow"}</button></td></tr>`;
+    }).join("")}</tbody></table>`;
+  }
+
   // ---------- the table under the chart ----------
 
   function paintTable() {
     $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === state.tab)));
     const host = q("[data-table]");
     const hint = q("[data-hint]");
+    if (state.tab === "holders" || state.tab === "latest") {
+      const latest = state.tab === "latest";
+      hint.textContent = latest ? "Newest positions first" : "Open positions, largest first";
+      const all = state.holders?.rows;
+      if (!all) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
+      if (!all.length) { host.innerHTML = `<div class="bnote">No one is holding ${symbol} right now.</div>`; return; }
+      const rows = latest ? [...all].sort((a, b) => (b.entryBlock ?? 0) - (a.entryBlock ?? 0)).slice(0, 30) : all.slice(0, 40);
+      const top = host.scrollTop;
+      host.innerHTML = holderRows(rows, latest);
+      host.scrollTop = top;
+      hydratePeople(host);
+      return;
+    }
     if (state.tab === "leaders") {
       hint.textContent = "This week";
       const rows = state.leaders;
@@ -321,7 +427,19 @@ export default async function mount(el, params) {
       return;
     }
     const tab = event.target.closest("[data-tab]");
-    if (tab) { state.tab = tab.dataset.tab; paintTable(); if (state.tab === "trades") loadTrades(); return; }
+    if (tab) { state.tab = tab.dataset.tab; q("[data-table]").scrollTop = 0; paintTable(); if (state.tab === "trades") loadTrades(); return; }
+    const follow = event.target.closest("[data-follow]");
+    if (follow) { toggleFollow(follow.dataset.follow, knownIdentity(follow.dataset.follow)?.name ?? null); follow.textContent = isFollowing(follow.dataset.follow) ? "Following" : "Follow"; return; }
+    const face = event.target.closest("[data-face]");
+    if (face) { openPerson(face.dataset.face); return; }
+    const faces = event.target.closest("[data-faces]");
+    if (faces) {
+      state.faces = !state.faces;
+      try { localStorage.setItem(FACES_KEY, state.faces ? "on" : "off"); } catch {}
+      faces.setAttribute("aria-pressed", String(state.faces));
+      placeFaces();
+      return;
+    }
     const star = event.target.closest("[data-star]");
     if (star) { star.setAttribute("aria-pressed", String(toggleWatching(`perp:${symbol}`, { symbol, name: NAMES[symbol] }))); return; }
     if (event.target.closest("[data-copy]")) { navigator.clipboard?.writeText(location.href).then(() => toast({ title: "Link copied" })).catch(() => {}); return; }
@@ -330,6 +448,8 @@ export default async function mount(el, params) {
     }
   });
   el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket(); });
+  el.addEventListener("mouseover", (event) => { const face = event.target.closest("[data-face]"); if (face) showTip(face.dataset.face, face); });
+  el.addEventListener("mouseout", (event) => { if (event.target.closest("[data-face]")) q("[data-tip]").hidden = true; });
 
   // L and S pick the side anywhere on the page except inside a field.
   const onKey = (event) => {
@@ -343,7 +463,7 @@ export default async function mount(el, params) {
   paintHeader(); paintTicket(); paintTable();
   const stopPositions = mountPositions(q("[data-mine]"));
   const stops = [
-    poll(loadOverview, 6_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000),
+    poll(loadOverview, 6_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000),
     onLive(() => { paintHeader(); tickCandle(); if (!state.working) paintTicket(); }),
   ];
   const onWallet = () => { loadOverview(); loadTrades(); paintTicket(); };
