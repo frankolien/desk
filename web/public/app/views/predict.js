@@ -406,6 +406,8 @@ export default async function mount(el, params) {
       });
     } catch (error) {
       state.problem = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
+      // Whatever the page believed about the account, it is read again before the next try.
+      state.account = null; loadBets();
     } finally {
       state.working = false; state.progress = "";
       paintTicket();

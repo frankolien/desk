@@ -70,16 +70,24 @@ test("a bet built too long ago is built again rather than sent", async () => {
   assert.deepEqual(world.views(), ["bet-order", "bet-send"]);
 });
 
-test("a bet Solana refuses is tried once more with fresh reads, and no more than once", async () => {
-  const refuseFirst = (body, nth) => (nth === 1 ? { status: 502, json: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } } : { status: 200, json: { signature: "sig" } });
-  const world = desk({ send: refuseFirst });
-  const order = await placeBet({ round, side: "up", usd: 5, price: 0.4, account: paying, prepared: { order: built(1), at: Date.now() } });
-  assert.deepEqual(world.views(), ["bet-send", "bets", "bet-order", "bet-send"]);
-  assert.equal(order.order.id, "order-101");
+test("a bet that was sent and refused is not sent again on its own", async () => {
+  const world = desk({ send: () => ({ status: 502, json: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } }) });
+  await assert.rejects(placeBet({ round, side: "up", usd: 5, price: 0.4, account: paying, prepared: { order: built(1), at: Date.now() } }), /Solana didn't take this/);
+  assert.deepEqual(world.views(), ["bet-send"]);
+});
 
-  const always = desk({ send: () => ({ status: 502, json: { error: "Solana didn't take this. Nothing was spent.", reason: "rejected" } }) });
-  await assert.rejects(placeBet({ round, side: "up", usd: 5, price: 0.4, account: paying, prepared: { order: built(1), at: Date.now() } }), Refused);
-  assert.equal(always.views().filter((v) => v === "bet-send").length, 2);
+test("when the build says the account can't pay after all, the long way takes over with a fresh read", async () => {
+  const world = desk();
+  let builds = 0;
+  globalThis.fetch = ((inner) => async (url, init) => {
+    if (!String(url).includes("bet-order")) return inner(url, init);
+    builds += 1;
+    if (builds > 1) return inner(url, init);
+    await inner(url, init);
+    return { ok: false, status: 402, json: async () => ({ error: "There isn't enough in your predictions balance for this.", reason: "funds" }) };
+  })(globalThis.fetch);
+  await placeBet({ round, side: "up", usd: 5, price: 0.4, account: paying });
+  assert.deepEqual(world.views(), ["bet-order", "bets", "bet-order", "bet-send"]);
 });
 
 test("a send whose outcome isn't known is never sent again: it may have landed", async () => {
@@ -88,8 +96,8 @@ test("a send whose outcome isn't known is never sent again: it may have landed",
   assert.deepEqual(world.views(), ["bet-send"]);
 });
 
-test("a refusal about the round itself is final: closing, decided or moved is not retried", async () => {
-  for (const reason of ["closing", "decided", "moved", "closed"]) {
+test("a refusal about the round itself, or one with no reason given, is final", async () => {
+  for (const reason of ["closing", "decided", "moved", "closed", null]) {
     const world = desk();
     globalThis.fetch = ((inner) => async (url, init) => (String(url).includes("bet-order") ? { ok: false, status: 409, json: async () => ({ error: "No bet was placed.", reason }) } : inner(url, init)))(globalThis.fetch);
     await assert.rejects(placeBet({ round, side: "up", usd: 5, price: 0.4, account: paying }), /No bet was placed/);

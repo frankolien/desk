@@ -103,9 +103,11 @@ export function prepareBet({ owner, round, side, usd, price }) {
 /// How long a bet built ahead may wait for its tap: Solana takes a transaction for about a
 /// minute after it was built.
 const PREPARED_MS = 30_000;
-/// Why a bet was turned down for good. Anything else on the quick way (a balance that was out
-/// of date, a build that had gone stale) is tried once more the long way, with fresh reads.
-const FINAL = new Set(["closing", "closed", "decided", "moved", "unlisted", "minimum", "invalid", "unknown"]);
+/// The only refusals the quick way carries on from: the build said the account can't pay as it
+/// stands, so the page's read of it was out of date. Nothing was sent, so nothing can land
+/// twice. A bet that was sent and refused, or whose outcome isn't known, is never sent again
+/// without the person asking.
+const SHORT = new Set(["funds", "fuel", "unavailable"]);
 
 /// Places an Up or Down bet.
 ///
@@ -127,7 +129,7 @@ export function placeBet({ round, side, usd, price, account = null, prepared = n
         await send(order);
         return order;
       } catch (error) {
-        if (!(error instanceof Refused) || FINAL.has(error.reason)) throw error;
+        if (!(error instanceof Refused) || !SHORT.has(error.reason)) throw error;
       }
     }
 
