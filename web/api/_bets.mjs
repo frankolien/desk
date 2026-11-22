@@ -19,7 +19,7 @@
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
 /// bet spends JupUSD first, so winnings are re-bet without a swap.
 
-import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, buildSell, holdings, jupiterEvent, orderState, orderStatus, ownerHistory, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
+import { JUPUSD, MIN_USD, SOL, USDC, buildClaim, buildOrder, buildSell, forgetHoldings, holdings, jupiterEvent, orderState, orderStatus, ownerHistory, positions, resolveSide, sendSigned, swapQuote, swapSend } from "./_jupiter.mjs";
 import { predictionsTopUpKey } from "./_send.mjs";
 import { solanaRpc } from "./_solana.mjs";
 import crypto from "node:crypto";
@@ -28,6 +28,7 @@ import { ed25519 } from "@noble/curves/ed25519";
 
 import { base58, compileTransaction, ed25519Signer, fromBase58, inspectTransaction, signTransaction } from "./_solana-tx.mjs";
 import { redisStore } from "./_store.mjs";
+import { waitUntil } from "@vercel/functions";
 import { expect, landed } from "./_usage.mjs";
 
 /// What one more bet needs free: about 0.0042 SOL of order deposits that come back seconds after
@@ -197,12 +198,17 @@ export async function order({ fetchImpl = fetch, owner, event, market, side, usd
   if (index !== 0 && index !== 1) return refusal(400, "Pick a side.", "invalid");
   const amount = Number(usd);
   if (!Number.isFinite(amount) || amount < MIN_USD) return refusal(400, `The smallest bet is $${MIN_USD}.`, "minimum");
-  const held = await holdings({ fetchImpl, owner, fresh: true });
+  // The balance and the market are read together, and the balance is the one already held
+  // for a few seconds: a bet is built while the ticket is open, not after the tap, so it is
+  // asked for often. Only a balance that can't pay is read again, since money may have just
+  // landed; one that reads as enough when it isn't builds a bet Solana refuses.
+  const [kept, listed] = await Promise.all([holdings({ fetchImpl, owner }), jupiterEvent({ fetchImpl, polymarketEventId: event })]);
+  const pays = (seen) => Boolean(seen) && seen.sol >= MIN_SOL && Boolean(mintFor(seen, amount));
+  const held = pays(kept) ? kept : await holdings({ fetchImpl, owner, fresh: true });
   if (!held) return refusal(502, "Your predictions balance could not be read right now.", "unavailable");
   if (held.sol < MIN_SOL) return refusal(409, "Your predictions balance needs setting up first.", "fuel");
   const mint = mintFor(held, amount);
   if (!mint) return refusal(402, "There isn't enough in your predictions balance for this.", "funds");
-  const listed = await jupiterEvent({ fetchImpl, polymarketEventId: event });
   const picked = listed ? resolveSide(listed, market, index) : null;
   if (!picked) return refusal(404, "That market can't be bet on yet.", "unlisted");
   if (!picked.open) return refusal(409, "That market has closed.", "closed");
@@ -446,6 +452,12 @@ export async function betHistory({ fetchImpl = fetch, owner }) {
   return { status: 200, body: { ...foldHistory(read.events), complete: read.complete } };
 }
 
+/// Work that needn't hold up the answer: it runs on after the response has gone.
+function afterwards(work) {
+  const quiet = Promise.resolve(work).catch(() => {});
+  try { waitUntil(quiet); } catch { /* outside Vercel it simply runs */ }
+}
+
 const POSTS = new Set(["bet-order", "bet-sell", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
 
 /// The `bets` and `bet-*` views, served by the market-snapshot function.
@@ -457,19 +469,27 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
   res.setHeader("Cache-Control", "no-store");
   try {
     let out;
+    const began = Date.now();
     if (view === "bets") out = await overview({ fetchImpl, owner: req.query.owner });
     else if (view === "bet-history") out = await betHistory({ fetchImpl, owner: req.query.owner });
     else if (view === "bet-order") {
       out = await order({ fetchImpl, owner: body.owner, event: body.event, market: body.market, side: body.side, usd: body.usd, seen: body.price ?? null });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: body.purpose === "protect" ? "protect" : "bet", owner: body.owner, usd: body.usd });
+      res.setHeader("Server-Timing", `build;dur=${Date.now() - began}`);
     } else if (view === "bet-sell") {
       out = await sell({ fetchImpl, owner: body.owner, position: body.position, seen: body.value ?? null });
       if (out.status === 200) await expect({ transaction: out.body.transaction, kind: "cash-out", owner: body.owner, usd: out.body.value });
     }
     else if (view === "bet-claim") out = await claim({ fetchImpl, owner: body.owner, position: body.position });
     else if (view === "bet-send") {
+      // Answered the moment Jupiter has taken it: the count is kept after the response.
       out = await sendSigned({ fetchImpl, transaction: body.transaction });
-      if (out.status === 200) await landed({ transaction: body.transaction, signature: out.body.signature });
+      res.setHeader("Server-Timing", `send;dur=${Date.now() - began}`);
+      console.info(JSON.stringify({ at: "bet-send", ms: Date.now() - began, status: out.status }));
+      if (out.status === 200) {
+        for (const signer of signersOf(body.transaction)) forgetHoldings(signer);
+        afterwards(landed({ transaction: body.transaction, signature: out.body.signature }));
+      }
     }
     else if (view === "bet-fuel") out = await fuel({ fetchImpl, owner: body.owner });
     else if (view === "bet-fuel-send") out = await swapSend({ fetchImpl, transaction: body.transaction, request: body.request });

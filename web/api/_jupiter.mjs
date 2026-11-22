@@ -253,7 +253,7 @@ export async function holdingsJSON({ fetchImpl = fetch, owner, apiKey, fresh = f
   // A caller that brings its own fetch (a test) gets no memory.
   if (fetchImpl !== fetch) return readHoldings(fetchImpl, owner, apiKey);
   const seen = HELD.get(owner);
-  if (seen?.value && !fresh && Date.now() - seen.at < HELD_FRESH_MS) return seen.value;
+  if (seen?.value && !fresh && !seen.spent && Date.now() - seen.at < HELD_FRESH_MS) return seen.value;
   if (seen?.pending) return seen.pending;
   const pending = (async () => {
     let value = await readHoldings(fetchImpl, owner, apiKey);
@@ -263,12 +263,19 @@ export async function holdingsJSON({ fetchImpl = fetch, owner, apiKey, fresh = f
     }
     const last = HELD.get(owner);
     if (value) { HELD.set(owner, { at: Date.now(), value }); return value; }
-    HELD.set(owner, { at: last?.at ?? 0, value: last?.value ?? null });
+    HELD.set(owner, { at: last?.at ?? 0, value: last?.value ?? null, spent: last?.spent });
     return last?.value && Date.now() - last.at < HELD_STANDS_MS ? last.value : null;
   })();
-  HELD.set(owner, { at: seen?.at ?? 0, value: seen?.value ?? null, pending });
+  HELD.set(owner, { at: seen?.at ?? 0, value: seen?.value ?? null, spent: seen?.spent, pending });
   if (HELD.size > 2_000) for (const [key, entry] of HELD) { if (!entry.pending && Date.now() - entry.at > HELD_STANDS_MS) HELD.delete(key); }
   return pending;
+}
+
+/// The owner has just spent or been paid: the answer held for them is out of date, so the next
+/// read asks Jupiter again. It still stands if Jupiter won't answer.
+export function forgetHoldings(owner) {
+  const seen = HELD.get(owner);
+  if (seen) HELD.set(owner, { ...seen, spent: true });
 }
 
 /// The dollars and SOL on that side: USDC that arrived from Desk, JupUSD that bets paid out.

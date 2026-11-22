@@ -90,6 +90,29 @@ test("a bet is refused before Jupiter builds anything when it can't go through",
   assert.deepEqual(await refused(jupiter({ usdc: 20, markets: [{ ...up, status: "closed" }, down] })), [409, "closed"]);
 });
 
+test("a bet reads the balance once when it pays, and looks again only when it seems short", async () => {
+  const holdingsAsked = (world) => world.paths().filter((p) => p.startsWith("/ultra/v1/holdings/")).length;
+  const paid = jupiter({ usdc: 20 });
+  assert.equal((await order({ fetchImpl: paid.fetchImpl, ...bet })).status, 200);
+  assert.equal(holdingsAsked(paid), 1);
+
+  // Money that landed a moment ago: the first answer is the old one, the second has it.
+  const arriving = jupiter({ usdc: 20 });
+  let reads = 0;
+  const late = async (url, init) => {
+    const answer = await arriving.fetchImpl(url, init);
+    if (!String(url).includes("/holdings/")) return answer;
+    reads += 1;
+    return reads === 1 ? { ok: true, status: 200, json: async () => ({ uiAmount: 0.03, tokens: {} }) } : answer;
+  };
+  assert.equal((await order({ fetchImpl: late, ...bet })).status, 200);
+  assert.equal(reads, 2);
+
+  const short = jupiter({ usdc: 3 });
+  assert.equal((await order({ fetchImpl: short.fetchImpl, ...bet })).body.reason, "funds");
+  assert.equal(holdingsAsked(short), 2);
+});
+
 test("a built bet that doesn't ask for the owner's signature is never handed to the phone", async () => {
   const out = await order({ fetchImpl: jupiter({ usdc: 20, built: transaction(MAKER) }).fetchImpl, ...bet });
   assert.deepEqual([out.status, out.body.reason, out.body.transaction], [502, "unavailable", undefined]);
