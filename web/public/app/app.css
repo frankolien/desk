@@ -141,7 +141,7 @@ html { scrollbar-width: thin; scrollbar-color: #2a2a2a transparent; }
 
 .disc { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-pane); overflow: hidden; }
 .disc-tabs { flex: none; display: flex; align-items: center; height: 38px; padding: 0 6px; background: var(--card); border-bottom: 1px solid var(--line); }
-.disc-tabs button { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; font-size: 14px; font-weight: 600; color: var(--faint); white-space: nowrap; transition: color 0.15s var(--ease); }
+.disc-tabs button { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; font-size: 14px; font-weight: 650; color: var(--faint); white-space: nowrap; transition: color 0.15s var(--ease); }
 .disc-tabs button + button::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
 .disc-tabs button:hover { color: var(--text-2); }
 .disc-tabs button[aria-selected="true"] { color: var(--text); }
@@ -161,12 +161,12 @@ a.drow:hover { background: rgba(255, 255, 255, 0.035); }
 .drow .logo { flex: none; }
 .drow .rank { flex: none; width: 16px; margin-right: -4px; font-style: normal; font-size: 12px; font-weight: 600; color: var(--faint); text-align: center; font-variant-numeric: tabular-nums; }
 .dn { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.dn b { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.25; }
+.dn b { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; line-height: 1.25; }
 .dn b > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dn small { font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .lev { flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 4px; border-radius: 4px; background: var(--brand-soft); color: #a99cff; font-size: 11px; font-weight: 700; font-style: normal; font-variant-numeric: tabular-nums; }
 .dv { flex: none; display: grid; gap: 2px; justify-items: end; text-align: right; }
-.dv b { font-size: 14px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dv b { font-size: 14px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dv b i { font-style: normal; }
 .dv small { font-size: 12px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .drow-skel .dn, .drow-skel .dv { gap: 7px; }
@@ -479,7 +479,7 @@ h3 { font-size: 14px; font-weight: 700; }
 .ahead-stats { flex: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; gap: 8px; height: 48px; min-width: 0; overflow: hidden; }
 .astat { flex: none; display: grid; gap: 2px; align-content: center; justify-items: center; min-width: 88px; height: 48px; padding: 0 10px; border-radius: 8px; background: var(--card); white-space: nowrap; }
 .astat span { font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.2; }
-.astat b { font-size: 14px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.astat b { font-size: 14px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .astat.lead { background: none; padding: 0 14px 0 4px; }
 .astat.lead b { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 
@@ -503,7 +503,7 @@ h3 { font-size: 14px; font-weight: 700; }
 .bpane { flex: none; height: clamp(190px, 29vh, 300px); display: flex; flex-direction: column; overflow: hidden; }
 .bhead { flex: none; display: flex; align-items: center; height: 40px; padding: 0 6px; border-bottom: 1px solid var(--line); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .bhead::-webkit-scrollbar { display: none; }
-.bhead button { position: relative; flex: none; height: 28px; padding: 0 10px; font-size: 14px; font-weight: 600; color: var(--faint); white-space: nowrap; }
+.bhead button { position: relative; flex: none; height: 28px; padding: 0 10px; font-size: 14px; font-weight: 650; color: var(--faint); white-space: nowrap; }
 .bhead button + button::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
 .bhead button:hover { color: var(--text-2); }
 .bhead button[aria-selected="true"] { color: var(--text); }
@@ -512,7 +512,7 @@ h3 { font-size: 14px; font-weight: 700; }
 .bhead .hint { font-size: 12px; color: var(--faint); padding: 0 10px; white-space: nowrap; }
 .bbody { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .bbody .table th { height: 28px; background: var(--panel); font-size: 12px; font-weight: 500; color: var(--faint); }
-.bbody .table td { height: 44px; border-bottom: 0; font-variant-numeric: tabular-nums; }
+.bbody .table td { height: 44px; border-bottom: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
 .bbody .table td small { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
 .bnote { padding: 34px 16px; text-align: center; font-size: 13px; color: var(--muted); line-height: 1.5; }
 
@@ -696,5 +696,15 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
   .term-side > .pane { order: 4; }
 }
 
+/* People on the candles: a face where each of the largest positions was opened. */
+.cfaces { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.cface { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0; border-radius: 50%; overflow: hidden; pointer-events: auto; cursor: pointer; box-shadow: 0 0 0 2px var(--ring), 0 0 0 3.5px #000; transition: transform 0.12s var(--ease); }
+.cface.long { --ring: var(--rise); } .cface.short { --ring: var(--fall); }
+.cface:hover { transform: scale(1.3); z-index: 2; }
+.cface img, .cface span { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ctip { position: absolute; z-index: 5; pointer-events: none; display: grid; gap: 3px; min-width: 170px; padding: 10px 12px; border-radius: 12px; background: #141414; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); font-size: 12px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ctip b { font-size: 13px; }
+.bbody .table.rows-tall td { height: 54px; }
+.bbody .table .person b, .bbody .table .person .addr { font-size: 14px; }
 .tface { display: inline-flex; align-items: center; gap: 10px; }
 .tface i { flex: none; width: 24px; height: 24px; border-radius: 50%; }

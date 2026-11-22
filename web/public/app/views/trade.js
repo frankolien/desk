@@ -178,6 +178,37 @@ body.focus .td-term { position: fixed; inset: 0; z-index: 40; padding: 8px; back
 body.focus .td-term .term-side, body.focus .td-term .bpane, body.focus .td-term .cside { display: none; }
 body.focus #td-focus { background: var(--chip-hover); }
 .td-term .td-chart-bar { flex: none; }
+.td-term .td-ticket { padding: 8px 8px 12px; border-radius: 16px; gap: 12px; }
+.td-term .td-ticket .sides { gap: 8px; padding: 0; background: none; border-radius: 0; }
+.td-term .td-ticket .sides button { height: 38px; border-radius: 8px; border: 0; background: var(--card-2); font-size: 16px; }
+.td-term .td-ticket .sides button[aria-selected="true"].long { background: rgba(47, 214, 123, .17); }
+.td-term .td-ticket .sides button[aria-selected="true"].short { background: rgba(255, 92, 92, .17); }
+.td-term .td-amount { justify-items: start; gap: 4px; padding: 12px 16px; background: var(--card); border-radius: 16px; }
+.td-term .td-amount .in { justify-content: flex-start; align-items: center; width: 100%; }
+.td-term .td-amount .in b { font-size: 30px; font-weight: 600; color: var(--text); letter-spacing: -.02em; }
+.td-term .td-amount input { max-width: none; text-align: left; font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+.td-term .td-amount input::placeholder { color: var(--faint); }
+.td-term .td-amount .what { display: none; }
+.td-term .td-amount .avail { margin: 0; font-size: 12px; color: var(--muted); }
+.td-term .td-qa-head { margin: 0 6px 8px; }
+.td-term .td-qa-head b { font-size: 13px; font-weight: 500; color: var(--muted); }
+.td-term .td-qa-head button { width: 24px; height: 24px; border-radius: 7px; background: none; color: var(--faint); }
+.td-term .td-qa-head button:hover { color: var(--text); background: var(--chip); }
+.td-term .td-ticket .quick { gap: 8px; }
+.td-term .td-ticket .quick + .quick { margin-top: 8px; }
+.td-term .td-ticket .quick .qa, .td-term .td-ticket .quick .qa.usd, .td-term .td-ticket .quick .qa.pct { height: 32px; border-radius: 8px; border-color: transparent; background: var(--card); color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.td-term .td-ticket .quick .qa:hover { color: var(--text); background: var(--card-2); }
+.td-term .td-ticket .quick input.qa { color: var(--text); border-color: var(--line-strong); }
+.td-term .td-ticket .label { margin: 0 6px 8px; font-size: 13px; font-weight: 500; }
+.td-term .td-ticket .lev { display: grid; height: auto; padding: 0; background: none; border-radius: 0; gap: 8px; }
+.td-term .td-ticket .lev .chip { height: 32px; border-radius: 8px; background: var(--card); color: var(--muted); font-size: 14px; font-weight: 700; border-color: transparent; }
+.td-term .td-ticket .lev .chip[aria-pressed="true"] { background: var(--chip); color: var(--text); }
+.td-term .td-tpsl { gap: 8px; }
+.td-term .td-tpsl .field { height: 40px; border-radius: 10px; background: var(--card); border-color: transparent; }
+.td-term .td-summary { background: none; padding: 2px 8px; border-top: 1px dashed var(--line-strong); border-radius: 0; padding-top: 12px; }
+.td-term .td-sentence { padding: 0 6px; font-weight: 500; color: var(--muted); }
+.td-term #td-go { height: 44px; border-radius: 12px; font-size: 16px; }
+.td-term .td-keys { display: none; }
 .td-term .td-chart-foot { flex: none; }
 .td-term .td-yours { margin: 0; display: inline-flex; }
 .td-term .td-yours .chip { height: 18px; font-size: 11px; padding: 0 7px; }
@@ -487,8 +518,8 @@ export default async function mount(el, params) {
     const q = state.quick;
     const edit = state.editQuick;
     const chip = (kind, value, i) => edit
-      ? `<input class="qa ${kind}" inputmode="decimal" data-edit="${kind}:${i}" value="${value}" aria-label="${kind === "usd" ? "Dollar amount" : "Percent of desk"} ${i + 1}">`
-      : `<button class="qa ${kind}" data-quick="${kind}:${value}" ${kind === "pct" && free == null ? "disabled title=\"Unlock to use a share of your desk\"" : ""}>${kind === "usd" ? "$" + fmtAmount(value, 2) : value + "%"}</button>`;
+      ? `<input class="qa ${kind}" inputmode="decimal" data-edit="${kind}:${i}" value="${value}" aria-label="${kind === "usd" ? "Dollar amount" : "Percent of balance"} ${i + 1}">`
+      : `<button class="qa ${kind}" data-quick="${kind}:${value}" ${kind === "pct" && free == null ? "disabled title=\"Unlock to use a share of your balance\"" : ""}>${kind === "usd" ? "$" + fmtAmount(value, 2) : value + "%"}</button>`;
     $("#td-ticket", root).innerHTML = `
       <div class="sides" role="tablist">
         <button class="long" role="tab" aria-selected="${state.side === "long"}" data-side="long">Long</button>
@@ -497,10 +528,10 @@ export default async function mount(el, params) {
       <div class="td-amount">
         <div class="in"><b>$</b><input id="td-amount" inputmode="decimal" placeholder="0" value="${state.margin || ""}" autocomplete="off" aria-label="Margin in AUSD"></div>
         <span class="what" id="td-what">${cap(state.side)} ${esc(m.name)} in AUSD</span>
-        <span class="avail" id="td-avail">${free == null ? "Unlock to see what your desk can put behind it" : `${fmtAmount(free, 2)} AUSD free in your desk`}</span>
+        <span class="avail" id="td-avail">${free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} AUSD free to trade`}</span>
       </div>
       <div>
-        <div class="td-qa-head"><b>Quick actions</b><button type="button" id="td-qaedit" aria-pressed="${edit}" title="${edit ? "Done" : "Edit the quick actions"}" aria-label="${edit ? "Done" : "Edit the quick actions"}">${edit ? `<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`}</button></div>
+        <div class="td-qa-head"><b>Quick amounts</b><button type="button" id="td-qaedit" aria-pressed="${edit}" title="${edit ? "Done" : "Edit the quick actions"}" aria-label="${edit ? "Done" : "Edit the quick actions"}">${edit ? `<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`}</button></div>
         <div class="quick">${q.usd.map((v, i) => chip("usd", v, i)).join("")}</div>
         <div class="quick">${q.pct.map((v, i) => chip("pct", v, i)).join("")}</div>
       </div>
@@ -625,8 +656,8 @@ export default async function mount(el, params) {
     const m = state.market;
     const q = quote();
     const free = available();
-    const avail = $("#td-avail", root); if (avail) avail.textContent = free == null ? "Unlock to see what your desk can put behind it" : `${fmtAmount(free, 2)} AUSD free in your desk`;
-    $$(".qa.pct[data-quick]", root).forEach((b) => { b.disabled = free == null; b.title = free == null ? "Unlock to use a share of your desk" : ""; });
+    const avail = $("#td-avail", root); if (avail) avail.textContent = free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} AUSD free to trade`;
+    $$(".qa.pct[data-quick]", root).forEach((b) => { b.disabled = free == null; b.title = free == null ? "Unlock to use a share of your balance" : ""; });
     const box = $("#td-quote", root); const line = $("#td-sentence", root); const go = $("#td-go", root);
     if (!box) return;
     const mode = tradeMode();
