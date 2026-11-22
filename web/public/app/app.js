@@ -362,7 +362,7 @@ function paintWalletButton() {
     : `<span class="logo logo-28" style="background:linear-gradient(135deg,hsl(${hue(wallet.address)} 60% 45%),hsl(${(hue(wallet.address) + 40) % 360} 60% 30%))"></span>`;
   button.className = "wallet-pill";
   const key = wallet.via === "passkey" ? `<i class="key ${isUnlocked() ? "on" : "off"}" title="${isUnlocked() ? "Keys in memory. Lock from the menu." : "Locked. Unlock with your passkey to trade."}"></i>` : "";
-  button.innerHTML = `${face}${id?.name ? `<span>${esc(id.name)}</span>` : `<span class="addr">${esc(short(wallet.address))}</span>`}${key}<svg width="14" height="14" style="color:var(--muted);transform:rotate(90deg)"><use href="#i-chevron"/></svg>`;
+  button.innerHTML = `${face}${id?.name ? `<span>${esc(id.name)}</span>` : wallet.via === "passkey" ? `<span>Account</span>` : `<span class="addr">${esc(short(wallet.address))}</span>`}${key}<svg width="14" height="14" style="color:var(--muted);transform:rotate(90deg)"><use href="#i-chevron"/></svg>`;
   const menu = $("#wallet-menu");
   if (menu) {
     $("[data-lock]", menu).hidden = !(wallet.via === "passkey" && isUnlocked());

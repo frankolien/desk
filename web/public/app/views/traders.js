@@ -6,7 +6,7 @@ const STYLE = `<style>
 .tr-head .sub { margin-top: 4px; }
 .tr-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
 .tr-rail { display: grid; gap: 20px; }
-@media (max-width: 1100px) { .tr-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1700px) { .tr-grid { grid-template-columns: minmax(0, 1fr); } }
 .tr-who { display: grid; gap: 2px; min-width: 236px; max-width: 280px; }
 .tr-who .person { max-width: 100%; }
 .tr-who .logo-32 { width: 32px; height: 32px; font-size: 12px; }
@@ -54,7 +54,7 @@ const STYLE = `<style>
 
 const SORTS = { pnl: (t) => t.pnl, value: (t) => t.value, positions: (t) => t.positions.length };
 const SKELETONS = Array.from({ length: 8 }, () => `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`).join("");
-const FAILED = `<div class="empty">Perpl could not be read right now.</div>`;
+const FAILED = `<div class="empty">Traders could not be read right now.</div>`;
 
 const lev = (x) => (Number.isFinite(Number(x)) ? `${Number(x) % 1 ? Number(x).toFixed(1) : Number(x)}×` : "");
 const sideChip = (side, text) => `<span class="side-chip ${side === "short" ? "short" : "long"}">${esc(text)}</span>`;
@@ -76,7 +76,7 @@ export default async function mount(el) {
 
   el.innerHTML = `${STYLE}
     <div class="tr-head">
-      <div><h1>Traders</h1><div class="sub">Read straight off Perpl's exchange contract · <span id="tr-updated">updating…</span></div></div>
+      <div><h1>Traders</h1><div class="sub">Ranked by open profit on perps · <span id="tr-updated">updating…</span></div></div>
       <div class="seg" id="tr-sort" role="tablist">
         <button data-sort="pnl" aria-selected="true">PnL</button>
         <button data-sort="value" aria-selected="false">Value</button>
@@ -105,7 +105,7 @@ export default async function mount(el) {
     const open = state.expanded === t.address;
     return `<tr class="link" data-address="${esc(t.address)}" aria-expanded="${open}">
       <td class="rank">${i + 1}</td>
-      <td class="left"><div class="tr-who">${person(t.address, undefined, { size: 32 })}<span class="tr-id">Perpl #${esc(t.accountId)}</span></div></td>
+      <td class="left"><div class="tr-who">${person(t.address, undefined, { size: 32 })}<span class="tr-id">#${esc(t.accountId)}</span></div></td>
       <td class="left tr-pos"><div class="tr-chips">${chips}${more}</div></td>
       <td class="num">${fmtUsd(t.value, { compact: true })}</td>
       <td class="num ${dirClass(t.pnl)}">${fmtUsd(t.pnl, { sign: true })}<br><span class="tr-pct">${t.pct == null ? "—" : fmtPct(t.pct)}</span></td>
@@ -176,7 +176,7 @@ export default async function mount(el) {
     if (!state.top) return;
     const key = SORTS[state.sort];
     const rows = [...state.top.traders].sort((a, b) => key(b) - key(a) || b.pnl - a.pnl);
-    if (!rows.length) { main.innerHTML = `<div class="empty">No open positions on Perpl right now.</div>`; return; }
+    if (!rows.length) { main.innerHTML = `<div class="empty">No open positions right now.</div>`; return; }
     main.innerHTML = `<div class="table-wrap"><table class="table">
       <thead><tr><th class="rank">#</th><th class="left">Trader</th><th class="left">Positions</th><th>Value</th><th>PnL</th><th></th></tr></thead>
       <tbody>${rows.map(rowHTML).join("")}</tbody></table></div>`;

@@ -1,7 +1,7 @@
 import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown } from "../app.js";
 import { isUnlocked, onSession, session } from "../session.js";
 import { balances, refreshBalances } from "../balance.js";
-import { isWatching, toggleWatching } from "../discover.js";
+import { isWatching, knownToken, toggleWatching } from "../discover.js";
 import { mountPositions } from "../positions.js";
 import { Refused, buyToken, sellToken } from "../trading.js";
 import { allowance, call as chainCall, explorerTx, monBalance, sendCall, tokenBalance, tokenDecimals, waitForReceipt } from "../chain.js";
@@ -245,7 +245,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   ]);
   if (dead) return cleanup;
 
-  const row = (discovery?.tokens ?? []).find((t) => String(t.chainIndex) === String(chainIndex) && String(t.contract ?? "").toLowerCase() === address.toLowerCase()) ?? null;
+  const row = (discovery?.tokens ?? []).find((t) => String(t.chainIndex) === String(chainIndex) && String(t.contract ?? "").toLowerCase() === address.toLowerCase()) ?? knownToken(chainIndex, address);
   const info = details?.priceInfo ?? null;
   if (!row && !info) {
     el.innerHTML = `<div class="empty">Nothing is known about this token yet.</div>`;

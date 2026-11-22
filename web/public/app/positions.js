@@ -13,7 +13,12 @@ const cache = { owner: null, open: null, closed: null };
 
 const signed = (n) => `${n >= 0 ? "+" : "−"}${fmtUsd(Math.abs(n))}`;
 const dir = (n) => (n > 0 ? "up" : n < 0 ? "down" : "muted");
-const clock = (seconds) => { const s = Math.max(0, Math.round(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const clock = (seconds) => {
+  const s = Math.max(0, Math.round(seconds));
+  if (s >= 86_400) return `${Math.round(s / 86_400)}d left`;
+  if (s >= 3_600) return `${Math.floor(s / 3_600)}h ${Math.floor((s % 3_600) / 60)}m left`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 const money = (n) => (n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 100 ? 3 : 2 })}`);
 
 async function readOpen(who) {

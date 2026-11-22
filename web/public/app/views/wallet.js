@@ -108,7 +108,7 @@ export default async function mount(el, params) {
     : `<span class="logo logo-68" style="background:linear-gradient(135deg,hsl(${hue(address)} 60% 45%),hsl(${(hue(address) + 40) % 360} 60% 30%))"></span>`;
   const status = [
     id?.name && id?.source ? `<span class="via">${esc(SOURCE_LABEL[id.source] ?? id.source)}</span>` : "",
-    id?.perplAccount ? `<span class="chip chip-brand">Perpl #${esc(id.perplAccount)}</span>` : "",
+    id?.perplAccount ? `<span class="chip chip-brand">Trader #${esc(id.perplAccount)}</span>` : "",
     ...(data.labels ?? []).filter((l) => l.code !== "perpl").map((l) => `<span class="chip">${esc(l.text)}</span>`),
     `<span class="wl-addr">${esc(short(address))}
       <button type="button" data-copy aria-label="Copy address"><svg><use href="#i-copy"/></svg></button>
@@ -121,7 +121,7 @@ export default async function mount(el, params) {
   const desk = data.desk ?? null;
   const deskCells = desk && (desk.account || own) ? `<div class="wl-cells">
         <div class="cell stat"><span class="eyebrow">In trading</span><span class="num">${fmtUsd(desk.account ? desk.collateral : null)}</span>
-          <span class="sub">${desk.account ? `AUSD in ${own ? "your" : "their"} Perpl desk${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
+          <span class="sub">${desk.account ? `AUSD set aside for perps${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
         <div class="cell stat"><span class="eyebrow">Wallet AUSD</span><span class="num">${fmtUsd(desk.walletAusd)}</span>
           ${own ? `<a class="sub" href="/app" data-link>${desk.account ? "Add funds or trade" : "Open your desk on Trade"}</a>` : `<span class="sub">Ready to deposit</span>`}</div>
       </div>` : "";
@@ -166,7 +166,7 @@ export default async function mount(el, params) {
     event.currentTarget.setAttribute("aria-pressed", String(isFollowing(address)));
   });
 
-  const reading = `<div class="wl-reading pulse">Reading this wallet's Monad history…</div>`;
+  const reading = `<div class="wl-reading pulse">Reading this wallet's history…</div>`;
 
   let chart = null;
   const pnlHost = $("[data-pnl]", el);
@@ -255,7 +255,7 @@ export default async function mount(el, params) {
         const under = !h.desk && lt && cost > 0 && lt.unrealized != null
           ? `<span class="num ${dirClass(lt.unrealized)}">${fmtPct(lt.unrealized / cost)}</span>`
           : `<span class="muted">${fmtAmount(h.balance)} ${esc(h.symbol)}</span>`;
-        const where = h.desk ? `In ${own ? "your" : "their"} desk · Perpl` : h.chain;
+        const where = h.desk ? "Set aside for perps" : h.chain;
         const inner = `${logo(tokenLogo(h.chainIndex, h.contract), h.symbol, 36)}
           <div class="name"><b>${esc(h.symbol)}</b><span>${esc(where)}</span></div>
           <div class="right"><b class="num">${fmtUsd(h.value)}</b>${under}</div>`;
@@ -316,7 +316,7 @@ function paintPerp(host, history) {
       <div class="name"><b>${esc(t.market)}${t.leverage ? ` · ${Math.round(t.leverage)}×` : ""}</b><span>${t.entry != null && t.exit != null ? `${fmtUsd(t.entry)} → ${fmtUsd(t.exit)}` : ""}${t.liquidated ? " · liquidated" : ""}</span></div>
       <div class="right"><b class="num ${dirClass(t.pnl)}">${fmtUsd(t.pnl, { sign: true })}</b><span class="faint">${t.time ? esc(ago(t.time * 1000)) : ""}</span></div></a>`).join("");
   host.innerHTML = `
-    <div class="row-between"><span class="eyebrow">Perpetuals on Perpl</span><span class="faint" style="font-size:12px">All time · on-chain</span></div>
+    <div class="row-between"><span class="eyebrow">Perpetuals</span><span class="faint" style="font-size:12px">All time · on-chain</span></div>
     <div class="wl-big ${dirClass(stats.realised)}">${big}</div>
     <div class="sub">${esc(sub)}</div>
     <div class="wl-cells">

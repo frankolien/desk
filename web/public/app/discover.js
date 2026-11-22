@@ -57,6 +57,14 @@ export function toggleWatching(key, meta = null) {
   return on;
 }
 
+/// What the panel already knows about a token, for a page whose own lookup is slow or fails.
+export function knownToken(chainIndex, contract) {
+  const same = (t) => String(t.chainIndex) === String(chainIndex) && String(t.contract).toLowerCase() === String(contract).toLowerCase();
+  for (const list of Object.values(state.tokens)) { const found = list?.find(same); if (found) return found; }
+  const meta = readJSON(WATCH_META_KEY, {})[`${chainIndex}:${contract}`];
+  return meta ? { chainIndex: String(chainIndex), contract, symbol: meta.symbol, name: meta.name, logoURL: meta.logo } : null;
+}
+
 // ---------- rows ----------
 
 const pct = (percent) => (percent == null || !Number.isFinite(Number(percent)) ? "" : `${Number(percent) >= 0 ? "▲" : "▼"} ${Math.abs(Number(percent)).toFixed(Math.abs(Number(percent)) >= 100 ? 0 : 2)}%`);
