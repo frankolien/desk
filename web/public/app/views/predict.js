@@ -157,11 +157,15 @@ export default async function mount(el, params) {
     $$("[data-amount]", el).forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.amount) === usd)));
     const r = state.round;
     const side = r?.[state.side];
-    const pays = side?.price > 0 && usd > 0 ? usd / side.price : null;
+    // With a bet already built for this ticket, the price and payout are that bet's own:
+    // what it will fill at, which early in a round can be cents above the middle of the book.
+    const built = builtBet();
+    const at = built?.order.price > 0 ? built.order.price : side?.price;
+    const pays = built?.order.order?.shares > 0 ? built.order.order.shares : at > 0 && usd > 0 ? usd / at : null;
     q("[data-pays]").textContent = pays ? `≈ ${fmtUsd(pays)}` : "—";
-    q("[data-pick-price]").textContent = side ? cents(side.price) : "—";
+    q("[data-pick-price]").textContent = side ? cents(at) : "—";
     q("[data-pick-past]").textContent = side?.past ? `${Math.round(side.past.rate * 100)}% of ${side.past.of.toLocaleString("en-US")}` : "—";
-    const say = r && pays ? `If ${symbol}'s average over the final minute is ${state.side === "up" ? "at or above" : "below"} <b>${price(r.priceToBeat)}</b>, you get about <b>${fmtUsd(pays)}</b> before fees. If not, the <b>$${usd}</b> is lost.` : "";
+    const say = r && pays ? `If ${symbol}'s average over the final minute is ${state.side === "up" ? "at or above" : "below"} <b>${price(r.priceToBeat)}</b>, you get ${built ? "" : "about "}<b>${fmtUsd(pays)}</b>${built ? "" : " before fees"}. If not, the <b>$${usd}</b> is lost.` : "";
     if (q("[data-say]").innerHTML !== say) q("[data-say]").innerHTML = say;
     const wallet = connectedWallet();
     const have = balances().spendable;
@@ -180,7 +184,7 @@ export default async function mount(el, params) {
     else if (wallet.via !== "passkey") { text = "Sign in with your passkey to bet"; tone = "plain"; }
     else if (have != null && usd > have + 0.005) { text = `Not enough balance · ${fmtUsd(usd - have)} short`; tone = ""; disabled = true; }
     else if (!isUnlocked()) text = `Unlock to bet on ${label}`;
-    else text = `Bet $${usd} on ${label} at ${cents(side?.price)}`;
+    else text = `Bet $${usd} on ${label} at ${cents(at)}`;
     button.className = `tix-go ${tone}`;
     button.disabled = disabled;
     if (button.textContent !== text) button.textContent = text;
@@ -353,8 +357,8 @@ export default async function mount(el, params) {
   /// The page's own read of that side, while it is recent enough to act on without asking again.
   const knownAccount = () => (state.account && state.account.owner === owner() && Date.now() - state.account.at < 30_000 ? state.account : null);
   const betKey = () => (state.round ? `${state.round.id}|${state.side}|${stake()}` : "");
-  /// Worse for the buyer by more than 2c, or by more than a tenth: the server's own rule.
-  const movedAgainst = (seen, now) => seen > 0 && now > 0 && now - seen > Math.max(0.02, seen * 0.1);
+  /// The bet built for what the ticket says now, while it is fresh enough to send.
+  const builtBet = () => (state.prepared && state.prepared.key === betKey() && Date.now() - state.prepared.at < 25_000 ? state.prepared : null);
 
   function keepBetBuilt() {
     const round = state.round, usd = stake(), side = round?.[state.side], who = owner(), account = knownAccount();
@@ -368,8 +372,10 @@ export default async function mount(el, params) {
     if (!stale || state.preparing || Date.now() < state.prepareAfter) return;
     state.preparing = true;
     const shown = side.price;
-    prepareBet({ owner: who, round, side: state.side, usd, price: shown })
-      .then((order) => { state.prepared = { key, order, at: Date.now(), shown }; state.prepareAfter = 0; })
+    // No price is sent with it: the ticket shows this bet's own price, so there is no other
+    // price for it to have moved away from.
+    prepareBet({ owner: who, round, side: state.side, usd, price: null })
+      .then((order) => { state.prepared = { key, order, at: Date.now(), shown }; state.prepareAfter = 0; paintTicket(); })
       .catch(() => { state.prepareAfter = Date.now() + 5_000; })
       .finally(() => { state.preparing = false; });
   }
@@ -385,13 +391,14 @@ export default async function mount(el, params) {
     if (!round || !side) return;
     const seen = side.price;
     const account = knownAccount();
-    const built = state.prepared?.key === betKey() && !movedAgainst(state.prepared.shown, seen) ? state.prepared : null;
+    const built = builtBet();
+    const at = built?.order.price > 0 ? built.order.price : seen;
     state.prepared = null;
     state.working = true; state.problem = ""; state.progress = "";
     paintTicket();
     try {
       const order = await placeBet({ round, side: pick, usd, price: seen, account, prepared: built, progress: (text) => { state.progress = text; paintTicket(); } });
-      toast({ title: `Bet $${usd} on ${side.label}`, sub: `${round.symbol} ${windowLabel(round.start, round.end)} · pays ${fmtUsd(usd / seen)} if right` });
+      toast({ title: `Bet $${usd} on ${side.label}`, sub: `${round.symbol} ${windowLabel(round.start, round.end)} · pays ${fmtUsd(order.order?.shares > 0 ? order.order.shares : usd / at)} if right` });
       // What was just spent, until the next read says so itself.
       if (state.account) state.account = { ...state.account, balance: { ...state.account.balance, dollars: Math.max(0, state.account.balance.dollars - usd) } };
       const reload = () => { loadBets(); refreshBalances(); document.dispatchEvent(new CustomEvent("positions")); };
