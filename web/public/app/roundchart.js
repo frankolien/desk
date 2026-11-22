@@ -14,10 +14,10 @@ const rgba = (hex, alpha) => { const n = parseInt(hex.slice(1), 16); return `rgb
 /// "$59,000.00" as "$59,000", for a scale whose steps are whole dollars.
 const whole = (text) => (text.endsWith(".00") ? text.slice(0, -3) : text);
 
-/// A step that gives four or five round numbers across `span`.
-function niceStep(span) {
-  const raw = span / 4, power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
-  return (unit >= 5 ? 5 : unit >= 2.5 ? 2.5 : unit >= 2 ? 2 : 1) * power;
+/// The round step (1, 2, 2.5 or 5 times a power of ten) that puts about `lines` of them across `span`.
+function niceStep(span, lines) {
+  const raw = span / lines, power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
+  return (unit > 5 ? 10 : unit > 2.5 ? 5 : unit > 2 ? 2.5 : unit > 1 ? 2 : 1) * power;
 }
 
 /// `read()` is asked every frame for what to draw:
@@ -116,8 +116,8 @@ export function createRoundChart(host, { read, format }) {
     hi = hi == null ? max : hi + (max - hi) * ease;
     const Y = (v) => TOP + (1 - (v - lo) / (hi - lo)) * plotH;
 
-    // Grid and its numbers.
-    const step = niceStep(hi - lo);
+    // Grid and its numbers: a line about every 40 pixels, so the scale reads all the way down.
+    const step = niceStep(hi - lo, Math.max(4, Math.round(plotH / 40)));
     ctx.font = `600 11px ${FONT}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
     for (let v = Math.ceil(lo / step) * step; v < hi; v += step) {
       const y = Math.round(Y(v)) + 0.5;
@@ -175,19 +175,22 @@ export function createRoundChart(host, { read, format }) {
         ctx.restore();
       }
     }
-    const stroke = (points, alpha, joined) => {
-      if (points.length < 2) return;
+    // One curve, stroked in parts: fainter up to the first price that was heard, and in the
+    // colour of whichever side of the line it is on. The fill above follows the same curve.
+    const split = roughPx.length && exactPx.length ? exactPx[0].x : roughPx.length ? plotW : 0;
+    const stroke = (left, right, alpha) => {
+      if (all.length < 2 || right <= left) return;
       for (const [color, top, bottom] of yTarget == null ? [[tone, TOP - 6, TOP + plotH + 6]] : [[RISE, TOP - 6, yTarget], [FALL, yTarget, TOP + plotH + 6]]) {
         ctx.save();
-        ctx.beginPath(); ctx.rect(0, top, plotW, Math.max(0, bottom - top)); ctx.clip();
-        ctx.beginPath(); trace(points);
-        ctx.strokeStyle = rgba(color, alpha); ctx.lineWidth = 2.25; ctx.lineJoin = "round"; ctx.lineCap = joined ? "butt" : "round";
+        ctx.beginPath(); ctx.rect(left, top, right - left, Math.max(0, bottom - top)); ctx.clip();
+        ctx.beginPath(); trace(all);
+        ctx.strokeStyle = rgba(color, alpha); ctx.lineWidth = 2.25; ctx.lineJoin = "round"; ctx.lineCap = "round";
         ctx.stroke();
         ctx.restore();
       }
     };
-    stroke(exactPx.length ? [...roughPx, exactPx[0]] : roughPx, 0.4, true);
-    stroke(exactPx, 1, false);
+    stroke(0, split, 0.4);
+    stroke(split, plotW, 1);
     ctx.restore();
 
     // The price to beat, across the whole round.
