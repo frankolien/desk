@@ -14,10 +14,19 @@ public struct SolanaTransaction: Sendable, Equatable {
         case programNotAllowed(String)
     }
 
+    /// One instruction: the program it calls, the accounts it names and its data. An account
+    /// loaded through a lookup table is `nil`, since only the table knows what it is.
+    public struct Instruction: Sendable, Equatable {
+        public let program: String
+        public let accounts: [String?]
+        public let data: [UInt8]
+    }
+
     public let bytes: Data
     public let signers: [String]
     /// The program each instruction calls, in order.
     public let programs: [String]
+    public let instructions: [Instruction]
     private let slotsAt: Int
     private let messageAt: Int
 
@@ -70,15 +79,22 @@ public struct SolanaTransaction: Sendable, Equatable {
         }
 
         try skip(32)
-        var programs: [String] = []
+        var instructions: [Instruction] = []
         for _ in 0..<(try compact()) {
             // A program is always named in the message itself, never through a lookup table.
             let program = try byte()
             guard program < keysCount else { throw Failure.malformed }
-            programs.append(key(program))
-            try skip(try compact())
-            try skip(try compact())
+            var accounts: [String?] = []
+            for _ in 0..<(try compact()) {
+                let index = try byte()
+                accounts.append(index < keysCount ? key(index) : nil)
+            }
+            let length = try compact()
+            guard at + length <= tx.count else { throw Failure.malformed }
+            instructions.append(Instruction(program: key(program), accounts: accounts, data: Array(tx[at..<(at + length)])))
+            at += length
         }
+        let programs = instructions.map(\.program)
         if versioned {
             for _ in 0..<(try compact()) {
                 try skip(32)
@@ -91,6 +107,7 @@ public struct SolanaTransaction: Sendable, Equatable {
         self.bytes = serialized
         self.signers = (0..<required).map(key)
         self.programs = programs
+        self.instructions = instructions
         self.slotsAt = slotsAt
         self.messageAt = messageAt
     }
@@ -116,6 +133,32 @@ public struct SolanaTransaction: Sendable, Equatable {
         out.replaceSubrange(slot..<(slot + 64), with: try key.sign(message))
         return out
     }
+
+    /// The transaction with `key`'s signature in its slot, when every instruction passes `rule`.
+    ///
+    /// For a transaction a list of programs can't hold: one that has to call the token
+    /// program, which a list would open to any transfer. The rule reads each instruction's
+    /// accounts and data, and names the program that must act for this wallet.
+    public func signed(by key: SolanaKey, following rule: SolanaRule) throws -> Data {
+        guard let index = signers.firstIndex(of: key.address), feePayer == key.address || !rule.walletPays else { throw Failure.notAddressedToWallet }
+        if let stranger = instructions.first(where: { !rule.allows($0, key.address) }) {
+            throw Failure.programNotAllowed(stranger.program)
+        }
+        guard instructions.contains(where: { $0.program == rule.needs && $0.accounts.contains(key.address) }) else { throw Failure.notAddressedToWallet }
+        var out = bytes
+        let slot = slotsAt + 64 * index
+        out.replaceSubrange(slot..<(slot + 64), with: try key.sign(message))
+        return out
+    }
+}
+
+/// What a transaction may contain, instruction by instruction, for a wallet to sign it.
+public struct SolanaRule: Sendable {
+    /// The program that must act for the wallet, or the transaction isn't the trade at all.
+    public let needs: String
+    /// Whether the wallet must be the one paying the network fee.
+    public let walletPays: Bool
+    public let allows: @Sendable (SolanaTransaction.Instruction, _ wallet: String) -> Bool
 }
 
 /// The programs a Desk transaction on Solana may call, by what the transaction is for.
@@ -134,9 +177,37 @@ public enum SolanaPrograms {
     public static let relayDeposit = "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2"
     /// Cashing out: winnings swapped to USDC through Jupiter, then Relay's deposit.
     public static let cashOut: Set<String> = [computeBudget, jupiterSwap, jupiterQuote, relayDeposit]
-    /// Jupiter Perps: opening and closing a position (a request its keeper then fills).
     public static let jupiterPerps = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu"
-    public static let perps: Set<String> = [computeBudget, jupiterPerps]
+    /// Jupiter's price oracle, updated inside an instant trade.
+    public static let jupiterOracle = "DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e"
+    public static let signatureCheck = "Ed25519SigVerify111111111111111111111111111"
+
+    /// Opening and closing a Jupiter perp, as web/api/_jupiter-perps.mjs holds one (tradeRefusal).
+    ///
+    /// Jupiter builds two shapes. A request, which its keeper fills later: the wallet alone
+    /// signs and only Jupiter Perps runs. And an instant trade, for a wallet that can pay: its
+    /// keeper and its own signer co-sign, its oracle is updated in the same transaction with a
+    /// signature check, a long first makes the wallet's account for the coin, and a long on SOL
+    /// closes a wrapped account after. The wallet's signature covers every instruction, so the
+    /// token programs, which could move anything it holds, may do two things only: make an
+    /// account the wallet pays for and owns, and close one back to the wallet.
+    public static let perpTrade = SolanaRule(needs: jupiterPerps, walletPays: true) { instruction, wallet in
+        switch instruction.program {
+        case computeBudget, jupiterPerps, jupiterOracle:
+            return true
+        case signatureCheck:
+            return instruction.accounts.isEmpty
+        case associatedToken:
+            // Create, or create if missing.
+            return instruction.data.count <= 1 && (instruction.data.first ?? 0) <= 1
+                && instruction.accounts.count > 2 && instruction.accounts[0] == wallet && instruction.accounts[2] == wallet
+        case tokenProgram:
+            // CloseAccount, with what was in it going back to the wallet.
+            return instruction.data == [9] && instruction.accounts.count > 2 && instruction.accounts[1] == wallet && instruction.accounts[2] == wallet
+        default:
+            return false
+        }
+    }
     public static let tokenProgram = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
     public static let token2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
     public static let system = "11111111111111111111111111111111"

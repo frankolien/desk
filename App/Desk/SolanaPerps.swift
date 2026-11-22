@@ -375,7 +375,7 @@ final class SolanaPerpsAccount {
             }
             await progress("Opening your trade…")
             let trade = try await SolanaPerpsAPI.open(owner: owner, market: market, long: long, usd: usd, leverage: leverage)
-            let signed = try PredictionsAccount.read(trade.transaction).signed(by: solana, allowing: SolanaPrograms.perps)
+            let signed = try PredictionsAccount.read(trade.transaction).signed(by: solana, following: SolanaPrograms.perpTrade)
             try await SolanaPerpsAPI.send(signed, action: trade.action)
             guard protecting, let protection else { return nil }
             // The trade is out; protection failing now must not read as the trade failing.
@@ -420,7 +420,7 @@ final class SolanaPerpsAccount {
         }
         let quoted = try await model.withSolana { [self] solana in
             let trade = try await SolanaPerpsAPI.close(owner: solana.address, position: position.id)
-            let signed = try PredictionsAccount.read(trade.transaction).signed(by: solana, allowing: SolanaPrograms.perps)
+            let signed = try PredictionsAccount.read(trade.transaction).signed(by: solana, following: SolanaPrograms.perpTrade)
             await progress("Closing…")
             try await SolanaPerpsAPI.send(signed, action: trade.action)
             if let running {

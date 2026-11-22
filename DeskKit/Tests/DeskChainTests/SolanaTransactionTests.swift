@@ -109,6 +109,38 @@ struct SolanaTransactionTests {
         }
     }
 
+    struct PerpShapes: Decodable {
+        let owner: String
+        let accepted: [String: String]
+        let refused: [String: String]
+    }
+
+    /// The shapes are the ones web/test/web-bets.test.mjs builds, addressed to the test key, and
+    /// the server's own rule was run on each as the file was written: a request, an instant
+    /// short, an instant long, a long on SOL; and eight a wallet must never sign.
+    @Test("a perp is signed in every shape Jupiter builds one, and nothing else is")
+    func perpTrades() throws {
+        let url = try #require(Bundle.module.url(forResource: "SolanaPerpShapes", withExtension: "json"))
+        let shapes = try JSONDecoder().decode(PerpShapes.self, from: Data(contentsOf: url))
+        #expect(shapes.owner == key.address)
+        #expect(shapes.accepted.count == 4)
+        #expect(shapes.refused.count == 8)
+        for (name, base64) in shapes.accepted {
+            let tx = try SolanaTransaction(try #require(Data(base64Encoded: base64)))
+            let signed = try tx.signed(by: key, following: SolanaPrograms.perpTrade)
+            let index = try #require(tx.signers.firstIndex(of: key.address))
+            let signature = signed.subdata(in: (1 + 64 * index)..<(1 + 64 * (index + 1)))
+            #expect(try Curve25519.Signing.PublicKey(rawRepresentation: key.publicKey).isValidSignature(signature, for: tx.message), "\(name) isn't signed in the wallet's slot")
+        }
+        for (name, base64) in shapes.refused {
+            let tx = try SolanaTransaction(try #require(Data(base64Encoded: base64)))
+            #expect(throws: SolanaTransaction.Failure.self, "\(name) was signed") { try tx.signed(by: key, following: SolanaPrograms.perpTrade) }
+        }
+        // Someone else's trade, and a bet, are not this wallet's perp.
+        let bet = try SolanaTransaction(try addressedToTestKey("bet"))
+        #expect(throws: SolanaTransaction.Failure.self) { try bet.signed(by: key, following: SolanaPrograms.perpTrade) }
+    }
+
     @Test("refuses bytes that aren't a whole transaction")
     func refusesMalformed() throws {
         let whole = try bytes("claim")
