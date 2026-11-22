@@ -135,6 +135,12 @@ struct UpDownChart: View {
         let opening = x(start).rounded() + 0.5
         context.stroke(Path { $0.move(to: CGPoint(x: opening, y: plot.minY)); $0.addLine(to: CGPoint(x: opening, y: plot.maxY)) }, with: .color(.white.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
 
+        // The final minute, set apart: the round is decided by the average price inside it.
+        let finalStart = x(end.addingTimeInterval(-60))
+        context.fill(Path(CGRect(x: finalStart, y: plot.minY, width: plot.width - finalStart, height: plot.height)), with: .color(.white.opacity(0.04)))
+        context.stroke(Path { $0.move(to: CGPoint(x: finalStart.rounded() + 0.5, y: plot.minY)); $0.addLine(to: CGPoint(x: finalStart.rounded() + 0.5, y: plot.maxY)) }, with: .color(.white.opacity(0.14)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+        context.draw(label("Final min", weight: .semibold).foregroundStyle(.white.opacity(0.42)), at: CGPoint(x: (finalStart + plot.width) / 2, y: plot.minY + 9), anchor: .center)
+
         // The line: what came before the screen was open, then what was heard, then the dot.
         let rise = DeskColor.rise.color, fall = DeskColor.fall.color
         let faintPath = faint.map { CGPoint(x: x($0.time), y: y($0.price)) }
@@ -194,6 +200,15 @@ struct UpDownChart: View {
             let onRight = (head?.x ?? 0) < plot.width * 0.55
             pill(&context, "Price to beat", at: CGPoint(x: onRight ? plot.width - 6 : 6, y: target), trailing: onRight, fill: .white.opacity(0.92), ink: .black)
             pill(&context, Self.dollars(priceToBeat), at: CGPoint(x: plot.width + 3, y: target), trailing: false, fill: .white.opacity(0.92), ink: .black)
+        }
+
+        // Inside the final minute: the average so far, which is the number the round settles on.
+        let closing = exact.filter { $0.time >= end.addingTimeInterval(-60) && $0.time <= end }
+        if let priceToBeat, !closing.isEmpty {
+            let average = closing.map(\.price).reduce(0, +) / Double(closing.count)
+            let wins = average >= priceToBeat, line = y(average).rounded() + 0.5
+            context.stroke(Path { $0.move(to: CGPoint(x: finalStart, y: line)); $0.addLine(to: CGPoint(x: plot.width, y: line)) }, with: .color(wins ? rise : fall), lineWidth: 2)
+            pill(&context, "avg", at: CGPoint(x: finalStart + 3, y: line + (wins ? -11 : 11)), trailing: false, fill: wins ? rise : fall, ink: Self.ink)
         }
 
         guard let head, let shown = motion.shown else { return }

@@ -21,7 +21,7 @@ enum UpDownWindow: String, CaseIterable, Identifiable {
 }
 
 struct UpDownRound: Decodable, Equatable {
-    struct Side: Decodable, Equatable { let label: String; let price: Double; let token: String; var past: Past? = nil }
+    struct Side: Decodable, Equatable { let label: String; var price: Double; let token: String; var past: Past? = nil }
     /// Of the sides seen at this price with this much of a window left, how many won.
     struct Past: Decodable, Equatable { let won: Int; let of: Int; let rate: Double }
     let id: String
@@ -33,8 +33,8 @@ struct UpDownRound: Decodable, Equatable {
     let end: Double
     let priceToBeat: Double?
     let volume: Double
-    let up: Side
-    let down: Side
+    var up: Side
+    var down: Side
     let past: [String]
     let rules: String
 
@@ -71,6 +71,12 @@ final class UpDownFeed {
     private var calibrated: Date?
 
     var latest: Point? { points.last }
+
+    /// The average of the prices heard between two moments, or nil when none were.
+    func average(from start: Date, to end: Date) -> Double? {
+        let within = points.filter { $0.time >= start && $0.time <= end }
+        return within.isEmpty ? nil : within.map(\.price).reduce(0, +) / Double(within.count)
+    }
     var isApproximate: Bool { source == .approximate }
 
     /// The average of the last minute's prices: these markets settle on a 60-second average,
@@ -368,6 +374,8 @@ final class UpDownModel {
     private(set) var round: UpDownRound?
     private(set) var failed = false
     let feed = UpDownFeed()
+    /// Up and Down's prices from the market's book as it changes.
+    let odds = UpDownOdds()
 
     /// The price the window has to beat: Polymarket's, or the feed's first price in the window.
     var priceToBeat: Double? {
@@ -379,6 +387,7 @@ final class UpDownModel {
 
     func restart() {
         round = nil
+        odds.stop()
         failed = false
         feed.follow(coin.feed)
         Task { await load() }
@@ -387,9 +396,20 @@ final class UpDownModel {
     func load() async {
         let asked = (coin, window)
         do {
-            let next = try await PredictionAPI.upDown(coin: coin, window: window)
+            var next = try await PredictionAPI.upDown(coin: coin, window: window)
             guard asked == (coin, window) else { return }
+            // While the book is being heard, its prices are newer than this read's.
+            if let shown = round, shown.id == next.id, let heard = odds.heard, Date.now.timeIntervalSince(heard) < 6 {
+                next.up.price = shown.up.price
+                next.down.price = shown.down.price
+            }
             round = next
+            odds.onPrices = { [weak self] up, down in
+                guard let self, self.round != nil else { return }
+                if let up { self.round?.up.price = up }
+                if let down { self.round?.down.price = down }
+            }
+            odds.follow(up: next.up.token, down: next.down.token)
             failed = false
             if let beat = next.priceToBeat, beat > 0 { feed.calibrate(beat: beat, start: next.startDate) }
             if let beat = priceToBeat, beat > 0 { feed.fill(start: next.startDate, beat: beat) }
@@ -536,7 +556,7 @@ struct UpDownScreen: View {
             pick = model.round?.up
         }
         #endif
-        .onDisappear { model.feed.stop() }
+        .onDisappear { model.feed.stop(); model.odds.stop() }
         .sheet(item: $pick) { picked in
             if let round = model.round {
                 // Matched by token: the odds refresh every few seconds, and the sheet should
@@ -751,6 +771,13 @@ struct UpDownScreen: View {
                 AmountText(now.map { Self.usd($0) } ?? "—", size: 28, colour: ahead ? DeskColor.rise : DeskColor.fall)
                     .contentTransition(.numericText())
                     .animation(.snappy, value: now)
+                // In the final minute, the number the round settles on: the average so far.
+                if let beat, beat > 0, let average = model.feed.average(from: round.endDate.addingTimeInterval(-60), to: round.endDate),
+                   !model.feed.tooClose(average - beat, beat: beat) {
+                    Text("Final-minute avg \(average >= beat ? "+" : "−")\(Self.usd(abs(average - beat), scale: beat))")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(average >= beat ? DeskColor.rise.color : DeskColor.fall.color)
+                }
             }
         }
     }
@@ -1025,7 +1052,7 @@ struct UpDownRaceTile: View {
             model.coin = coin
             await model.run()
         }
-        .onDisappear { model.feed.stop() }
+        .onDisappear { model.feed.stop(); model.odds.stop() }
     }
 }
 
