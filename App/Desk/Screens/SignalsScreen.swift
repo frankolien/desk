@@ -224,8 +224,10 @@ struct SignalsScreen: View {
         .task(id: model.address?.checksummed) {
             // Spot (token) copies are server-side; without this the Following tab only knew perps copies.
             SpotCopier.shared.bind(address: model.address?.checksummed)
+            await SolanaCopier.shared.check()
             while !Task.isCancelled {
                 await SpotCopier.shared.refresh()
+                if SolanaCopier.shared.isOn { await SolanaCopier.shared.refresh() }
                 try? await Task.sleep(for: .seconds(45))
             }
         }

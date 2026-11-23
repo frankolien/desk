@@ -376,12 +376,17 @@ struct CopyStatusCard: View {
     private var headline: String {
         let spotCount = SpotCopier.shared.leaders.count
         if copier.server.isOn ? copier.server.isPaused : copier.isPaused, copier.traders.isEmpty || spotCount == 0 { return "Auto-Copy Paused" }
-        let count = copier.traders.count + spotCount
+        let count = copier.traders.count + spotCount + SolanaCopier.shared.leaders.count
         return "Copying \(count) \(count == 1 ? "Trader" : "Traders")" + (copier.basket != nil ? " · Basket" : "")
     }
 
     private var detail: String {
         let spot = SpotCopier.shared
+        let solana = SolanaCopier.shared
+        if copier.traders.isEmpty, spot.leaders.isEmpty, !solana.leaders.isEmpty {
+            if solana.isPaused { return "Solana copies paused" }
+            return solana.isLive ? "On Solana · live" : "On Solana · shadow run"
+        }
         if copier.traders.isEmpty, !spot.leaders.isEmpty {
             if spot.isPaused { return "Token copies paused" }
             return "\(spot.leaders.count == 1 ? "Their token trades" : "Their token trades"), copied on Desk's server"
@@ -409,6 +414,8 @@ struct CopyActivityScreen: View {
     @State private var boardingSpot: SpotLeaderRef?
     @State private var showsSpot = false
     @State private var spot = SpotCopier.shared
+    @State private var solana = SolanaCopier.shared
+    @State private var showsSolana = false
     @State private var showsBasket = false
     @State private var showsSettings = false
     @State private var showsShadow = true
@@ -521,6 +528,36 @@ struct CopyActivityScreen: View {
                 }
             }
 
+            if !solana.leaders.isEmpty {
+                GlassSection("Copying on Solana", footer: solana.isLive ? nil : "A shadow run: Desk logs what it would copy. No money is in the copy wallet and nothing is traded.") {
+                    ForEach(solana.leaders.keys.sorted(), id: \.self) { address in
+                        let what = solana.leaders[address]
+                        Button { showsSolana = true } label: {
+                            HStack(spacing: 10) {
+                                TraderAvatar(address: address, size: 28)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(solanaName(address)).fontWeight(.medium).lineLimit(1)
+                                    Text([what?.perps == true ? "Perps" : nil, what?.tokens == true ? "Tokens" : nil].compactMap { $0 }.joined(separator: " and "))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text(solana.isPaused ? "Paused" : solana.isLive ? "Live" : "Shadow")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(solana.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(DeskColor.rise.color))
+                                chevron
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Stop Copying", systemImage: "stop.circle", role: .destructive) {
+                                Task { try? await solana.unfollow(address) }
+                            }
+                        }
+                    }
+                }
+            }
+
             if !openCopies.isEmpty {
                 GlassSection("Open") {
                     ForEach(openCopies) { copy in
@@ -579,9 +616,13 @@ struct CopyActivityScreen: View {
             CopyBoardScreen(address: leader.address, model: model, copier: copier, directory: directory)
         }
         .navigationDestination(isPresented: $showsSpot) { SpotCopyActivityScreen(model: model) }
+        .sheet(isPresented: $showsSolana) {
+            SolanaCopyWalletSheet(names: Dictionary(uniqueKeysWithValues: solana.leaders.keys.map { ($0, Optional(solanaName($0))) }))
+        }
         .task(id: model.address?.checksummed) {
             spot.bind(address: model.address?.checksummed)
             await spot.refresh()
+            await solana.check()
         }
         #if DEBUG
         .task { if ProcessInfo.processInfo.arguments.contains("-copy-board") { boarding = copier.traders.first } }
@@ -692,6 +733,9 @@ struct CopyActivityScreen: View {
     private var isLive: Bool { !copier.isPaused && copier.readProblem == nil && !copier.traders.isEmpty }
 
     private var statusText: String {
+        if copier.traders.isEmpty, !solana.leaders.isEmpty {
+            return solana.isPaused ? "Solana copies paused" : solana.isLive ? "Copying on Solana" : "Shadow run on Solana"
+        }
         if copier.server.isOn {
             if copier.server.isPaused { return copier.server.snapshot?.copier.pausedBy == "you" ? "Paused on Desk's server" : "Paused: daily loss limit" }
             if copier.server.problem != nil { return "Can't reach Desk's server" }
@@ -704,6 +748,7 @@ struct CopyActivityScreen: View {
     }
 
     private var statusTint: Color {
+        if copier.traders.isEmpty, !solana.leaders.isEmpty { return solana.isPaused ? DeskColor.action.color : DeskColor.rise.color }
         if copier.server.isOn {
             if copier.server.isPaused || copier.server.problem != nil { return DeskColor.action.color }
             return copier.traders.isEmpty ? .secondary : DeskColor.rise.color
@@ -726,6 +771,11 @@ struct CopyActivityScreen: View {
         Image(systemName: "chevron.right")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.tertiary)
+    }
+
+    private func solanaName(_ address: String) -> String {
+        if let name = TrackedWallets.shared.wallet(for: address)?.name, !name.isEmpty { return name }
+        return IdentityDirectory.shared.name(for: address) ?? TraderSnapshot.short(address)
     }
 
     private var basketLine: String {

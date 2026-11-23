@@ -134,6 +134,7 @@ enum SolanaCopyProtocol {
     var leaders: [String: Leader] { snapshot?.copier.rules.leaders ?? [:] }
     func follows(_ leader: String) -> Bool { leaders[leader] != nil }
     var isPaused: Bool { snapshot?.copier.paused ?? false }
+    var isLive: Bool { snapshot?.copier.rules.mode == "live" }
 
     private nonisolated static func deviceAccount(_ owner: String) -> String { "solana-copy:\(owner)" }
 
@@ -144,6 +145,13 @@ enum SolanaCopyProtocol {
         #if DEBUG
         // Shows the entry without the server's invitation, to look at it; nothing can be signed.
         if ProcessInfo.processInfo.arguments.contains("-solana-copy-preview") { invited = true; return }
+        // Two copied traders on a shadow run, to look at the lists; nothing reaches the server.
+        if ProcessInfo.processInfo.arguments.contains("-solana-copy-demo") {
+            let demo = #"{"copier":{"owner":"demo","copyWallet":"demo","stage":"on","caps":{"maxPerPerp":20,"maxLeverage":10,"maxPerTokenBuy":5,"maxDailySpend":100,"maxDailyLoss":30},"perps":true,"tokens":true,"budget":0,"rules":{"mode":"shadow","perPerp":20,"leverage":10,"perBuy":5,"leaders":{"GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE":{"perps":true,"tokens":true},"CyaE1VxvBrahnPWkqm5VsdCvyS2QmNht2UFrKJHga54o":{"perps":true,"tokens":false}}},"paused":false},"log":[],"open":[],"engine":{}}"#
+            snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(demo.utf8))
+            invited = true; isOn = snapshot != nil
+            return
+        }
         #endif
         guard let owner else { invited = false; return }
         guard let answer = try? await Self.post("sol-access", json: ["owner": owner]) else { return }
