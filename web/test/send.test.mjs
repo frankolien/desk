@@ -103,6 +103,28 @@ test("prepare refuses what cannot be sent: below a dollar, to itself, to a chain
   assert.equal((await prepare({ store, fetchImpl: relayFetch(), nonces, user: wallet.address, to: FRIEND, chainId: 56, amount: "5" })).body.reason, "unsupported-destination");
   const lossy = await prepare({ store, fetchImpl: relayFetch((user) => ({ ...relayQuote(user), details: { ...relayQuote(user).details, currencyOut: { amount: "19500000", amountFormatted: "19.5", currency: { symbol: "USDC" } } } })), nonces, user: wallet.address, to: SOL, amount: "20" });
   assert.equal(lossy.body.reason, "impact", "2.5% fewer dollars arrive");
+  // A flat network fee is a large share of a small send: 21 cents of $2.75 is 7.8%, and it goes.
+  const small = (amount, out, fee) => relayFetch((user) => {
+    const q = relayQuote(user);
+    q.steps[0].items[0].data.data = q.steps[0].items[0].data.data.slice(0, -64) + Math.round(amount * 1e6).toString(16).padStart(64, "0");
+    q.details.currencyOut = { amount: String(Math.round(out * 1e6)), amountFormatted: String(out), currency: { symbol: "USDC" } };
+    q.fees = { relayer: { amountUsd: String(fee) }, app: { amountUsd: "0" } };
+    return q;
+  });
+  const feeOnly = await prepare({ store, fetchImpl: small(2.75, 2.535, 0.213), nonces, user: wallet.address, to: SOL, amount: "2.75" });
+  assert.equal(feeOnly.status, 200, "the fee Relay names is not a bad price");
+  assert.equal(feeOnly.body.arrives, "2.54");
+  // Beyond the fee, 1% is still the most that may be lost.
+  const thin = await prepare({ store, fetchImpl: small(2.75, 2.45, 0.213), nonces, user: wallet.address, to: SOL, amount: "2.75" });
+  assert.equal(thin.body.reason, "impact");
+  assert.match(thin.body.error, /would lose 10\.9%/);
+  // A fee past 50 cents is refused on a small send, and named in dollars.
+  const spike = await prepare({ store, fetchImpl: small(2.75, 1.95, 0.8), nonces, user: wallet.address, to: SOL, amount: "2.75" });
+  assert.equal(spike.body.reason, "impact");
+  assert.match(spike.body.error, /costs \$0\.80 in network fees/);
+  // The same fee on a large send is well inside 1% and goes.
+  const large = await prepare({ store, fetchImpl: small(500, 499.1, 0.8), nonces, user: wallet.address, to: SOL, amount: "500" });
+  assert.equal(large.status, 200);
   // Relay's impact figure swung to 2.4% while 0.38% was actually lost; the dollars decide.
   const jumpy = await prepare({ store, fetchImpl: relayFetch((user) => ({ ...relayQuote(user), details: { ...relayQuote(user).details, totalImpact: { percent: "-2.4" } } })), nonces, user: wallet.address, to: SOL, amount: "20" });
   assert.equal(jumpy.status, 200);

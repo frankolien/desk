@@ -18,6 +18,7 @@ export const DEADLINE_S = 180;
 export const PREP_TTL_S = 240;
 export const JOB_TTL_S = 7 * 86_400;
 export const MAX_IMPACT_PERCENT = 1;
+export const MAX_FEE_USD = 0.5;
 
 /// Where AUSD can go. On each chain the tokens it may arrive as, in order of preference:
 /// Relay is asked for each and the one that delivers the most wins, so a thin AUSD pool (Base,
@@ -190,6 +191,20 @@ export function lossPercent(route, raw, symbol) {
   return Math.max(0, -Number(route.impact ?? 0));
 }
 
+/// Why a route is refused, or null. A send may lose the network fee Relay names, up to 50 cents,
+/// and 1% of the amount beyond it. The fee is flat, so on a small send it is a large share
+/// (21 cents of $2.75 is 7.8%); held to 1% of everything, small sends could not leave at all.
+export function lossProblem(route, raw, destination) {
+  const amount = Number(raw) / 1e6;
+  const lost = amount * lossPercent(route, raw, destination.symbol) / 100;
+  const fee = Math.max(0, Number(route.feeUsd) || 0);
+  if (lost <= amount * MAX_IMPACT_PERCENT / 100 + Math.min(fee, MAX_FEE_USD)) return null;
+  if (fee > MAX_FEE_USD && lost - fee <= amount * MAX_IMPACT_PERCENT / 100) {
+    return `Sending to ${destination.name} costs $${fee.toFixed(2)} in network fees right now, a lot for $${display(raw)}. Send more, or pick another chain.`;
+  }
+  return `This route would lose ${(lost / amount * 100).toFixed(1)}% on the way. Try a different amount or chain.`;
+}
+
 const randomId = () => toHex(crypto.getRandomValues(new Uint8Array(16)));
 
 /// What the app shows and signs for one send. Stored for a few minutes under its id so the
@@ -219,7 +234,8 @@ export async function prepare({ store, fetchImpl, nonces, user, to, chainId, amo
     route = best.route;
     destination.symbol = best.choice.symbol;
     destination.currency = best.choice.currency;
-    if (lossPercent(route, raw, destination.symbol) > MAX_IMPACT_PERCENT) return { status: 422, body: { error: `This route would lose ${lossPercent(route, raw, destination.symbol).toFixed(1)}% on the way. Try a different amount or chain.`, reason: "impact" } };
+    const loss = lossProblem(route, raw, destination);
+    if (loss) return { status: 422, body: { error: loss, reason: "impact" } };
     calls = route.calls;
   }
   const problem = checkCalls(calls, { destination, amount: raw });
