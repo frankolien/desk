@@ -884,6 +884,11 @@ struct UpDownScreen: View {
     /// Dollars at the precision the coin's price needs: five places under $1, four under $10,
     /// two above.
     /// A gap is shown at its coin's precision, not its own, so BTC moves by cents.
+    /// "1.48", "12.5", "100": a payout multiple with no more digits than it needs.
+    static func multiple(_ value: Double) -> String {
+        value >= 100 ? String(format: "%.0f", value) : value >= 10 ? String(format: "%.1f", value) : String(format: "%.2f", value)
+    }
+
     static func usd(_ value: Double, scale: Double? = nil) -> String {
         let reference = scale ?? value
         let digits = reference < 1 ? 5 : reference < 10 ? 4 : 2
@@ -989,12 +994,20 @@ struct UpDownSideButton: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 96)
             } else {
-                Label("\(title)  \(UpDownScreen.cents(side.price))", systemImage: symbol)
-                    .font(.headline).monospacedDigit()
-                    .frame(maxWidth: .infinity)
+                // What a dollar becomes if it's right, under the price: the number people decide on.
+                VStack(spacing: 1) {
+                    Label("\(title)  \(UpDownScreen.cents(side.price))", systemImage: symbol)
+                        .font(.headline).monospacedDigit()
+                    if side.price > 0, side.price < 1 {
+                        Text("Pays \(UpDownScreen.multiple(1 / side.price))×")
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                            .opacity(0.75)
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
         }
-        .deskGlassAction(tint: tint, height: tall ? 96 : 52, cornerRadius: tall ? 26 : nil)
+        .deskGlassAction(tint: tint, height: tall ? 96 : 58, cornerRadius: tall ? 26 : nil)
         .controlSize(.large)
     }
 }
