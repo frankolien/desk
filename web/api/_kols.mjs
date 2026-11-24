@@ -69,3 +69,33 @@ export async function kolNames(store, addresses, { fetchImpl = fetch, key = proc
   wallets.forEach((wallet, i) => { try { if (values[i]) out.set(wallet, JSON.parse(values[i])); } catch {} });
   return out;
 }
+
+/// Known traders ranked by profit taken over `period` (Solana Tracker's KOL leaderboard), with
+/// their name, X handle and picture. A row without an identity takes the one from the daily list.
+export async function kolLeaders({ fetchImpl = fetch, store = null, key = process.env.SOLANA_TRACKER_API_KEY, period = "7d", limit = 50 }) {
+  if (!key) throw new Error("no key");
+  const ask = async (path) => {
+    const response = await fetchImpl(`https://data.solanatracker.io${path}`, { headers: { "x-api-key": key, accept: "application/json" } });
+    if (!response.ok) throw new Error(`kol leaders ${response.status}`);
+    return response.json();
+  };
+  let json;
+  try { json = await ask(`/v2/pnl/leaderboard/kols/period?period=${period}&sort=realized&direction=desc&limit=${limit}`); }
+  catch { json = await ask(`/v2/pnl/leaderboard/kols?sort=realized&direction=desc&limit=${limit}`); period = "all"; }
+  const rows = Array.isArray(json?.traders) ? json.traders : Array.isArray(json?.data) ? json.data : [];
+  const known = await kolNames(store, rows.map((r) => String(r?.wallet ?? "")), { fetchImpl, key }).catch(() => new Map());
+  const traders = rows.map((row) => {
+    const kol = kolOf(row) ?? (known.get(row?.wallet) ? { wallet: row.wallet, ...known.get(row.wallet) } : null);
+    const realized = Number(row?.pnl?.realized ?? row?.realized ?? row?.pnl);
+    if (!kol || !Number.isFinite(realized)) return null;
+    const win = Number(row?.winRate ?? row?.win_percentage);
+    return {
+      owner: kol.wallet, name: kol.name, x: kol.x, avatar: kol.avatar,
+      pnl: Math.round(realized * 100) / 100,
+      winRate: Number.isFinite(win) ? Math.round(win * 10) / 10 : null,
+      trades: Number(row?.counts?.trades ?? row?.trades) || null,
+      tokens: Number(row?.counts?.tokensTraded) || null,
+    };
+  }).filter((t) => t && t.pnl > 0);
+  return { period, traders };
+}

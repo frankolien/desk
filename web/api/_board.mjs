@@ -13,6 +13,7 @@
 import { JUPITER } from "./_jupiter.mjs";
 import { leaders, trader } from "./_bet-leaders.mjs";
 import { pulse } from "./_pulse.mjs";
+import { kolLeaders } from "./_kols.mjs";
 import { redisStore } from "./_store.mjs";
 import { lastGood } from "./_swr.mjs";
 
@@ -357,6 +358,11 @@ const flag = (value) => value === "1" || value === "true";
 export async function handleBoard(req, res, { fetchImpl = fetch, store = redisStore() } = {}) {
   const view = String(req.query.view);
   try {
+    if (view === "kol-leaders") {
+      const { value, stale } = await lastGood(store, "swr:kol-leaders:1", { freshMs: 900_000, keepS: 86_400 }, () => kolLeaders({ fetchImpl, store }));
+      res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=900");
+      return res.status(200).json({ observedAt: Date.now(), stale, ...value });
+    }
     if (view === "pulse") {
       // Twenty-odd histories and the news: rebuilt once a minute, and kept a day so a cold
       // function answers at once.
