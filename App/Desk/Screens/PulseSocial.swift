@@ -170,16 +170,19 @@ struct PulseReactions: View {
             Button(action: onComments) {
                 HStack(spacing: 5) {
                     Image(systemName: "bubble.left").font(.system(size: 14, weight: .semibold))
-                    Text(counts.comments > 0 ? "\(counts.comments)" : "Reply")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                    if counts.comments > 0 {
+                        Text("\(counts.comments)").font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                    }
                 }
                 .foregroundStyle(DeskColor.nightMuted.color)
                 .padding(.horizontal, 10)
+                .frame(minWidth: 34)
                 .frame(height: 30)
                 .background(Color.white.opacity(0.06), in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Reply")
             if !post.isNews {
                 Button { sharing = true } label: {
                     Image(systemName: "square.and.arrow.up")

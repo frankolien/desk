@@ -127,7 +127,7 @@ struct PulseFeed: View {
     private var posts: [PulsePost] { PulseSocial.shared.merged(model.posts) }
 
     var body: some View {
-        LazyVStack(spacing: 14) {
+        LazyVStack(spacing: 0) {
             if !model.loaded {
                 ForEach(0..<3, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white.opacity(0.05)).frame(height: 200)
@@ -142,6 +142,7 @@ struct PulseFeed: View {
                 ForEach(posts) { post in
                     if let item = post.newsItem {
                         PulseNewsCard(post: post, onComments: { replying = post }) { onOpenNews(item) }
+                            .padding(.vertical, 12)
                     } else {
                         PulseCard(post: post, onOpenWallet: onOpenWallet, onAct: onAct, onComments: { replying = post })
                     }
@@ -181,108 +182,107 @@ private struct PulseCard: View {
     let onAct: (PulsePost) -> Void
     let onComments: () -> Void
 
-    private var tint: Color {
+    private var name: String {
+        guard let owner = post.owner else { return "" }
+        return post.shared == true ? post.name ?? IdentityDirectory.shared.displayName(for: owner) : IdentityDirectory.shared.displayName(for: owner)
+    }
+
+    /// The figure on the right of the attached card: the profit when there is one, else the size.
+    private var figure: (String, Color) {
+        if let pnl = post.pnl, post.kind != "bet" {
+            return ((pnl >= 0 ? "+" : "−") + TraderFormat.compact(abs(pnl)), pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+        }
+        let value = post.amount ?? post.size ?? 0
+        let tint: Color = post.kind == "sell" || (post.isPerp && post.side == "short") ? DeskColor.fall.color : DeskColor.nightText.color
+        return (TraderFormat.compact(value), tint)
+    }
+
+    private var figureLabel: String {
         switch post.kind {
-        case "win": DeskColor.rise.color
-        case "close", "cashout": (post.pnl ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.fall.color
-        case "open": post.side == "short" ? DeskColor.fall.color : DeskColor.rise.color
-        case "sell": DeskColor.fall.color
-        default: DeskColor.action.color
+        case "win", "close", "cashout": "Profit"
+        case "bet": post.price.map { "at \(Int(($0 * 100).rounded()))¢" } ?? "Stake"
+        case "open": "Size"
+        default: "Amount"
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let owner = post.owner { who(owner) }
-            HStack(alignment: .center, spacing: 14) {
-                picture
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(post.headline)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundStyle(DeskColor.nightText.color)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                    Text(post.detail)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(DeskColor.nightMuted.color)
-                        .lineLimit(2)
+        HStack(alignment: .top, spacing: 12) {
+            if let owner = post.owner {
+                Button { onOpenWallet(owner) } label: { TraderAvatar(address: owner, size: 42) }
+                    .buttonStyle(.plain)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                if let owner = post.owner {
+                    Button { onOpenWallet(owner) } label: {
+                        HStack(spacing: 6) {
+                            Text(name).font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(DeskColor.nightText.color).lineLimit(1)
+                            if post.shared == true {
+                                Text("On Desk").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(DeskColor.action.color)
+                                    .padding(.horizontal, 6).frame(height: 17).background(DeskColor.action.color.opacity(0.16), in: Capsule())
+                            }
+                            Text("· \(PulseTime.ago(post.date))").font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(DeskColor.nightMuted.color)
+                            Spacer(minLength: 4)
+                            if let record = post.record {
+                                Text(record).font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(DeskColor.nightMuted.color).lineLimit(1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                Spacer(minLength: 0)
-            }
-            if let pnl = post.pnl, post.kind != "bet" {
-                Text("\(pnl >= 0 ? "+" : "−")\(TraderFormat.compact(abs(pnl))) profit")
-                    .font(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background((pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color).opacity(0.14), in: Capsule())
-            }
-            if let note = post.note, !note.isEmpty {
-                Text("“\(note)”")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                Text(post.headline)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                     .fixedSize(horizontal: false, vertical: true)
+                if let note = post.note, !note.isEmpty {
+                    Text(note).font(.system(size: 15, design: .rounded)).foregroundStyle(DeskColor.nightText.color.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button { onAct(post) } label: { attached }
+                    .buttonStyle(.plain)
+                PulseReactions(post: post, onComments: onComments)
             }
-            if let title = post.actionTitle {
-                Button { onAct(post) } label: { Text(title).lineLimit(1) }
-                    .deskGlassAction(tint: tint, height: 44)
-            }
-            PulseReactions(post: post, onComments: onComments)
         }
-        .padding(16)
-        .deskGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.vertical, 14)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.5) }
     }
 
-    private func who(_ owner: String) -> some View {
-        Button { onOpenWallet(owner) } label: {
-            HStack(spacing: 10) {
-                TraderAvatar(address: owner, size: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(post.shared == true ? post.name ?? IdentityDirectory.shared.displayName(for: owner) : IdentityDirectory.shared.displayName(for: owner))
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(DeskColor.nightText.color)
-                            .lineLimit(1)
-                        if post.shared == true {
-                            Text("On Desk")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(DeskColor.action.color)
-                                .padding(.horizontal, 6)
-                                .frame(height: 17)
-                                .background(DeskColor.action.color.opacity(0.16), in: Capsule())
-                        }
-                    }
-                    Text([post.record, PulseTime.ago(post.date)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(DeskColor.nightMuted.color)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if TrackedWallets.shared.isTracking(owner) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskColor.nightMuted.color)
-                } else {
-                    Button("Follow") { _ = TrackedWallets.shared.track(owner) }
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .deskSecondaryButton()
-                        .controlSize(.small)
-                }
+    /// The market, small, under the post: tap it to bet, trade or buy the same.
+    private var attached: some View {
+        HStack(spacing: 12) {
+            picture
+            VStack(alignment: .leading, spacing: 2) {
+                Text(post.isPerp ? "\(post.market ?? "") \(post.side == "short" ? "Short" : "Long")" : post.isToken ? (post.symbol ?? "") : (post.side ?? ""))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1)
+                Text(post.isBet ? post.subject ?? "" : post.detail)
+                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(DeskColor.nightMuted.color).lineLimit(1)
             }
-            .contentShape(Rectangle())
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(figure.0).font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(figure.1)
+                Text(figureLabel).font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(DeskColor.nightMuted.color)
+            }
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(DeskColor.nightMuted.color)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(DeskColor.nightText.color)
+        .padding(10)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 0.5))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     @ViewBuilder private var picture: some View {
         if post.isPerp, let market = post.market {
-            MarketTokenLogo(symbol: market, size: 52, jupiter: true)
+            MarketTokenLogo(symbol: market, size: 38, jupiter: true)
         } else {
             RemoteImage(url: post.imageURL, fill: true) {
-                Image(systemName: post.isBet ? "chart.pie.fill" : "circle.hexagongrid.fill")
-                    .foregroundStyle(DeskColor.nightMuted.color)
+                Image(systemName: post.isBet ? "chart.pie.fill" : "circle.hexagongrid.fill").foregroundStyle(DeskColor.nightMuted.color)
             }
-            .frame(width: 52, height: 52)
+            .frame(width: 38, height: 38)
             .background(Color.white.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: post.isToken ? 26 : 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: post.isToken ? 19 : 10, style: .continuous))
         }
     }
 }
