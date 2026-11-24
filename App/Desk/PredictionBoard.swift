@@ -187,6 +187,20 @@ enum BoardAPI {
         let top: Top = try await get([.init(name: "view", value: "board-top")])
         return top.categories
     }
+
+    /// The month's best prediction traders on the venue Desk bets through.
+    static func leaders() async throws -> [BetLeader] {
+        struct Leaders: Decodable { let traders: [BetLeader] }
+        let leaders: Leaders = try await get([.init(name: "view", value: "board-leaders")])
+        return leaders.traders
+    }
+
+    /// One wallet's record on prediction markets, with its latest bets.
+    static func trader(owner: String) async throws -> BetLeader {
+        struct One: Decodable { let trader: BetLeader }
+        let one: One = try await get([.init(name: "view", value: "board-trader"), .init(name: "owner", value: owner)])
+        return one.trader
+    }
 }
 
 /// The lists the app has read, by what each was narrowed to, so going back to one shows it at

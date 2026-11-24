@@ -57,7 +57,8 @@ struct TradingShell: View {
             Tab("Search", systemImage: "magnifyingglass", value: .search) {
                 MarketSearchScreen(
                     model: model, market: market, session: session,
-                    onOrderFilled: orderFilled)
+                    onOrderFilled: orderFilled,
+                    onOpenTopTraders: { opensTopTraders = true; tab = .signals })
             }
 
             Tab("Signals", systemImage: "antenna.radiowaves.left.and.right", value: .signals) {

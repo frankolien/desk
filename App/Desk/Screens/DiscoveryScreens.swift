@@ -142,6 +142,7 @@ struct MarketSearchScreen: View {
     let market: MarketModel
     let session: TradingSession
     let onOrderFilled: (Direction, String) -> Void
+    var onOpenTopTraders: () -> Void = {}
     @State private var query = ""
     @State private var showsMarket = false
     @State private var selectedSpot: TrendingSpotToken?
@@ -288,6 +289,36 @@ struct MarketSearchScreen: View {
                     }
 
                     if !looksLikeAName {
+                    if query.isEmpty {
+                        Button(action: onOpenTopTraders) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "trophy.fill")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(DeskColor.action.color)
+                                    .frame(width: 42, height: 42)
+                                    .background(Color.white.opacity(0.07), in: Circle())
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Top traders")
+                                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                                        .foregroundStyle(DeskColor.nightText.color)
+                                    Text("Perps, predictions and memecoins")
+                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(DeskColor.nightMuted.color)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(DeskColor.nightMuted.color)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 64)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(DeskPressStyle())
+                        .padding(.top, 20)
+                    }
                     Text("Trade markets")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
@@ -3740,6 +3771,7 @@ private struct WalletProfileScreen: View {
 
                     if isSolana {
                         SolanaPerpRecordCard(address: wallet.address).padding(.top, 12)
+                        SolanaBetRecordCard(address: wallet.address).padding(.top, 12)
                         SolanaCopyEntry(leader: wallet.address, name: identity?.name, model: model)
                     }
 

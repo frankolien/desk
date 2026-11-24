@@ -493,6 +493,8 @@ struct TradersFeed: View {
     /// A trader who isn't on Perpl (a Solana wallet) opens as a wallet profile.
     var onOpenWallet: (String) -> Void = { _ in }
     @State private var sort: LeaderSort = .openPnL
+    @State private var kind: TopTraderKind = .perps
+    @State private var focus: BetFocus = .all
 
     private var trackedOnly: [TrackedWallet] {
         TrackedWallets.shared.list.filter { !directory.isFollowing($0.address) || directory.hasNoPerplAccount($0.address) }
@@ -595,22 +597,42 @@ struct TradersFeed: View {
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Spacer()
-                Menu {
-                    ForEach(LeaderSort.allCases) { option in
-                        Button { withAnimation(.snappy(duration: 0.22)) { sort = option } } label: {
-                            if sort == option { Label(option.rawValue, systemImage: "checkmark") } else { Text(option.rawValue) }
+                switch kind {
+                case .perps:
+                    narrowing(sort.rawValue) {
+                        ForEach(LeaderSort.allCases) { option in
+                            Button { withAnimation(.snappy(duration: 0.22)) { sort = option } } label: {
+                                if sort == option { Label(option.rawValue, systemImage: "checkmark") } else { Text(option.rawValue) }
+                            }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(sort.rawValue)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+                case .predictions:
+                    narrowing(focus.rawValue) {
+                        ForEach(BetFocus.allCases) { option in
+                            Button { withAnimation(.snappy(duration: 0.22)) { focus = option } } label: {
+                                if focus == option { Label(option.rawValue, systemImage: "checkmark") } else { Text(option.rawValue) }
+                            }
+                        }
                     }
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(DeskColor.nightMuted.color)
+                case .memecoins:
+                    EmptyView()
                 }
             }
+            TopTraderKindPicker(kind: $kind)
+                .padding(.top, 12)
+                #if DEBUG
+                .onAppear {
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if let index = arguments.firstIndex(of: "-top-kind"), index + 1 < arguments.count, let asked = TopTraderKind(rawValue: arguments[index + 1].capitalized) { kind = asked }
+                    if arguments.contains("-bet-focus-updown") { focus = .updown }
+                }
+                #endif
 
+            if kind == .predictions {
+                TopBetTraders(focus: focus, onOpen: onOpenWallet)
+            } else if kind == .memecoins {
+                TopTokenTraders(onOpen: onOpenWallet)
+            } else {
             if directory.top.isEmpty, directory.solanaTop.isEmpty, let problem = directory.topProblem {
                 Label(problem, systemImage: "exclamationmark.circle.fill")
                     .font(DeskType.caption)
@@ -659,10 +681,23 @@ struct TradersFeed: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 18)
             }
+            }
         }
     }
 
     static func short(_ address: String) -> String { address.prefix(4) + "…" + address.suffix(4) }
+
+    /// The quiet menu beside the title that narrows or orders the list.
+    private func narrowing<Options: View>(_ current: String, @ViewBuilder options: () -> Options) -> some View {
+        Menu(content: options) {
+            HStack(spacing: 4) {
+                Text(current)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .font(.system(size: 13, weight: .medium, design: .rounded))
+            .foregroundStyle(DeskColor.nightMuted.color)
+        }
+    }
 
     private func header(_ title: String, trailing: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
