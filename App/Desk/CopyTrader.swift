@@ -881,7 +881,7 @@ final class CopyTrader {
 
     static func name(for address: String) -> String {
         let names = UserDefaults.standard.dictionary(forKey: "desk.traderNicknames") as? [String: String] ?? [:]
-        return names[address.lowercased()] ?? TraderSnapshot.short(address)
+        return names[address.lowercased()] ?? IdentityDirectory.shared.displayName(for: address)
     }
 
     private func persist() {

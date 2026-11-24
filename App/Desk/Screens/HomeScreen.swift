@@ -367,7 +367,7 @@ struct HomeScreen: View {
 
     private func accountPillContent(showsAddress: Bool) -> some View {
         HStack(spacing: 8) {
-            AddressAvatar(address: model.address?.checksummed ?? "", size: 21)
+            TraderAvatar(address: model.address?.checksummed ?? "", size: 21)
                 .grayscale(1)
             if showsAddress {
                 Text(ownHandle ?? ownName ?? "Account")

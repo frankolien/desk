@@ -218,3 +218,68 @@ final class IdentityDirectory {
     }
     #endif
 }
+
+/// A readable name and a face for a wallet that hasn't given itself either. Most wallets on a
+/// leaderboard have no name anywhere, and "5Lz6…888Q" under a grid of pixels read as nobody.
+/// Every wallet gets the same "Swift Otter" and the same animal on every screen and every
+/// phone, worked out from its address alone. A real name (a Desk tag, ENS, SNS, Farcaster or a
+/// nickname the person set) always wins, and the profile shows the address under it.
+enum Persona {
+    private static let adjectives = [
+        "Swift", "Quiet", "Bold", "Lucky", "Sharp", "Calm", "Brave", "Clever", "Steady", "Wild",
+        "Golden", "Silver", "Cosmic", "Midnight", "Electric", "Frosty", "Sunny", "Stormy", "Velvet", "Crimson",
+        "Hidden", "Rapid", "Patient", "Fearless", "Nimble", "Mighty", "Gentle", "Restless", "Silent", "Bright",
+        "Iron", "Jade", "Neon", "Polar", "Royal", "Rogue", "Shadow", "Solar", "Lunar", "Atomic",
+        "Humble", "Daring", "Witty", "Loyal", "Fierce", "Mellow", "Zesty", "Breezy", "Dusty", "Misty",
+        "Turbo", "Prime", "Noble", "Grand", "Tiny", "Giant", "Happy", "Chill", "Spicy", "Frozen",
+        "Hasty", "Wise", "Keen", "Crafty",
+    ]
+    private static let animals: [(String, String)] = [
+        ("Otter", "🦦"), ("Fox", "🦊"), ("Falcon", "🦅"), ("Wolf", "🐺"), ("Tiger", "🐯"), ("Panda", "🐼"),
+        ("Koala", "🐨"), ("Lion", "🦁"), ("Owl", "🦉"), ("Shark", "🦈"), ("Dolphin", "🐬"), ("Whale", "🐳"),
+        ("Octopus", "🐙"), ("Penguin", "🐧"), ("Frog", "🐸"), ("Turtle", "🐢"), ("Bear", "🐻"), ("Rabbit", "🐰"),
+        ("Hamster", "🐹"), ("Monkey", "🐵"), ("Unicorn", "🦄"), ("Dragon", "🐉"), ("Eagle", "🦅"), ("Parrot", "🦜"),
+        ("Flamingo", "🦩"), ("Peacock", "🦚"), ("Swan", "🦢"), ("Hedgehog", "🦔"), ("Sloth", "🦥"), ("Raccoon", "🦝"),
+        ("Badger", "🦡"), ("Bison", "🦬"), ("Zebra", "🦓"), ("Giraffe", "🦒"), ("Camel", "🐫"), ("Llama", "🦙"),
+        ("Kangaroo", "🦘"), ("Hippo", "🦛"), ("Rhino", "🦏"), ("Elephant", "🐘"), ("Gorilla", "🦍"), ("Leopard", "🐆"),
+        ("Crab", "🦀"), ("Lobster", "🦞"), ("Squid", "🦑"), ("Seal", "🦭"), ("Beaver", "🦫"), ("Bat", "🦇"),
+        ("Butterfly", "🦋"), ("Bee", "🐝"), ("Ladybug", "🐞"), ("Snail", "🐌"), ("Chick", "🐥"), ("Rooster", "🐓"),
+        ("Cat", "🐱"), ("Dog", "🐶"), ("Mouse", "🐭"), ("Pig", "🐷"), ("Cow", "🐮"), ("Horse", "🐴"),
+        ("Deer", "🦌"), ("Boar", "🐗"), ("Lizard", "🦎"), ("Puffer", "🐡"),
+    ]
+
+    /// A 64-bit hash of the address, the same on every device (FNV-1a).
+    private static func hash(_ address: String) -> UInt64 {
+        let key = address.hasPrefix("0x") ? address.lowercased() : address
+        var value: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in key.utf8 { value = (value ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        return value
+    }
+
+    static func nickname(_ address: String) -> String {
+        let h = hash(address)
+        return adjectives[Int(h % UInt64(adjectives.count))] + " " + animals[Int((h >> 16) % UInt64(animals.count))].0
+    }
+
+    static func emoji(_ address: String) -> String { animals[Int((hash(address) >> 16) % UInt64(animals.count))].1 }
+
+    /// Two hues for the avatar's background, picked to sit well on the app's black.
+    static func hues(_ address: String) -> (Double, Double) {
+        let base = Double((hash(address) >> 32) % 360) / 360
+        return (base, (base + 0.11).truncatingRemainder(dividingBy: 1))
+    }
+}
+
+extension IdentityDirectory {
+    /// The name to show for a wallet: its own when it has one, else its Persona.
+    func displayName(for address: String) -> String {
+        let identity = identity(for: address)
+        return identity?.name ?? identity?.handle ?? Persona.nickname(address)
+    }
+
+    /// Whether the name shown is the wallet's own, not one Desk made up for it.
+    func hasOwnName(_ address: String) -> Bool {
+        let identity = identity(for: address)
+        return identity?.name != nil || identity?.handle != nil
+    }
+}

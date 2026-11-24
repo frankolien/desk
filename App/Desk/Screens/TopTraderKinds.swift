@@ -172,7 +172,7 @@ private struct RankedRow: View {
 private func shortAddress(_ address: String) -> String { address.prefix(4) + "…" + address.suffix(4) }
 @MainActor private func traderName(_ address: String) -> String {
     if let name = TrackedWallets.shared.wallet(for: address)?.name, !name.isEmpty { return name }
-    return IdentityDirectory.shared.name(for: address) ?? shortAddress(address)
+    return IdentityDirectory.shared.displayName(for: address)
 }
 
 private struct EmptyLine: View {

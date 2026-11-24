@@ -270,7 +270,7 @@ private struct ChatMessageRow: View {
     private var displayName: String {
         if let name = message.name, !name.isEmpty { return name }
         if let address = message.address {
-            return IdentityDirectory.shared.name(for: address) ?? TraderSnapshot.short(address)
+            return IdentityDirectory.shared.displayName(for: address)
         }
         return "Anon"
     }

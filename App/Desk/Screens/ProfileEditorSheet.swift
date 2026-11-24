@@ -68,7 +68,7 @@ struct ProfileEditorSheet: View {
                                 .frame(width: 84, height: 84)
                                 .clipShape(Circle())
                         } else if removesPicture {
-                            AddressAvatar(address: address, size: 84)
+                            TraderAvatar(address: address, size: 84)
                         } else {
                             TraderAvatar(address: address, size: 84)
                         }

@@ -113,7 +113,7 @@ struct SolanaCopyTurnOnSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Trader", value: name ?? TraderSnapshot.short(leader))
+                    LabeledContent("Trader", value: name ?? IdentityDirectory.shared.displayName(for: leader))
                     Toggle("Their perps on Jupiter", isOn: $perps)
                     Toggle("Their token buys and sells", isOn: $tokens)
                 } header: { Text("Copy") }
@@ -225,7 +225,7 @@ struct SolanaCopyWalletSheet: View {
                         ForEach(snapshot.copier.rules.leaders.keys.sorted(), id: \.self) { leader in
                             let what = snapshot.copier.rules.leaders[leader]
                             VStack(alignment: .leading, spacing: 2) {
-                                Text((names[leader] ?? nil) ?? TraderSnapshot.short(leader)).font(.subheadline.weight(.semibold))
+                                Text((names[leader] ?? nil) ?? IdentityDirectory.shared.displayName(for: leader)).font(.subheadline.weight(.semibold))
                                 Text([what?.perps == true ? "Perps" : nil, what?.tokens == true ? "Tokens" : nil].compactMap { $0 }.joined(separator: " and "))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -252,7 +252,7 @@ struct SolanaCopyWalletSheet: View {
                                     Spacer()
                                     Text(row.date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                                 }
-                                Text(row.status == "skipped" ? (row.reason ?? "Skipped") : "Would copy" + (row.leader.map { " · " + ((names[$0] ?? nil) ?? TraderSnapshot.short($0)) } ?? ""))
+                                Text(row.status == "skipped" ? (row.reason ?? "Skipped") : "Would copy" + (row.leader.map { " · " + ((names[$0] ?? nil) ?? IdentityDirectory.shared.displayName(for: $0)) } ?? ""))
                                     .font(.caption)
                                     .foregroundStyle(row.status == "skipped" ? DeskColor.action.color : .secondary)
                             }

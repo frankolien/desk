@@ -108,7 +108,7 @@ final class TraderDirectory {
     }
 
     func name(for address: String) -> String {
-        nicknames[address.lowercased()] ?? IdentityDirectory.shared.name(for: address) ?? TraderSnapshot.short(address)
+        nicknames[address.lowercased()] ?? IdentityDirectory.shared.displayName(for: address)
     }
 
     func hasNickname(_ address: String) -> Bool { nicknames[address.lowercased()] != nil }
@@ -408,29 +408,6 @@ struct TraderAvatar: View {
     let address: String
     var size: CGFloat = 42
 
-    private static func seed(of address: String) -> [UInt8] {
-        if !address.hasPrefix("0x") { return Array(address.utf8) }
-        var out: [UInt8] = []
-        out.reserveCapacity(40)
-        for character in address.lowercased().dropFirst(2) {
-            guard let digit = character.hexDigitValue else { continue }
-            out.append(UInt8(digit))
-        }
-        return out
-    }
-
-    private func filled(_ seed: [UInt8], row: Int, column: Int) -> Bool {
-        guard !seed.isEmpty else { return false }
-        let bit = row * 4 + column
-        let nibble = seed[(6 + bit / 4 * 3 + column) % seed.count]
-        return (nibble >> UInt8(bit % 4)) & 1 == 1
-    }
-
-    private func tint(_ seed: [UInt8]) -> Color {
-        let hue = Double(seed.prefix(6).reduce(0) { ($0 * 16 + Int($1)) % 360 }) / 360
-        return Color(hue: hue, saturation: 0.42, brightness: 0.82)
-    }
-
     var body: some View {
         if let url = IdentityDirectory.shared.identity(for: address)?.avatarURL {
             RemoteImage(url: url, fill: true) { generated }
@@ -443,27 +420,20 @@ struct TraderAvatar: View {
         }
     }
 
+    /// The wallet's Persona: its animal on a soft gradient of its own two colours.
     private var generated: some View {
-        let seed = Self.seed(of: address)
-        let tint = tint(seed)
-        return Canvas { context, canvas in
-            let cells = 7
-            let cell = canvas.width / CGFloat(cells + 3)
-            let inset = cell * 1.5
-            for row in 0..<cells {
-                for column in 0..<4 where filled(seed, row: row, column: column) {
-                    for mirrored in Set([column, cells - 1 - column]) {
-                        let rect = CGRect(x: inset + cell * CGFloat(mirrored), y: inset + cell * CGFloat(row),
-                                          width: cell + 0.5, height: cell + 0.5)
-                        context.fill(Path(rect), with: .color(tint))
-                    }
-                }
-            }
+        let (first, second) = Persona.hues(address)
+        return ZStack {
+            LinearGradient(colors: [Color(hue: first, saturation: 0.55, brightness: 0.62),
+                                    Color(hue: second, saturation: 0.6, brightness: 0.38)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Text(Persona.emoji(address))
+                .font(.system(size: size * 0.52))
+                .shadow(color: .black.opacity(0.25), radius: size * 0.04, y: size * 0.02)
         }
-        .background(tint.opacity(0.16))
         .frame(width: size, height: size)
         .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+        .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
@@ -663,7 +633,7 @@ struct TradersFeed: View {
                             case .solana(let leader):
                                 Button { onOpenWallet(leader.owner) } label: {
                                     SolanaLeaderRow(leader: leader, rank: index + 1,
-                                                    name: IdentityDirectory.shared.name(for: leader.owner) ?? Self.short(leader.owner),
+                                                    name: IdentityDirectory.shared.displayName(for: leader.owner),
                                                     isFollowed: TrackedWallets.shared.isTracking(leader.owner),
                                                     isLast: index == rows.count - 1)
                                 }

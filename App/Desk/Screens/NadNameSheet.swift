@@ -550,7 +550,7 @@ struct NadProfileStep: View {
                                 } else if useDeskPicture, deskAvatar != nil {
                                     TraderAvatar(address: model.address?.checksummed ?? "", size: 72)
                                 } else {
-                                    AddressAvatar(address: model.address?.checksummed ?? "", size: 72)
+                                    TraderAvatar(address: model.address?.checksummed ?? "", size: 72)
                                 }
                                 Image(systemName: "camera.fill")
                                     .font(.system(size: 10, weight: .bold))
@@ -861,10 +861,10 @@ struct NadNameDetail: View {
                                 if let image {
                                     Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(Circle())
                                 } else if let url = URL(string: avatar), !avatar.isEmpty {
-                                    RemoteImage(url: url, fill: true) { AddressAvatar(address: owner, size: 64) }
+                                    RemoteImage(url: url, fill: true) { TraderAvatar(address: owner, size: 64) }
                                         .frame(width: 64, height: 64).clipShape(Circle())
                                 } else {
-                                    AddressAvatar(address: owner, size: 64)
+                                    TraderAvatar(address: owner, size: 64)
                                 }
                                 Image(systemName: "camera.fill")
                                     .font(.system(size: 10, weight: .bold))

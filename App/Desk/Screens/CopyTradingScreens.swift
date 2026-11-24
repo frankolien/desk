@@ -775,7 +775,7 @@ struct CopyActivityScreen: View {
 
     private func solanaName(_ address: String) -> String {
         if let name = TrackedWallets.shared.wallet(for: address)?.name, !name.isEmpty { return name }
-        return IdentityDirectory.shared.name(for: address) ?? TraderSnapshot.short(address)
+        return IdentityDirectory.shared.displayName(for: address)
     }
 
     private var basketLine: String {

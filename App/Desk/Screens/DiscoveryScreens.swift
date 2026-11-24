@@ -263,7 +263,7 @@ struct MarketSearchScreen: View {
                                             TraderAvatar(address: entry.address, size: 42)
                                         }
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(entry.identity?.name ?? TraderSnapshot.short(entry.address))
+                                            Text(entry.identity?.name ?? IdentityDirectory.shared.displayName(for: entry.address))
                                                 .font(.system(size: 16, weight: .bold, design: .rounded))
                                                 .foregroundStyle(DeskColor.nightText.color)
                                                 .lineLimit(1)
@@ -3624,7 +3624,7 @@ private struct WalletProfileScreen: View {
     private var name: String {
         if let name = identity?.name { return name }
         if let tracked, !tracked.name.isEmpty { return tracked.name }
-        return wallet.displayAddress
+        return IdentityDirectory.shared.displayName(for: wallet.address)
     }
     private var portfolioText: String {
         if let value = resource?.portfolio { return SpotLiveFeed.compactUSD(value) }
@@ -3892,7 +3892,7 @@ private struct WalletProfileScreen: View {
             if let url = identity?.avatarURL, let image = preparedArtwork[url] {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                AddressAvatar(address: wallet.address, size: 68)
+                TraderAvatar(address: wallet.address, size: 68)
             }
         }
         .frame(width: 68, height: 68)
@@ -3955,6 +3955,8 @@ private struct WalletProfileScreen: View {
         if let label = identity?.sourceLabel { parts.append(label) }
         if let account = identity?.perplAccount { parts.append("Perpl #\(account)") }
         if parts.isEmpty, let first = resource?.labels?.first { parts.append(first.text) }
+        // A made-up name says where the real one is: the address it stands for.
+        if !IdentityDirectory.shared.hasOwnName(wallet.address), tracked?.name.isEmpty ?? true { parts.append(wallet.displayAddress) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
