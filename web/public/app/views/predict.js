@@ -2,7 +2,7 @@ import { $, $$, esc, api, poll, fmtUsd, ago, connectedWallet, toast, tick, logo,
 import { balances, refreshBalances } from "../balance.js";
 import { hyperliquid } from "../live.js";
 import { createRoundChart } from "../roundchart.js";
-import { spotAge, spotNow, spotPoints, spotPrice, watchSpot } from "../spot.js";
+import { alignSpot, spotAge, spotApproximate, spotNow, spotPoints, spotPrice, spotTooClose, watchSpot } from "../spot.js";
 import { watchOdds } from "../odds.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
@@ -12,6 +12,7 @@ const STYLE = `<style>
 .ud-clock.hot { color: var(--amber); }
 .ud-past { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ud-past i { font-style: normal; font-size: 10px; }
+.ud-approx { padding: 2px 8px; border-radius: 999px; font-size: 12px; color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); white-space: nowrap; cursor: help; }
 .ud-how { padding: 16px; max-width: 760px; font-size: 13px; line-height: 1.6; color: var(--text-2); display: grid; gap: 10px; }
 .ud-net { display: flex; align-items: baseline; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .ud-net b { font-size: 16px; font-variant-numeric: tabular-nums; }
@@ -71,6 +72,7 @@ export default async function mount(el, params) {
           <span class="rule"></span>
           ${COINS.map((c) => `<a href="/app/predict?coin=${c}&window=${state.window}" data-link><button type="button" aria-selected="${c === state.coin}" tabindex="-1">${c.toUpperCase()}</button></a>`).join("")}
           <span class="gap"></span>
+          <span class="ud-approx" data-approx hidden title="Chainlink's price stream is quiet, so this is another market's price lined up with it. The round still settles on Chainlink's price.">≈ Approximate price</span>
           <span class="ud-past" data-past></span>
         </div>
         <div class="cbody"><div class="cchart" data-chart><div class="cnote" data-chart-note>Loading this round…</div></div></div>
@@ -115,9 +117,12 @@ export default async function mount(el, params) {
     const note = q("[data-chart-note]");
     if (!r) { note.hidden = false; note.textContent = state.failed ? "This market isn't open right now." : "Loading this round…"; return; }
     // The line is the price the round is settled on; without it nothing is drawn in its place.
-    const quiet = spotAge(symbol) > 8;
+    const quiet = spotAge(symbol) > 8 || state.live == null;
+    const rough = spotApproximate(symbol);
     note.hidden = !quiet;
     if (quiet) note.textContent = state.live == null ? "Waiting for the live price…" : "The live price has paused. Reconnecting…";
+    q("[data-approx]").hidden = !rough;
+    if (rough) alignSpot(symbol, r.priceToBeat, r.start);
     const left = r.end - Date.now() / 1000;
     const gap = state.live != null && r.priceToBeat != null ? state.live - r.priceToBeat : null;
     q("[data-window]").textContent = `${NAMES[state.coin]} · ${windowLabel(r.start, r.end)}`;
@@ -128,20 +133,26 @@ export default async function mount(el, params) {
     const now = q("[data-now]");
     tick(now, price(state.live), state.live != null && state.lastLive != null ? Math.sign(state.live - state.lastLive) : 0);
     state.lastLive = state.live;
-    now.classList.toggle("up", gap != null && gap >= 0);
-    now.classList.toggle("down", gap != null && gap < 0);
+    // The approximate price can be a few dollars from the real one: that near the line it
+    // doesn't say who is ahead.
+    const close = gap != null && spotTooClose(symbol, gap, r.priceToBeat);
+    now.classList.toggle("up", gap != null && gap >= 0 && !close);
+    now.classList.toggle("down", gap != null && gap < 0 && !close);
     // The round is decided by the average price over its final minute, not the last price.
     const average = finalAverage();
     const final = q("[data-final]");
-    if (average != null && r.priceToBeat != null) {
+    if (average != null && r.priceToBeat != null && spotTooClose(symbol, average - r.priceToBeat, r.priceToBeat)) {
+      final.textContent = "Too close to call";
+      final.className = "muted";
+    } else if (average != null && r.priceToBeat != null) {
       const by = average - r.priceToBeat;
-      final.textContent = `${by >= 0 ? "+" : "−"}$${Math.abs(by).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
+      final.textContent = `${rough ? "≈ " : ""}${by >= 0 ? "+" : "−"}$${Math.abs(by).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
       final.className = by >= 0 ? "up" : "down";
     } else {
       final.textContent = left > 60 ? `in ${clock(left - 60)}` : "—";
       final.className = "muted";
     }
-    q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${gap >= 0 ? "+" : "−"}$${Math.abs(gap).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
+    q("[data-gap-l]").textContent = gap == null ? "Now" : `Now ${rough ? "≈ " : ""}${gap >= 0 ? "+" : "−"}$${Math.abs(gap).toFixed(r.priceToBeat >= 100 ? 2 : 4)}`;
     q("[data-up]").textContent = cents(r.up?.price);
     q("[data-down]").textContent = cents(r.down?.price);
     q("[data-volume]").textContent = r.volume > 0 ? fmtUsd(r.volume, { compact: true }) : "—";
@@ -239,7 +250,9 @@ export default async function mount(el, params) {
   function calibrate() {
     const r = state.round, minutes = state.minutes, win = window_();
     state.rough = [];
-    if (!r || !win || r.priceToBeat == null || !minutes.length) return;
+    // The lead-in is another market's prices bent to meet the exact line. The approximate
+    // line already is that market's, so it has nothing to lead in.
+    if (!r || !win || r.priceToBeat == null || !minutes.length || spotApproximate(symbol)) return;
     const first = spotPoints(symbol).find((p) => p.t >= win.from);
     if (!first) return;
     state.calibrated = true;
@@ -436,7 +449,8 @@ export default async function mount(el, params) {
   const stopPositions = mountPositions(q("[data-mine]"));
   const timer = setInterval(() => { paintRound(); keepBetBuilt(); if (state.tab === "bets" && state.bets?.length) paintTable(); }, 1_000);
   state.live = spotPrice(symbol);
-  const stops = [poll(loadRound, 5_000), poll(loadBets, 12_000), watchSpot(symbol, onSpot)];
+  // ?approximate shows the page as it is when Chainlink's stream is quiet.
+  const stops = [poll(loadRound, 5_000), poll(loadBets, 12_000), watchSpot(symbol, onSpot, { approximate: new URLSearchParams(location.search).has("approximate") })];
   const onWallet = () => { state.prepared = null; loadBets(); paintTicket(); };
   const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);
