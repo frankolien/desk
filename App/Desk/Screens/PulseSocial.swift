@@ -139,6 +139,7 @@ final class PulseSocial {
 struct PulseReactions: View {
     let post: PulsePost
     let onComments: () -> Void
+    @State private var sharing = false
     private var social: PulseSocial { .shared }
 
     var body: some View {
@@ -179,8 +180,23 @@ struct PulseReactions: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            if !post.isNews {
+                Button { sharing = true } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                        .frame(width: 34, height: 30)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share as a picture")
+            }
         }
         .animation(.snappy(duration: 0.18), value: counts)
+        .sheet(isPresented: $sharing) {
+            ShareCardSheet(title: "Share this trade") { photo in PulseShareCard(post: post, photo: photo) }
+        }
     }
 }
 
@@ -365,5 +381,78 @@ struct ShareToFeedButton: View {
                 state = .failed("That didn't post. Try again.")
             }
         }
+    }
+}
+
+/// A feed post as a picture to post anywhere: who, what they did and the profit, on Desk's
+/// card background or the person's own photo, with a code that opens Desk.
+struct PulseShareCard: View {
+    let post: PulsePost
+    let photo: UIImage?
+
+    private var who: String {
+        guard let owner = post.owner else { return "" }
+        return post.shared == true ? post.name ?? IdentityDirectory.shared.displayName(for: owner) : IdentityDirectory.shared.displayName(for: owner)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 18) {
+                DeskBrandMark(size: 68)
+                Text("DESK").font(.system(size: 34, weight: .black, design: .rounded)).tracking(7)
+                Spacer()
+                Text(post.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.58))
+            }
+            Spacer().frame(height: 90)
+            if let owner = post.owner {
+                HStack(spacing: 22) {
+                    TraderAvatar(address: owner, size: 96)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(who).font(.system(size: 42, weight: .black, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                        if let record = post.record {
+                            Text(record.uppercased()).font(.system(size: 20, weight: .bold, design: .rounded)).tracking(1)
+                                .foregroundStyle(Color.white.opacity(0.55))
+                        }
+                    }
+                }
+            }
+            Spacer().frame(height: 60)
+            Text(post.headline)
+                .font(.system(size: 70, weight: .black, design: .rounded))
+                .lineLimit(2).minimumScaleFactor(0.5)
+            Text(post.detail)
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.65))
+                .lineLimit(2)
+                .padding(.top, 10)
+            if let pnl = post.pnl, post.kind != "bet" {
+                Text("\(pnl >= 0 ? "+" : "−")$\(abs(pnl).formatted(.number.precision(.fractionLength(0)).grouping(.automatic))) profit")
+                    .font(.system(size: 54, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color)
+                    .padding(.top, 34)
+            }
+            if let note = post.note, !note.isEmpty {
+                Text("“\(note)”").font(.system(size: 30, weight: .semibold, design: .rounded)).lineLimit(3).padding(.top, 26)
+            }
+            Spacer()
+            Rectangle().fill(DeskColor.action.color.opacity(0.6)).frame(height: 1)
+            HStack {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Follow the best traders on Desk.").font(.system(size: 25, weight: .bold, design: .rounded))
+                    Text("Perps, predictions and tokens · trydesk.trade")
+                        .font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(Color.white.opacity(0.56))
+                }
+                Spacer()
+                AddressQR(address: "https://trydesk.trade", size: 80, label: "Code to open Desk")
+            }
+            .padding(.top, 34)
+        }
+        .padding(58)
+        .foregroundStyle(.white)
+        .frame(width: 900, height: 1125)
+        .background { ShareCardBackground(photo: photo) }
+        .clipped()
     }
 }

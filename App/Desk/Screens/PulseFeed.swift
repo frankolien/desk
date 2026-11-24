@@ -122,6 +122,7 @@ struct PulseFeed: View {
     let onAct: (PulsePost) -> Void
     let onOpenNews: (NewsItem) -> Void
     @State private var replying: PulsePost?
+    @State private var shareCheck: PulsePost?
 
     private var posts: [PulsePost] { PulseSocial.shared.merged(model.posts) }
 
@@ -154,6 +155,12 @@ struct PulseFeed: View {
         }
         .task(id: posts.map(\.id)) { await PulseSocial.shared.load(posts.map(\.id)) }
         .sheet(item: $replying) { post in PulseCommentsSheet(post: post, model: app) }
+        #if DEBUG
+        .sheet(item: $shareCheck) { post in ShareCardSheet(title: "Share this trade") { photo in PulseShareCard(post: post, photo: photo) } }
+        .onChange(of: model.posts.count) { _, _ in
+            if ProcessInfo.processInfo.arguments.contains("-pulse-share"), shareCheck == nil { shareCheck = model.posts.first { $0.pnl != nil && !$0.isNews } }
+        }
+        #endif
     }
 }
 
