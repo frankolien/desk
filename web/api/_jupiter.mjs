@@ -224,6 +224,19 @@ export async function ownerHistory({ fetchImpl = fetch, owner, apiKey, pages = 1
   return { events, complete: false };
 }
 
+/// Jupiter's ranking of its prediction traders for a period ("weekly", "monthly", "all_time").
+export async function leaderboard({ fetchImpl = fetch, period = "monthly", metric = "pnl", limit = 100, apiKey }) {
+  const { ok, json } = await call(fetchImpl, `/leaderboards?period=${period}&metric=${metric}&limit=${limit}`, { apiKey });
+  return ok && Array.isArray(json?.data) ? json.data : null;
+}
+
+/// One owner's all-time record on Jupiter's prediction markets.
+export async function ownerProfile({ fetchImpl = fetch, owner, apiKey }) {
+  if (!solanaAddress(owner)) return null;
+  const { ok, json } = await call(fetchImpl, `/profiles/${owner}`, { apiKey });
+  return ok && json?.ownerPubkey ? json : null;
+}
+
 /// Sends a signed order or claim through Jupiter, which lands it and tells its keepers.
 export async function sendSigned({ fetchImpl = fetch, transaction, apiKey }) {
   if (typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction)) return { status: 400, body: { error: "A signed transaction is required.", reason: "invalid" } };

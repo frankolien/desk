@@ -11,6 +11,7 @@
 /// Everything is kept for a few seconds and handed out stale while it is rebuilt.
 
 import { JUPITER } from "./_jupiter.mjs";
+import { leaders, trader } from "./_bet-leaders.mjs";
 import { redisStore } from "./_store.mjs";
 import { lastGood } from "./_swr.mjs";
 
@@ -351,6 +352,20 @@ const flag = (value) => value === "1" || value === "true";
 export async function handleBoard(req, res, { fetchImpl = fetch, store = redisStore() } = {}) {
   const view = String(req.query.view);
   try {
+    if (view === "board-leaders") {
+      // A ranking and twenty-five histories: read once a quarter of an hour, kept a day.
+      const { value, stale } = await lastGood(store, "swr:board-leaders:1", { freshMs: 900_000, keepS: 86_400 }, () => leaders({ fetchImpl }));
+      res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=900");
+      return res.status(200).json({ observedAt: Date.now(), stale, ...value });
+    }
+    if (view === "board-trader") {
+      const owner = String(req.query.owner ?? "");
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(owner)) return res.status(400).json({ error: "A Solana address is required." });
+      const { value } = await lastGood(store, `swr:board-trader:1:${owner}`, { freshMs: 60_000, keepS: 3_600 }, () => trader({ fetchImpl, owner }));
+      if (!value) return res.status(404).json({ error: "That wallet has no bets on Jupiter." });
+      res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+      return res.status(200).json({ observedAt: Date.now(), trader: value });
+    }
     if (view === "board") {
       const ask_ = { category: String(req.query.category ?? "all"), sport: req.query.sport ? String(req.query.sport) : null, league: req.query.league ? String(req.query.league) : null,
         kind: ["games", "props"].includes(req.query.kind) ? req.query.kind : null, live: flag(req.query.live), start: Number(req.query.start) || 0 };
