@@ -49,7 +49,7 @@ Monad* and Perpl's *Best Use of Perpl's API*. Swift 6, SwiftUI, iOS 18.4+, iPhon
   reaches, bought with AUSD or MON from the same key and sold back for either; a token on
   another chain sells for AUSD on Monad with no gas on that chain, the wallet signing Calibur's
   batch under EIP-7702 and Relay taking the gas from the proceeds; token pages with holders,
-  trades, who got in first, and a risk card. EVM only: Solana is not offered anywhere.
+  trades, who got in first, and a risk card.
 - **MON to AUSD and back** — the dollars for the desk from spare MON, and MON for gas
   and tokens from AUSD, in one sheet with a switch; checked on Monad before Face ID signs,
   approving at most the amount typed.
@@ -68,6 +68,30 @@ Monad* and Perpl's *Best Use of Perpl's API*. Swift 6, SwiftUI, iOS 18.4+, iPhon
 - **Follow and hear it in the browser too** — Follow a trader anywhere on the web app and
   turn on alerts: the same scan that pushes to the phone pushes to the browser, tab closed
   or not, through its own push service.
+
+## On Solana
+
+Since November 2026 the same Face ID trades on Solana from the same AUSD balance, on mainnet.
+Desk runs no market of its own there: perps are Jupiter Perps and bets are Jupiter's prediction
+markets.
+
+- **Perps on Jupiter** — Bitcoin, Ethereum and Solana, up to 50x.
+- **Liquidation cover** — a switch on the perp ticket that also buys the prediction market
+  which pays if the coin touches a price just inside the trade's liquidation price, in the same
+  Face ID. The ticket says what it costs and what it pays before anything is signed. It is cover
+  that is paid for, not a guarantee (`web/api/_cover.mjs`).
+- **A prediction board** — read from Jupiter: sports with live scores, spreads and totals on a
+  ruler, crypto, politics.
+- **Up or Down** — five and fifteen minute rounds on four coins, drawn against the price they
+  settle on.
+- **Top traders by what they trade** — perps, predictions and memecoins, each ranked on its own
+  measure.
+- **One balance** — AUSD crosses to Solana as USDC when a trade needs it and comes back the same
+  way, signed by the same passkey. The Solana key is derived on the device for one action and
+  never stored; the server builds transactions and forwards signed ones, and holds no key.
+
+Written up for the Solana Foundation's Perps & Prediction Markets hackathon in
+[docs/solana/](docs/solana/).
 
 ## Security, in one paragraph
 
@@ -122,6 +146,8 @@ in the app can reach them, by construction: the app has no server credential to 
 ## Documents
 
 - [`docs/submission.md`](docs/submission.md) — the submission write-up, both bounties.
+- [`docs/solana/`](docs/solana/) — the Solana hackathon pack: the description, the pitch and
+  technical video scripts, and the demo run-through.
 - [`docs/00-prd.md`](docs/00-prd.md) — what it is, who it is for, and what finished means.
 - [`docs/01-technical-spec.md`](docs/01-technical-spec.md) — how it is built: the Perpl
   protocol, key derivation, the session model, the tests.
