@@ -39,6 +39,10 @@ export function redisStore({
     sadd: (key, member) => command("SADD", key, member),
     srem: (key, ...members) => (members.length ? command("SREM", key, ...members) : 0),
     scard: (key) => command("SCARD", key),
+    hmget: (key, ...fields) => (fields.length ? command("HMGET", key, ...fields) : []),
+    hincrby: (key, field, by) => command("HINCRBY", key, field, String(by)),
+    sismember: (key, member) => command("SISMEMBER", key, member),
+    llen: (key) => command("LLEN", key),
     incr: (key) => command("INCR", key),
     expire: (key, seconds) => command("EXPIRE", key, String(seconds)),
     async setMany(entries, ex) {
@@ -83,6 +87,7 @@ export function memoryStore() {
   const sets = new Map();
   const lists = new Map();
   const zsets = new Map();
+  const hashes = new Map();
   return {
     values,
     sets,
@@ -112,6 +117,16 @@ export function memoryStore() {
       return members.length;
     },
     scard: async (key) => sets.get(key)?.size ?? 0,
+    hmget: async (key, ...fields) => fields.map((field) => hashes.get(key)?.get(field) ?? null),
+    async hincrby(key, field, by) {
+      const hash = hashes.get(key) ?? new Map();
+      const next = Number(hash.get(field) ?? 0) + Number(by);
+      hash.set(field, String(next));
+      hashes.set(key, hash);
+      return next;
+    },
+    sismember: async (key, member) => (sets.get(key)?.has(member) ? 1 : 0),
+    llen: async (key) => lists.get(key)?.length ?? 0,
     async incr(key) {
       const next = Number(values.get(key) ?? 0) + 1;
       values.set(key, String(next));

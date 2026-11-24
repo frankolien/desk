@@ -2,6 +2,8 @@ import { lastGood } from "./_swr.mjs";
 import { redisStore } from "./_store.mjs";
 import { walletResource } from "./_wallet-resource.mjs";
 import { postMessage, readRoom } from "./_chat.mjs";
+import { comment, counts, react, readComments, share } from "./_social.mjs";
+import { verifyShare } from "./_pulse.mjs";
 import { act, authorized, overview, report } from "./_moderation.mjs";
 import { HEARTBEAT_KEY, STABLE_SYMBOLS, ledgerKey, TRACKED_KEY, URGENT_KEY } from "./_ledger.mjs";
 import { MOVES_KEPT, movesKey } from "./_watch.mjs";
@@ -163,6 +165,22 @@ export function createHandler(fetchImpl = fetch, key = () => process.env.ETHERSC
         return res.status(outcome.status).json(outcome.body);
       } catch {
         return res.status(502).json({ error: "The room could not be reached right now." });
+      }
+    }
+    if (/^social/.test(String(req.query.view))) {
+      if (!store) return res.status(503).json({ error: "The feed's reactions are not configured." });
+      const view = String(req.query.view), body = req.body ?? {};
+      if ((view === "social-comments") !== (req.method === "GET")) return res.status(405).json({ error: "Wrong method." });
+      try {
+        const outcome = view === "social" ? await counts(store, body)
+          : view === "social-react" ? await react(store, body)
+          : view === "social-comments" ? await readComments(store, { post: req.query.post })
+          : view === "social-comment" ? await comment(store, body)
+          : view === "social-share" ? await share(store, body, { verify: (args) => verifyShare({ fetchImpl, ...args }) })
+          : { status: 404, body: { error: "Not found." } };
+        return res.status(outcome.status).json(outcome.body);
+      } catch {
+        return res.status(502).json({ error: "The feed could not be reached right now." });
       }
     }
     if (req.query.view === "chat-report") {

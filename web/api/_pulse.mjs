@@ -11,6 +11,7 @@ import { leaders as betLeaders } from "./_bet-leaders.mjs";
 import { leaders as perpLeaders, recentTrades } from "./_jupiter-perps.mjs";
 import { ownerHistory } from "./_jupiter.mjs";
 import { headlines } from "./_news.mjs";
+import { sharedPosts } from "./_social.mjs";
 
 const HOUR = 3_600, DAY = 86_400;
 const BETTORS = 12, PERP_TRADERS = 10;
@@ -98,12 +99,12 @@ export function newsPost(item) {
 
 /// The feed from what each source gives: nothing older than three days, newest first, and no
 /// more than four posts from one wallet, so one busy trader doesn't fill it.
-export function compose({ bets = [], perps = [], tokens = [], news = [], now = Date.now() }) {
+export function compose({ bets = [], perps = [], tokens = [], news = [], shared = [], now = Date.now() }) {
   const from = now / 1000 - KEEP;
-  const all = [...bets, ...perps, ...tokens, ...news].filter((p) => p && p.at >= from && p.at <= now / 1000 + 60).sort((a, b) => b.at - a.at);
+  const all = [...shared, ...bets, ...perps, ...tokens, ...news].filter((p) => p && p.at >= from && p.at <= now / 1000 + 60).sort((a, b) => b.at - a.at);
   const out = [], seen = new Map();
   for (const post of all) {
-    if (post.owner) {
+    if (post.owner && !post.shared) {
       const count = seen.get(post.owner) ?? 0;
       if (count >= 4) continue;
       seen.set(post.owner, count + 1);
@@ -124,11 +125,12 @@ async function heldSmartMoney(store) {
 }
 
 export async function pulse({ fetchImpl = fetch, store = null, now = Date.now() }) {
-  const [bettors, perpBoard, smart, items] = await Promise.all([
+  const [bettors, perpBoard, smart, items, shared] = await Promise.all([
     betLeaders({ fetchImpl }).then((b) => b.traders.slice(0, BETTORS)).catch(() => []),
     perpLeaders({ fetchImpl, now }).then((out) => (out.status === 200 ? out.body.traders.slice(0, PERP_TRADERS) : [])).catch(() => []),
     heldSmartMoney(store),
     store ? headlines({ store, fetchImpl, now }).catch(() => []) : [],
+    sharedPosts(store).catch(() => []),
   ]);
   const [betRows, perpRows] = await Promise.all([
     each(bettors, 4, async (t) => betPosts(t.owner, (await ownerHistory({ fetchImpl, owner: t.owner, pages: 1, size: 40 }))?.events, { record: `${t.wins}/${t.bets} won` })),
@@ -137,7 +139,24 @@ export async function pulse({ fetchImpl = fetch, store = null, now = Date.now() 
   return {
     posts: compose({
       bets: betRows.flat().filter(Boolean), perps: perpRows.flat().filter(Boolean),
-      tokens: smart.map(tokenPost).filter(Boolean), news: (items ?? []).slice(0, 12).map(newsPost).filter(Boolean), now,
+      tokens: smart.map(tokenPost).filter(Boolean), news: (items ?? []).slice(0, 12).map(newsPost).filter(Boolean), shared, now,
     }),
   };
+}
+
+/// Whether a Desk trader's Solana account made the trade they are sharing, within the last half
+/// hour, read from the venue: their bet from Jupiter's history of their bets, their perp from
+/// Jupiter Perps' list of their trades. Returns the post it makes, or null.
+export async function verifyShare({ fetchImpl = fetch, owner, kind, input, now = Date.now() }) {
+  const since = now / 1000 - 30 * 60;
+  if (kind === "bet") {
+    const event = String(input?.event ?? "");
+    if (!/^\d{1,12}$/.test(event)) return null;
+    const read = await ownerHistory({ fetchImpl, owner, pages: 1, size: 30 }).catch(() => null);
+    const posts = betPosts(owner, read?.events).filter((p) => p.kind === "bet" && p.event === event && p.at >= since);
+    return posts.sort((a, b) => b.at - a.at)[0] ?? null;
+  }
+  const market = String(input?.market ?? "").toUpperCase();
+  const posts = perpPosts(owner, await recentTrades({ fetchImpl, owner }).catch(() => [])).filter((p) => p.kind === "open" && p.market === market && p.at >= since);
+  return posts.sort((a, b) => b.at - a.at)[0] ?? null;
 }
