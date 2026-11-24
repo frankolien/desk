@@ -195,6 +195,13 @@ enum BoardAPI {
         return leaders.traders
     }
 
+    /// Known memecoin traders by profit taken this week.
+    static func knownTraders() async throws -> [KnownTrader] {
+        struct Known: Decodable { let traders: [KnownTrader] }
+        let known: Known = try await get([.init(name: "view", value: "kol-leaders")])
+        return known.traders
+    }
+
     /// One wallet's record on prediction markets, with its latest bets.
     static func trader(owner: String) async throws -> BetLeader {
         struct One: Decodable { let trader: BetLeader }

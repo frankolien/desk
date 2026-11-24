@@ -237,15 +237,60 @@ struct TopBetTraders: View {
     }
 }
 
-/// Wallets rated as smart money that are buying small tokens now.
+/// A known memecoin trader (view=kol-leaders): name, X handle and picture from Solana Tracker,
+/// and what they took in profit this week.
+struct KnownTrader: Decodable, Identifiable, Equatable {
+    let owner: String
+    let name: String
+    let x: String?
+    let avatar: String?
+    let pnl: Double
+    let volume: Double?
+    var id: String { owner }
+}
+
+/// The memecoin traders people know, by profit taken this week, each with their own name and
+/// picture. Without the known-trader list, the rated wallets buying small tokens stand in.
 struct TopTokenTraders: View {
     let onOpen: (String) -> Void
+    @State private var known: [KnownTrader] = []
+    @State private var knownLoaded = false
     @State private var feed = SmartMoneyFeedModel()
 
     private var leaders: [TokenLeader] { TokenLeader.memecoins(from: feed.monad + feed.trades) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !knownLoaded {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+            } else if !known.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(known.enumerated()), id: \.element.id) { index, trader in
+                        Button { onOpen(trader.owner) } label: {
+                            RankedRow(rank: index + 1, address: trader.owner, name: trader.name,
+                                      detail: [trader.x.map { "@\($0)" }, trader.volume.map { "\(TraderFormat.compact($0)) traded" }].compactMap { $0 }.joined(separator: " · "),
+                                      money: trader.pnl, isFollowed: TrackedWallets.shared.isTracking(trader.owner), isLast: index == known.count - 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 6)
+                footnote("Known traders on Solana by profit taken in the last 7 days, from Solana Tracker. Past results don't predict future ones.")
+            } else {
+                smartMoney
+            }
+        }
+        .task {
+            if let fresh = try? await BoardAPI.knownTraders(), !fresh.isEmpty {
+                await IdentityDirectory.shared.resolve(fresh.map(\.owner))
+                withAnimation(.snappy) { known = fresh }
+            }
+            knownLoaded = true
+        }
+    }
+
+    @ViewBuilder private var smartMoney: some View {
+        Group {
             if !feed.loaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
             } else if leaders.isEmpty {
@@ -262,13 +307,17 @@ struct TopTokenTraders: View {
                 }
                 .padding(.top, 6)
             }
-            Text("Wallets rated as consistently profitable that bought a small token in the last hours, by profit taken. Past results don't predict future ones.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(DeskColor.nightMuted.color.opacity(0.7))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 18)
+            footnote("Wallets rated as consistently profitable that bought a small token in the last hours, by profit taken. Past results don't predict future ones.")
         }
         .task { await feed.run() }
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .foregroundStyle(DeskColor.nightMuted.color.opacity(0.7))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 18)
     }
 
     /// "Buying AISPARK +1 · 62% win".

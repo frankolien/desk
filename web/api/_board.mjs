@@ -359,7 +359,7 @@ export async function handleBoard(req, res, { fetchImpl = fetch, store = redisSt
   const view = String(req.query.view);
   try {
     if (view === "kol-leaders") {
-      const { value, stale } = await lastGood(store, "swr:kol-leaders:1", { freshMs: 900_000, keepS: 86_400 }, () => kolLeaders({ fetchImpl, store }));
+      const { value, stale } = await lastGood(store, "swr:kol-leaders:3", { freshMs: 900_000, keepS: 86_400 }, () => kolLeaders({ fetchImpl, store }));
       res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=900");
       return res.status(200).json({ observedAt: Date.now(), stale, ...value });
     }

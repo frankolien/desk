@@ -86,7 +86,8 @@ export async function kolLeaders({ fetchImpl = fetch, store = null, key = proces
   const known = await kolNames(store, rows.map((r) => String(r?.wallet ?? "")), { fetchImpl, key }).catch(() => new Map());
   const traders = rows.map((row) => {
     const kol = kolOf(row) ?? (known.get(row?.wallet) ? { wallet: row.wallet, ...known.get(row.wallet) } : null);
-    const realized = Number(row?.pnl?.realized ?? row?.realized ?? row?.pnl);
+    // The period board puts the period's numbers under `period`; the all-time board under `pnl`.
+    const realized = Number(row?.period?.realized ?? row?.pnl?.realized);
     if (!kol || !Number.isFinite(realized)) return null;
     const win = Number(row?.winRate ?? row?.win_percentage);
     return {
@@ -95,6 +96,7 @@ export async function kolLeaders({ fetchImpl = fetch, store = null, key = proces
       winRate: Number.isFinite(win) ? Math.round(win * 10) / 10 : null,
       trades: Number(row?.counts?.trades ?? row?.trades) || null,
       tokens: Number(row?.counts?.tokensTraded) || null,
+      volume: Number(row?.period?.volume) || null,
     };
   }).filter((t) => t && t.pnl > 0);
   return { period, traders };
