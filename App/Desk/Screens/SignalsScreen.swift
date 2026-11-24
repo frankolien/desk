@@ -12,13 +12,19 @@ struct SignalsScreen: View {
     @Binding var opensTop: Bool
 
     private enum Section: String, CaseIterable, Identifiable {
-        case traders = "Following", smart = "Smart Money", top = "Top traders", watchlist = "Watchlist", market = "Market"
+        case feed = "Feed", traders = "Following", smart = "Smart Money", top = "Top traders", watchlist = "Watchlist", market = "Market"
         var id: String { rawValue }
         /// Watchlist lives on Home's Explore Markets; Signals is people and the market's mood.
-        static var shown: [Section] { [.traders, .smart, .top, .market] }
+        /// Smart Money's buys are in the Feed, between everyone else's moves.
+        static var shown: [Section] { [.feed, .traders, .top, .market] }
     }
 
-    @State private var section: Section = .traders
+    @State private var section: Section = .feed
+    @State private var pulse = PulseModel()
+    @State private var openEvent: BoardEvent?
+    @State private var openNews: NewsItem?
+    @State private var perpTicket: PerpTicket?
+    private struct PerpTicket: Identifiable { let symbol: String; let long: Bool; var id: String { symbol + (long ? "L" : "S") } }
     @State private var showsMarket = false
     @State private var directory = TraderDirectory()
     @State private var selectedTrader: TraderSnapshot?
@@ -68,6 +74,11 @@ struct SignalsScreen: View {
                         sectionPicker.padding(.top, 14)
 
                         switch section {
+                        case .feed:
+                            PulseFeed(model: pulse, onOpenWallet: openWallet, onAct: act, onOpenNews: { openNews = $0 })
+                                .padding(.top, 18)
+                                .padding(.bottom, 130)
+                                .task { await pulse.run() }
                         case .traders:
                             TradersFeed(content: .following, directory: directory, copier: copier, onOpenCopying: { showsCopying = true },
                                         onSelect: { selectedTrader = $0 },
@@ -123,11 +134,12 @@ struct SignalsScreen: View {
                     .padding(.horizontal, 20)
                 }
                 .refreshable {
+                    async let feed: Void = pulse.load()
                     async let top: Void = directory.refreshTop()
                     async let following: Void = directory.refreshFollowing()
                     async let activity: Void = followingFeed.load(addresses: TrackedWallets.shared.list.map(\.address))
                     async let smart: Void = smartFeed.load()
-                    _ = await (top, following, activity, smart)
+                    _ = await (feed, top, following, activity, smart)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -214,6 +226,15 @@ struct SignalsScreen: View {
                 TrackedWalletProfile(address: wallet.address, model: model)
                     .toolbar(.hidden, for: .tabBar)
             }
+            .navigationDestination(item: $openEvent) { event in
+                BoardEventScreen(summary: event, app: model)
+                    .toolbar(.hidden, for: .tabBar)
+            }
+            .navigationDestination(item: $openNews) { item in
+                NewsArticleScreen(item: item, market: market)
+                    .toolbar(.hidden, for: .tabBar)
+            }
+            .sheet(item: $perpTicket) { ticket in SolanaPerpTicketSheet(app: model, symbol: ticket.symbol, long: ticket.long) }
             .navigationDestination(isPresented: $showsCopying) {
                 CopyActivityScreen(model: model, copier: copier, directory: directory)
                     .toolbar(.hidden, for: .tabBar)
@@ -361,6 +382,22 @@ struct SignalsScreen: View {
         } message: {
             Text("\(unlistedMarket ?? "This market") isn't listed on Perpl \(model.network.shortName.lowercased())"
                  + (unlistedIsCopy ? ", so it can't be copied here." : "."))
+        }
+    }
+
+    private func openWallet(_ address: String) {
+        selectedTrackedWallet = TrackedWallets.shared.wallet(for: address)
+            ?? TrackedWallet(address: address, name: "", minUsd: 250, firstBuysOnly: false)
+    }
+
+    /// The button under a post: the same bet's market, the same perp's ticket, the same token.
+    private func act(_ post: PulsePost) {
+        if post.isPerp, let symbol = post.market {
+            perpTicket = PerpTicket(symbol: symbol, long: post.kind == "close" ? true : post.side != "short")
+        } else if post.isToken, let chain = post.chainIndex, let token = post.token {
+            openToken = .init(chainIndex: chain, contract: token, symbol: post.symbol ?? "")
+        } else if post.isBet, let id = post.event {
+            Task { if let event = try? await BoardAPI.event(id: id) { openEvent = event } }
         }
     }
 
