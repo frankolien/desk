@@ -1,0 +1,146 @@
+{
+ "eventId": "POLY-1446094",
+ "isActive": true,
+ "markets": [
+  {
+   "marketId": "POLY-7279409",
+   "status": "open",
+   "title": "\u2193 60,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 700000,
+    "buyNoPriceUsd": 310000
+   }
+  },
+  {
+   "marketId": "POLY-7279405",
+   "status": "open",
+   "title": "\u2191 64,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 530000,
+    "buyNoPriceUsd": 480000
+   }
+  },
+  {
+   "marketId": "POLY-7279412",
+   "status": "open",
+   "title": "\u2193 58,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 400000,
+    "buyNoPriceUsd": 610000
+   }
+  },
+  {
+   "marketId": "POLY-7279400",
+   "status": "open",
+   "title": "\u2191 66,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 260000,
+    "buyNoPriceUsd": 750000
+   }
+  },
+  {
+   "marketId": "POLY-7279415",
+   "status": "open",
+   "title": "\u2193 56,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 220000,
+    "buyNoPriceUsd": 790000
+   }
+  },
+  {
+   "marketId": "POLY-7279396",
+   "status": "open",
+   "title": "\u2191 68,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 130000,
+    "buyNoPriceUsd": 880000
+   }
+  },
+  {
+   "marketId": "POLY-7279417",
+   "status": "open",
+   "title": "\u2193 54,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 110000,
+    "buyNoPriceUsd": 900000
+   }
+  },
+  {
+   "marketId": "POLY-7279419",
+   "status": "open",
+   "title": "\u2193 52,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 60000,
+    "buyNoPriceUsd": 950000
+   }
+  },
+  {
+   "marketId": "POLY-7279391",
+   "status": "open",
+   "title": "\u2191 70,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 60000,
+    "buyNoPriceUsd": 950000
+   }
+  },
+  {
+   "marketId": "POLY-7279421",
+   "status": "open",
+   "title": "\u2193 50,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 37000,
+    "buyNoPriceUsd": 964000
+   }
+  },
+  {
+   "marketId": "POLY-7279386",
+   "status": "open",
+   "title": "\u2191 72,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 28000,
+    "buyNoPriceUsd": 973000
+   }
+  },
+  {
+   "marketId": "POLY-7279423",
+   "status": "open",
+   "title": "\u2193 48,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 27000,
+    "buyNoPriceUsd": 980000
+   }
+  },
+  {
+   "marketId": "POLY-7279382",
+   "status": "open",
+   "title": "\u2191 74,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 14000,
+    "buyNoPriceUsd": 987000
+   }
+  },
+  {
+   "marketId": "POLY-7279378",
+   "status": "open",
+   "title": "\u2191 76,000",
+   "closeTime": 1796014800,
+   "pricing": {
+    "buyYesPriceUsd": 9000,
+    "buyNoPriceUsd": 994000
+   }
+  }
+ ]
+}

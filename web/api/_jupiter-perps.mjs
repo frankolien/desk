@@ -16,10 +16,14 @@
 ///                               rate and volume from its closes, recent trades, open positions
 ///   GET  view=perp-protect&market=&side=   the Up or Down window that pays if the coin goes
 ///                               against the trade, priced at what a stake would buy
+///   GET  view=perp-protect&market=&side=&leverage=   liquidation cover instead (_cover.mjs):
+///                               the level that pays if the coin touches the trade's
+///                               liquidation price, for each span it is listed for
 
 import { JUPITER_FEE, polymarketRate, sharesFor } from "./_fairodds.mjs";
 import { MIN_USD, USDC, holdings, jupiterEvent, resolveSide } from "./_jupiter.mjs";
 import { protectionWindow } from "./_predictions.mjs";
+import { cover } from "./_cover.mjs";
 import { expect, landed } from "./_usage.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
 
@@ -380,6 +384,24 @@ export async function protection({ fetchImpl = fetch, market, side, now = Date.n
   };
 }
 
+/// Liquidation cover for a trade at `leverage`, priced from the market's price and its borrow
+/// rate as they are now.
+export async function liquidationCover({ fetchImpl = fetch, market, side, leverage, now = Date.now() }) {
+  const symbol = String(market ?? "").toUpperCase();
+  const m = MARKETS[symbol];
+  if (!m || !["long", "short"].includes(side)) return refusal(400, "A market and a side are required.", "invalid");
+  const lev = Number(leverage);
+  if (!(lev >= 1.1 && lev <= MAX_LEVERAGE)) return refusal(400, `Leverage runs from 1.1x to ${MAX_LEVERAGE}x.`, "leverage");
+  const [stats, pool] = await Promise.all([
+    call(fetchImpl, `/market-stats?mint=${m.mint}`).catch(() => ({})),
+    call(fetchImpl, `/pool-info?mint=${m.mint}`).catch(() => ({})),
+  ]);
+  const price = stats.ok ? num(stats.json?.price) : null;
+  if (!(price > 0)) return refusal(502, "The market's price could not be read right now.", "unavailable");
+  const rate = num(pool.json?.[side === "long" ? "longBorrowRatePercent" : "shortBorrowRatePercent"]) ?? 0;
+  return cover({ fetchImpl, symbol, long: side === "long", leverage: lev, price, borrowPerHour: rate / 100, now });
+}
+
 const POSTS = new Set(["perp-open", "perp-close", "perp-send"]);
 
 /// The `perps` and `perp-*` views, served by the market-snapshot function.
@@ -410,7 +432,12 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     } else if (view === "perp-trader") {
       out = await traderProfile({ fetchImpl, owner: req.query.owner });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
-    } else if (view === "perp-protect") out = await protection({ fetchImpl, market: req.query.market, side: req.query.side });
+    } else if (view === "perp-protect") {
+      // Builds from before cover ask without a leverage and still get the 15-minute window.
+      out = req.query.leverage
+        ? await liquidationCover({ fetchImpl, market: req.query.market, side: req.query.side, leverage: req.query.leverage })
+        : await protection({ fetchImpl, market: req.query.market, side: req.query.side });
+    }
     else if (view === "perp-send") {
       out = await send({ fetchImpl, transaction: body.transaction, action: body.action });
       if (out.status === 200) await landed({ transaction: body.transaction, signature: out.body.signature });

@@ -72,6 +72,12 @@ export async function jupiterEvent({ fetchImpl = fetch, polymarketEventId, apiKe
   return ok && json?.eventId ? json : null;
 }
 
+/// Events whose title matches `query`, without their markets.
+export async function searchEvents({ fetchImpl = fetch, query, limit = 20, apiKey }) {
+  const { ok, json } = await call(fetchImpl, `/events/search?query=${encodeURIComponent(query)}&limit=${limit}`, { apiKey });
+  return ok && Array.isArray(json?.data) ? json.data : null;
+}
+
 const REASONS = {
   INSUFFICIENT_FUNDS: { status: 402, reason: "funds", error: "There isn't enough in the predictions balance for this." },
 };
