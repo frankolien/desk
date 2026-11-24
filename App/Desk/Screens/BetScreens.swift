@@ -482,7 +482,13 @@ struct YourBets: View {
     var body: some View {
         if shown.isEmpty {
             if let empty {
-                ContentUnavailableView("No bets yet", systemImage: "chart.line.uptrend.xyaxis", description: Text(empty))
+                // One quiet line: the full empty state stood a third of a screen tall under a
+                // page's floating buttons.
+                Text("No bets yet. \(empty)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {

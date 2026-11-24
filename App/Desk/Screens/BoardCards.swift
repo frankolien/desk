@@ -36,9 +36,12 @@ struct BoardOptionButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(option.label).lineLimit(1)
+                // The price is never the part that gives way: "100¢" broke onto two lines.
                 Text(PredictionFormat.cents(option.price))
                     .monospacedDigit()
                     .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .layoutPriority(1)
             }
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 8)
@@ -264,7 +267,7 @@ struct BoardAnswerRow: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(one.label).lineLimit(1)
-                    Text(PredictionFormat.cents(one.price)).monospacedDigit().contentTransition(.numericText())
+                    Text(PredictionFormat.cents(one.price)).monospacedDigit().contentTransition(.numericText()).lineLimit(1).layoutPriority(1)
                 }
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.7)
@@ -397,7 +400,7 @@ struct BoardHotCard: View {
                 ForEach(event.options.prefix(event.isGame ? 3 : 2)) { option in
                     HStack(spacing: 4) {
                         Text(option.label).lineLimit(1)
-                        Text(PredictionFormat.cents(option.price)).monospacedDigit().contentTransition(.numericText())
+                        Text(PredictionFormat.cents(option.price)).monospacedDigit().contentTransition(.numericText()).lineLimit(1).layoutPriority(1)
                     }
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.7)
