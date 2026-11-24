@@ -286,6 +286,13 @@ export function tradeRow(t) {
   };
 }
 
+/// A wallet's latest trades, one page, newest first: for a feed, not a record.
+export async function recentTrades({ fetchImpl = fetch, owner, size = 20 }) {
+  if (!solanaAddress(owner)) return [];
+  const { ok, json } = await call(fetchImpl, `/trades?walletAddress=${owner}&start=0&end=${size}`).catch(() => ({ ok: false }));
+  return ok && Array.isArray(json?.dataList) ? json.dataList.map(tradeRow) : [];
+}
+
 /// What a wallet's closes add up to over a window: profit, how many paid, and what it traded.
 export function record(trades, now, days) {
   const since = now / 1000 - days * DAY;

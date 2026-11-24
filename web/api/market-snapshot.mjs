@@ -58,7 +58,7 @@ export default async function handler(req, res) {
   if (/^meme-/.test(String(req.query.view))) return handleSolanaTokens(req, res);
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
   if (["predictions", "prediction", "prediction-history", "updown"].includes(req.query.view)) return handlePredictions(req, res);
-  if (["board", "board-event", "board-top", "board-leaders", "board-trader"].includes(req.query.view)) return handleBoard(req, res);
+  if (["board", "board-event", "board-top", "board-leaders", "board-trader", "pulse"].includes(req.query.view)) return handleBoard(req, res);
   if (req.query.view === "usage") return handleUsage(req, res);
   if (req.query.view === "news") {
     try {
