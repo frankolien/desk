@@ -253,7 +253,7 @@ struct PulseCommentsSheet: View {
             TraderAvatar(address: comment.address ?? comment.who, size: 32)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(comment.name ?? comment.address.map { IdentityDirectory.shared.displayName(for: $0) } ?? Persona.nickname(comment.who))
+                    Text(comment.name ?? comment.address.map { IdentityDirectory.shared.displayName(for: $0) } ?? "Someone on Desk")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                     Text(PulseTime.ago(comment.date))
                         .font(.system(size: 12, weight: .medium, design: .rounded))

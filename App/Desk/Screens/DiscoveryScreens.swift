@@ -3955,8 +3955,6 @@ private struct WalletProfileScreen: View {
         if let label = identity?.sourceLabel { parts.append(label) }
         if let account = identity?.perplAccount { parts.append("Perpl #\(account)") }
         if parts.isEmpty, let first = resource?.labels?.first { parts.append(first.text) }
-        // A made-up name says where the real one is: the address it stands for.
-        if !IdentityDirectory.shared.hasOwnName(wallet.address), tracked?.name.isEmpty ?? true { parts.append(wallet.displayAddress) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
