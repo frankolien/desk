@@ -29,12 +29,12 @@ test("names are cleaned and images are recognised by their bytes", () => {
 
 test("a wallet sets its profile with a signature, and the resolver puts it first", async () => {
   const store = memoryStore();
-  store.values.set(`id:${account.address.toLowerCase()}`, "{}");
+  store.values.set(`id2:${account.address.toLowerCase()}`, "{}");
   const saved = await saveProfile(store, await signed(), { now: NOW });
   assert.equal(saved.status, 200);
   assert.equal(saved.body.profile.name, "heliben");
   assert.match(saved.body.profile.avatar, /view=avatar&address=0x[0-9a-f]{40}&v=\d+$/);
-  assert.equal(store.values.has(`id:${account.address.toLowerCase()}`), false);
+  assert.equal(store.values.has(`id2:${account.address.toLowerCase()}`), false);
 
   const stored = await readProfile(store, account.address);
   assert.equal(stored.type, "image/jpeg");

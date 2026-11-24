@@ -109,7 +109,7 @@ test("A push names the trader by Desk tag, then by a known name, then by the sho
   const named = `0x${"1".repeat(40)}`;
   const nobody = `0x${"2".repeat(40)}`;
   await store.set(`profile:${tagged}`, JSON.stringify({ name: "Frank O", tag: "frank", updatedAt: 1 }));
-  await store.set(`id:${named}`, JSON.stringify({ address: named, name: "whale.nad", source: "nad", tag: null }));
+  await store.set(`id2:${named}`, JSON.stringify({ address: named, name: "whale.nad", source: "nad", tag: null }));
   let reads = 0;
   const names = traderNames({ store, fetchImpl: async () => { reads += 1; return { ok: false }; } });
   const sent = [];

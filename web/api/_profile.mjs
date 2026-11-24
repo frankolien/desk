@@ -74,7 +74,7 @@ export async function deleteProfile(store, body, { now = Date.now(), verify = ve
   const previous = await readProfile(store, address);
   if (previous?.tag && (await tagOwner(store, previous.tag)) === address.toLowerCase()) await store.del(tagKey(previous.tag)).catch(() => {});
   await store.del(profileKey(address));
-  await store.del(`id:${address.toLowerCase()}`).catch(() => {});
+  await store.del(`id2:${address.toLowerCase()}`).catch(() => {});
   return { status: 200, body: { deleted: true } };
 }
 
@@ -187,6 +187,6 @@ export async function saveProfile(store, body, { now = Date.now(), verify = veri
   };
   await store.set(profileKey(address), JSON.stringify(stored));
   // The identity cache holds the merged answer; it must be rebuilt with this in it.
-  await store.del(`id:${address.toLowerCase()}`).catch(() => {});
+  await store.del(`id2:${address.toLowerCase()}`).catch(() => {});
   return { status: 200, body: { profile: publicProfile(address, stored) } };
 }

@@ -2,6 +2,7 @@ import { createPublicClient, http } from "viem";
 import { mainnet } from "viem/chains";
 
 import { cleanTag, deskProfiles, tagOwner } from "./_profile.mjs";
+import { kolNames } from "./_kols.mjs";
 
 export const MAX_ADDRESSES = 50;
 export class NameLookupUnavailable extends Error {}
@@ -117,9 +118,10 @@ async function farcaster(addresses, fetchImpl, key) {
   return found;
 }
 
-export function describeIdentity(address, { desk = null, nad = null, fun = null, ens = null, sns = null, cast = null, perpl = null } = {}) {
+export function describeIdentity(address, { desk = null, kol = null, nad = null, fun = null, ens = null, sns = null, cast = null, perpl = null } = {}) {
   const sources = [
     desk && { source: "desk", name: desk.name ?? null, avatar: desk.avatar ?? null },
+    kol && { source: "kol", name: kol.name, avatar: kol.avatar ?? null, x: kol.x ?? null },
     nad && { source: "nad", name: nad.name, avatar: nad.avatar ?? null },
     fun && { source: "nadfun", name: fun.name, avatar: fun.avatar ?? null, bio: fun.bio ?? null },
     ens && { source: "ens", name: ens.name, avatar: ens.avatar ?? null, x: ens.x ?? null },
@@ -141,7 +143,8 @@ export function describeIdentity(address, { desk = null, nad = null, fun = null,
   };
 }
 
-const cacheKey = (address) => `id:${address}`;
+// Versioned: known traders were added on 25 Nov 2026, and day-old answers without them must not stand.
+const cacheKey = (address) => `id2:${address}`;
 
 export async function resolveIdentities(addresses, { fetchImpl = fetch, chain = null, store = null, ens = null, neynarKey = process.env.NEYNAR_API_KEY, fresh = false } = {}) {
   const wanted = [...new Set(addresses.map(identityKey).filter((value) => evmAddress(value) || solanaAddress(value)))];
@@ -164,7 +167,7 @@ export async function resolveIdentities(addresses, { fetchImpl = fetch, chain = 
 
   const evm = missing.filter(evmAddress);
   const solana = missing.filter(solanaAddress);
-  const [desks, nad, sns, casts, funs, enses, perpls] = await Promise.all([
+  const [desks, nad, sns, casts, funs, enses, perpls, kols] = await Promise.all([
     deskProfiles(store, missing),
     nadNames(evm, fetchImpl),
     snsPrimary(solana, fetchImpl),
@@ -175,11 +178,12 @@ export async function resolveIdentities(addresses, { fetchImpl = fetch, chain = 
       ? chain.accountByAddress(address).then((account) =>
         (account && account.accountId !== 0n ? account.accountId.toString() : null)).catch(() => null)
       : null))),
+    kolNames(store, solana, { fetchImpl }).catch(() => new Map()),
   ]);
 
   missing.forEach((address, index) => {
     const identity = describeIdentity(address, {
-      desk: desks.get(address), nad: nad.get(address), fun: funs[index], ens: enses[index], sns: sns.get(address), cast: casts.get(address), perpl: perpls[index],
+      desk: desks.get(address), kol: kols.get(address), nad: nad.get(address), fun: funs[index], ens: enses[index], sns: sns.get(address), cast: casts.get(address), perpl: perpls[index],
     });
     identities[address] = identity;
     if (store) store.set(cacheKey(address), JSON.stringify(identity), { ex: TTL_SECONDS }).catch(() => {});

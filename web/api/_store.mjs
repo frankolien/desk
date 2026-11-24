@@ -127,6 +127,13 @@ export function memoryStore() {
     },
     sismember: async (key, member) => (sets.get(key)?.has(member) ? 1 : 0),
     llen: async (key) => lists.get(key)?.length ?? 0,
+    async hset(key, ...pairs) {
+      const hash = hashes.get(key) ?? new Map();
+      for (let i = 0; i + 1 < pairs.length; i += 2) hash.set(pairs[i], pairs[i + 1]);
+      hashes.set(key, hash);
+      return pairs.length / 2;
+    },
+    hlen: async (key) => hashes.get(key)?.size ?? 0,
     async incr(key) {
       const next = Number(values.get(key) ?? 0) + 1;
       values.set(key, String(next));
