@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { cardOf, detail, detailOf, handleBoard, list, ranking } from "../api/_board.mjs";
+import { cardOf, detail, detailOf, handleBoard, list, ranking, settled } from "../api/_board.mjs";
 import { resolveSide } from "../api/_jupiter.mjs";
 
 // Three events as Jupiter sent them on 22 Nov 2026, with the rules cut short and most of the
@@ -92,6 +92,14 @@ test("a match's page has the result, then spreads and totals as rulers that star
   }
   assert.deepEqual(event.chart.map((c) => [c.label, c.color]), [["FC Barcelona", "#144e8c"], ["Draw", "#565a63"], ["Villarreal CF", "#cdbb47"]]);
   assert.ok(!JSON.stringify(event).includes("Goalscorer"), "player markets are not on the page");
+});
+
+test("an event with every side decided and no game on is left off the list", () => {
+  const card = (live, ...prices) => ({ live, options: prices.map((price) => ({ price })) });
+  assert.equal(settled(card(false, 0.999, 0.001)), true, "a finished match Jupiter hasn't paid out yet");
+  assert.equal(settled(card(false, 0.98, 0.02, 0.001)), true);
+  assert.equal(settled(card(false, 0.97, 0.03)), false, "three cents can still be bought");
+  assert.equal(settled(card(true, 0.999, 0.001)), false, "a live game keeps its place: its spreads and totals may still be open");
 });
 
 test("a list is one request, plus one for the scores of what is live", async () => {

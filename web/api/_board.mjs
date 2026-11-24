@@ -273,6 +273,10 @@ async function scoresFor(fetchImpl, eventIds) {
 /// One read per page, markets included. That answer is megabytes for a page of football, but
 /// it is one request: reading the events and then each one's markets is twenty, and the key
 /// that reads this board is the one that builds people's bets.
+/// Over in all but name: every side priced as decided and no game being played. Jupiter keeps
+/// such an event open until it is paid out, but there is nothing left on it to bet on.
+export const settled = (card) => !card.live && card.options.every((o) => o.price <= 0.02 || o.price >= 0.98);
+
 export async function list({ fetchImpl = fetch, category = "all", sport = null, league = null, kind = null, live = false, start = 0, now = Date.now() } = {}) {
   const chosen = CATEGORY.get(category) ?? CATEGORY.get("all");
   const sports = chosen.id === "sports";
@@ -302,7 +306,7 @@ export async function list({ fetchImpl = fetch, category = "all", sport = null, 
   }
   const scores = await scoresFor(fetchImpl, rows.filter((e) => e.isLive === true).map((e) => String(e.eventId)));
   const open = (event) => (Array.isArray(event.markets) ? event.markets : []).filter((m) => m?.status === "open");
-  const events = rows.map((event) => cardOf(event, open(event), scores.get(String(event.eventId)) ?? null, now)).filter((card) => card && card.options.length);
+  const events = rows.map((event) => cardOf(event, open(event), scores.get(String(event.eventId)) ?? null, now)).filter((card) => card && card.options.length && !settled(card));
   // The leagues a sport's list can be narrowed to: the ones on this read, most events first.
   const counts = new Map();
   if (sports) for (const card of events) if (card.league) counts.set(card.league, { id: card.league, name: card.leagueName ?? card.league.toUpperCase(), count: (counts.get(card.league)?.count ?? 0) + 1 });
