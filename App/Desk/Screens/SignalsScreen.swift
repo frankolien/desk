@@ -15,8 +15,9 @@ struct SignalsScreen: View {
         case feed = "Feed", traders = "Following", smart = "Smart Money", top = "Top traders", watchlist = "Watchlist", market = "Market"
         var id: String { rawValue }
         /// Watchlist lives on Home's Explore Markets; Signals is people and the market's mood.
-        /// Smart Money's buys are in the Feed, between everyone else's moves.
-        static var shown: [Section] { [.feed, .traders, .top, .market] }
+        /// Smart Money's buys are in the Feed, between everyone else's moves. Signals is people;
+        /// the market's readings left the picker (24 Nov 2026) and open with -signals-market.
+        static var shown: [Section] { [.feed, .traders, .top] }
     }
 
     @State private var section: Section = .feed
@@ -75,7 +76,7 @@ struct SignalsScreen: View {
 
                         switch section {
                         case .feed:
-                            PulseFeed(model: pulse, onOpenWallet: openWallet, onAct: act, onOpenNews: { openNews = $0 })
+                            PulseFeed(model: pulse, app: model, onOpenWallet: openWallet, onAct: act, onOpenNews: { openNews = $0 })
                                 .padding(.top, 18)
                                 .padding(.bottom, 130)
                                 .task { await pulse.run() }

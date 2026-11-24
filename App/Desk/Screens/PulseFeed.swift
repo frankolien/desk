@@ -28,6 +28,9 @@ struct PulsePost: Decodable, Identifiable, Equatable {
     let source: String?
     let url: String?
     let symbols: [String]?
+    /// A Desk trader's own trade, with what they said about it.
+    let shared: Bool?
+    let note: String?
 
     var date: Date { Date(timeIntervalSince1970: at) }
     var imageURL: URL? { image.flatMap(URL.init(string:)) }
@@ -114,9 +117,13 @@ final class PulseModel {
 /// Signals' Feed: the best traders' moves, one card each, newest first, with the news between.
 struct PulseFeed: View {
     let model: PulseModel
+    let app: AppModel
     let onOpenWallet: (String) -> Void
     let onAct: (PulsePost) -> Void
     let onOpenNews: (NewsItem) -> Void
+    @State private var replying: PulsePost?
+
+    private var posts: [PulsePost] { PulseSocial.shared.merged(model.posts) }
 
     var body: some View {
         LazyVStack(spacing: 14) {
@@ -131,11 +138,11 @@ struct PulseFeed: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 30)
             } else {
-                ForEach(model.posts) { post in
+                ForEach(posts) { post in
                     if let item = post.newsItem {
-                        PulseNewsCard(post: post) { onOpenNews(item) }
+                        PulseNewsCard(post: post, onComments: { replying = post }) { onOpenNews(item) }
                     } else {
-                        PulseCard(post: post, onOpenWallet: onOpenWallet, onAct: onAct)
+                        PulseCard(post: post, onOpenWallet: onOpenWallet, onAct: onAct, onComments: { replying = post })
                     }
                 }
                 Text("Real trades from the top traders on Jupiter's perps and prediction markets, and wallets rated as smart money. Past results don't predict future ones.")
@@ -145,6 +152,8 @@ struct PulseFeed: View {
                     .padding(.top, 6)
             }
         }
+        .task(id: posts.map(\.id)) { await PulseSocial.shared.load(posts.map(\.id)) }
+        .sheet(item: $replying) { post in PulseCommentsSheet(post: post, model: app) }
     }
 }
 
@@ -163,6 +172,7 @@ private struct PulseCard: View {
     let post: PulsePost
     let onOpenWallet: (String) -> Void
     let onAct: (PulsePost) -> Void
+    let onComments: () -> Void
 
     private var tint: Color {
         switch post.kind {
@@ -200,10 +210,17 @@ private struct PulseCard: View {
                     .frame(height: 28)
                     .background((pnl >= 0 ? DeskColor.rise.color : DeskColor.fall.color).opacity(0.14), in: Capsule())
             }
+            if let note = post.note, !note.isEmpty {
+                Text("“\(note)”")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightText.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let title = post.actionTitle {
                 Button { onAct(post) } label: { Text(title).lineLimit(1) }
                     .deskGlassAction(tint: tint, height: 44)
             }
+            PulseReactions(post: post, onComments: onComments)
         }
         .padding(16)
         .deskGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -214,10 +231,20 @@ private struct PulseCard: View {
             HStack(spacing: 10) {
                 TraderAvatar(address: owner, size: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(IdentityDirectory.shared.displayName(for: owner))
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(DeskColor.nightText.color)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(post.shared == true ? post.name ?? IdentityDirectory.shared.displayName(for: owner) : IdentityDirectory.shared.displayName(for: owner))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DeskColor.nightText.color)
+                            .lineLimit(1)
+                        if post.shared == true {
+                            Text("On Desk")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(DeskColor.action.color)
+                                .padding(.horizontal, 6)
+                                .frame(height: 17)
+                                .background(DeskColor.action.color.opacity(0.16), in: Capsule())
+                        }
+                    }
                     Text([post.record, PulseTime.ago(post.date)].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(DeskColor.nightMuted.color)
@@ -255,10 +282,11 @@ private struct PulseCard: View {
 
 private struct PulseNewsCard: View {
     let post: PulsePost
+    let onComments: () -> Void
     let onOpen: () -> Void
 
     var body: some View {
-        Button(action: onOpen) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 if let url = post.imageURL {
                     RemoteImage(url: url, fill: true) { Color.white.opacity(0.05) }
@@ -276,12 +304,18 @@ private struct PulseNewsCard: View {
                         .multilineTextAlignment(.leading)
                         .lineLimit(3)
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .deskGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+            PulseReactions(post: post, onComments: onComments)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
         }
-        .buttonStyle(.plain)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .deskGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }

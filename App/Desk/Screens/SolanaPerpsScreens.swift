@@ -376,6 +376,7 @@ struct SolanaPerpTicketSheet: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }
+            if done { ShareToFeedButton(kind: "open", model: app, market: symbol).padding(.top, 8) }
             Spacer()
             Button { dismiss() } label: { Text("Done") }
                 .deskGlassAction(tint: tint, height: 48)

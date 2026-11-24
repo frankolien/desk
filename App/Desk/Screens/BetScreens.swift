@@ -349,6 +349,8 @@ struct BetTicketSheet: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            ShareToFeedButton(kind: "bet", model: app, event: ticket.event)
+                .padding(.top, 8)
             Spacer()
             Button { dismiss() } label: { Text("Done") }
                 .deskGlassAction(tint: tint, height: 48)
