@@ -92,6 +92,37 @@ export function tokenPost(trade) {
   };
 }
 
+const QUOTES = new Set(["SOL", "WSOL", "USDC", "USDT", "USD1", "JUPUSD"]);
+
+/// Known traders' memecoin trades on Solana (Solana Tracker's /trades/kols), as posts. Several
+/// fills of one token on one side within ten minutes are one post.
+export function kolPosts(trades) {
+  const groups = new Map();
+  for (const t of Array.isArray(trades) ? trades : []) {
+    const side = t?.type === "sell" ? "sell" : t?.type === "buy" ? "buy" : null;
+    const token = side === "buy" ? t?.meta?.to : t?.meta?.from;
+    const at = Math.floor(Number(t?.time) / 1000);
+    if (!side || !t.wallet || !token?.address || !token.symbol || QUOTES.has(String(token.symbol).toUpperCase()) || !(t.volume > 0) || !at) continue;
+    const key = `${t.wallet}:${token.address}:${side}:${Math.floor(at / 600)}`;
+    const had = groups.get(key);
+    if (had) { had.amount += t.volume; had.at = Math.max(had.at, at); continue; }
+    groups.set(key, {
+      id: `kol:${t.tx}`, kind: side, owner: t.wallet, at, amount: t.volume,
+      symbol: String(token.symbol), name: token.name ?? token.symbol, image: /^https:\/\//.test(String(token.image ?? "")) ? token.image : null,
+      chainIndex: "501", chainName: "Solana", token: token.address, marketCap: null,
+      record: t.identity?.twitter ? `@${String(t.identity.twitter).replace(/^@+/, "")}` : null,
+    });
+  }
+  return [...groups.values()].map((p) => ({ ...p, amount: Math.round(p.amount) }));
+}
+
+async function kolTrades({ fetchImpl, key = process.env.SOLANA_TRACKER_API_KEY }) {
+  if (!key) return [];
+  const response = await fetchImpl("https://data.solanatracker.io/trades/kols?minVolume=1000&limit=200&showMeta=true", { headers: { "x-api-key": key, accept: "application/json" } });
+  if (!response.ok) throw new Error(`kol trades ${response.status}`);
+  return kolPosts((await response.json())?.trades);
+}
+
 export function newsPost(item) {
   if (!item?.title || !item.url) return null;
   return { id: `news:${item.url}`, kind: "news", at: Math.floor(Number(item.publishedAt) / 1000), title: item.title, source: item.source, url: item.url, image: item.image ?? null, symbols: item.symbols ?? [] };
@@ -125,12 +156,13 @@ async function heldSmartMoney(store) {
 }
 
 export async function pulse({ fetchImpl = fetch, store = null, now = Date.now() }) {
-  const [bettors, perpBoard, smart, items, shared] = await Promise.all([
+  const [bettors, perpBoard, smart, items, shared, kols] = await Promise.all([
     betLeaders({ fetchImpl }).then((b) => b.traders.slice(0, BETTORS)).catch(() => []),
     perpLeaders({ fetchImpl, now }).then((out) => (out.status === 200 ? out.body.traders.slice(0, PERP_TRADERS) : [])).catch(() => []),
     heldSmartMoney(store),
     store ? headlines({ store, fetchImpl, now }).catch(() => []) : [],
     sharedPosts(store).catch(() => []),
+    kolTrades({ fetchImpl }).catch((error) => { console.warn(`pulse: ${error.message}`); return []; }),
   ]);
   const [betRows, perpRows] = await Promise.all([
     each(bettors, 4, async (t) => betPosts(t.owner, (await ownerHistory({ fetchImpl, owner: t.owner, pages: 1, size: 40 }))?.events, { record: `${t.wins}/${t.bets} won` })),
@@ -139,7 +171,7 @@ export async function pulse({ fetchImpl = fetch, store = null, now = Date.now() 
   return {
     posts: compose({
       bets: betRows.flat().filter(Boolean), perps: perpRows.flat().filter(Boolean),
-      tokens: smart.map(tokenPost).filter(Boolean), news: (items ?? []).slice(0, 12).map(newsPost).filter(Boolean), shared, now,
+      tokens: [...kols, ...smart.map(tokenPost).filter(Boolean)], news: (items ?? []).slice(0, 12).map(newsPost).filter(Boolean), shared, now,
     }),
   };
 }

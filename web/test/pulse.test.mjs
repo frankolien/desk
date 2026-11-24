@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { betPosts, compose, newsPost, perpPosts, tokenPost } from "../api/_pulse.mjs";
+import { betPosts, compose, kolPosts, newsPost, perpPosts, tokenPost } from "../api/_pulse.mjs";
 
 const fill = (at, cost, side = "Under", buy = true, extra = {}) => ({
   eventType: "order_filled", isBuy: buy, timestamp: at, eventId: "POLY-77", totalCostUsd: String(cost * 1e6), avgFillPriceUsd: "540000",
@@ -55,4 +55,12 @@ test("the feed is the last three days, newest first, at most four posts a wallet
   const news = { id: "n", kind: "news", at: at(0.5) };
   const posts = compose({ bets: [...bets, old], news: [news], now });
   assert.deepEqual(posts.map((p) => p.id), ["n", "b0", "b1", "b2", "b3"]);
+});
+
+test("a known trader's memecoin fills are one post, named by the token they bought or sold", () => {
+  const token = { address: "Mint111111111111111111111111111111111111111", symbol: "BONKX", name: "Bonk X", image: "https://img.example/b.png" };
+  const sol = { address: "So11111111111111111111111111111111111111112", symbol: "SOL" };
+  const fill = (tx, type, volume, time) => ({ tx, type, volume, time, wallet: "KolWallet1", meta: type === "buy" ? { from: sol, to: token } : { from: token, to: sol }, identity: { name: "Nach", twitter: "@NachSOL" } });
+  const posts = kolPosts([fill("a", "buy", 1000, 1_000_000), fill("b", "buy", 517.8, 1_060_000), fill("c", "sell", 2000, 2_000_000), { tx: "d", type: "buy", volume: 5, time: 1, wallet: "x", meta: { from: token, to: sol } }]);
+  assert.deepEqual(posts.map((p) => [p.kind, p.amount, p.symbol, p.chainIndex, p.record]), [["buy", 1518, "BONKX", "501", "@NachSOL"], ["sell", 2000, "BONKX", "501", "@NachSOL"]]);
 });
