@@ -25,6 +25,10 @@ struct SignalsScreen: View {
     @State private var openEvent: BoardEvent?
     @State private var openNews: NewsItem?
     @State private var perpTicket: PerpTicket?
+    @State private var peekTrader: PeekTrader?
+    @State private var peekBet: PulsePost?
+    /// A trader shown in half a screen first; `perpl` when their full profile is Perpl's.
+    private struct PeekTrader: Identifiable { let address: String; var perpl: TraderSnapshot? = nil; var id: String { address } }
     private struct PerpTicket: Identifiable { let symbol: String; let long: Bool; var id: String { symbol + (long ? "L" : "S") } }
     @State private var showsMarket = false
     @State private var directory = TraderDirectory()
@@ -76,14 +80,14 @@ struct SignalsScreen: View {
 
                         switch section {
                         case .feed:
-                            PulseFeed(model: pulse, app: model, onOpenWallet: openWallet, onAct: act, onOpenNews: { openNews = $0 })
+                            PulseFeed(model: pulse, app: model, onOpenWallet: { peekTrader = PeekTrader(address: $0) }, onAct: act, onOpenNews: { openNews = $0 })
                                 .padding(.top, 18)
                                 .padding(.bottom, 130)
                                 .task { await pulse.run() }
                         case .traders:
                             TradersFeed(content: .following, directory: directory, copier: copier, onOpenCopying: { showsCopying = true },
-                                        onSelect: { selectedTrader = $0 },
-                                        onOpenTracked: { selectedTrackedWallet = $0 },
+                                        onSelect: { peekTrader = PeekTrader(address: $0.address, perpl: $0) },
+                                        onOpenTracked: { peekTrader = PeekTrader(address: $0.address) },
                                         onEditTracked: { trackedEditing = $0 }, onAdd: { showsTrackNew = true })
                                 .padding(.top, 20)
                             FollowingFeed(model: followingFeed,
@@ -104,13 +108,10 @@ struct SignalsScreen: View {
                             .task { await smartFeed.run() }
                         case .top:
                             TradersFeed(content: .top, directory: directory, copier: copier, onOpenCopying: { showsCopying = true },
-                                        onSelect: { selectedTrader = $0 },
-                                        onOpenTracked: { selectedTrackedWallet = $0 },
+                                        onSelect: { peekTrader = PeekTrader(address: $0.address, perpl: $0) },
+                                        onOpenTracked: { peekTrader = PeekTrader(address: $0.address) },
                                         onEditTracked: { trackedEditing = $0 }, onAdd: { showsTrackNew = true },
-                                        onOpenWallet: { address in
-                                            selectedTrackedWallet = TrackedWallets.shared.wallet(for: address)
-                                                ?? TrackedWallet(address: address, name: "", minUsd: 250, firstBuysOnly: false)
-                                        })
+                                        onOpenWallet: { peekTrader = PeekTrader(address: $0) })
                                 .padding(.top, 26)
                                 .padding(.bottom, 130)
                         case .watchlist:
@@ -236,6 +237,14 @@ struct SignalsScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .sheet(item: $perpTicket) { ticket in SolanaPerpTicketSheet(app: model, symbol: ticket.symbol, long: ticket.long) }
+            .sheet(item: $peekTrader) { peek in
+                TraderPeekSheet(address: peek.address, posts: pulse.posts.filter { $0.owner == peek.address }) {
+                    if let perpl = peek.perpl { selectedTrader = perpl } else { openWallet(peek.address) }
+                }
+            }
+            .sheet(item: $peekBet) { post in
+                BetPeekSheet(post: post, app: model) { event in openEvent = event }
+            }
             .navigationDestination(isPresented: $showsCopying) {
                 CopyActivityScreen(model: model, copier: copier, directory: directory)
                     .toolbar(.hidden, for: .tabBar)
@@ -263,6 +272,13 @@ struct SignalsScreen: View {
         }
         #if DEBUG
         .task { if ProcessInfo.processInfo.arguments.contains("-copy-activity") { showsCopying = true } }
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard arguments.contains("-pulse-peek-trader") || arguments.contains("-pulse-peek-bet") else { return }
+            for _ in 0..<30 where pulse.posts.isEmpty { try? await Task.sleep(for: .seconds(1)) }
+            if arguments.contains("-pulse-peek-trader"), section == .feed, let owner = pulse.posts.first(where: { $0.owner != nil && $0.isBet })?.owner { peekTrader = PeekTrader(address: owner) }
+            if arguments.contains("-pulse-peek-bet"), let post = pulse.posts.first(where: { $0.kind == "bet" && $0.event != nil }) { peekBet = post }
+        }
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-crowd-demo") else { return }
             section = .market
@@ -397,8 +413,8 @@ struct SignalsScreen: View {
             perpTicket = PerpTicket(symbol: symbol, long: post.kind == "close" ? true : post.side != "short")
         } else if post.isToken, let chain = post.chainIndex, let token = post.token {
             openToken = .init(chainIndex: chain, contract: token, symbol: post.symbol ?? "")
-        } else if post.isBet, let id = post.event {
-            Task { if let event = try? await BoardAPI.event(id: id) { openEvent = event } }
+        } else if post.isBet, post.event != nil {
+            peekBet = post
         }
     }
 
