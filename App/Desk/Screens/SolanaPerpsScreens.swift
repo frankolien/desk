@@ -15,8 +15,10 @@ struct SolanaPerpTicketSheet: View {
     @State private var phase: Phase = .idle
     @State private var showsFunds = false
     @State private var protects = false
-    @State private var cover: Double = 5
     @State private var protection: SolanaPerpProtection?
+    /// Why this trade can't be covered, in the server's words.
+    @State private var coverProblem: String?
+    @State private var span: String?
     @Environment(\.dismiss) private var dismiss
 
     enum Phase: Equatable {
@@ -27,7 +29,6 @@ struct SolanaPerpTicketSheet: View {
     }
 
     static let choices: [Double] = [2, 5, 10, 20, 50]
-    static let covers: [Double] = [5, 10, 25]
     /// Jupiter's open fee is 0.06% of the size, and the price impact about 0.01% at these sizes.
     static let feeRate = 0.0007
 
@@ -51,8 +52,14 @@ struct SolanaPerpTicketSheet: View {
         let crossing = max(0, inWallet - 0.05) / 1.012
         return max(0, ((onHand + crossing) * 100).rounded(.down) / 100)
     }
-    /// Protection on, and worth buying at the moment.
-    private var protecting: Bool { protects && protection?.worth == true }
+    /// The cover on offer for the span picked, or the one the server put first.
+    private var offer: SolanaPerpProtection? {
+        guard let protection else { return nil }
+        return protection.spans?.first { $0.span == span } ?? protection
+    }
+    /// Cover on, and worth buying at the moment.
+    private var protecting: Bool { protects && offer?.worth == true && stake > 0 }
+    private var cover: Double { offer?.cost(covering: stake) ?? 0 }
     private var protectionCost: Double { protecting ? cover : 0 }
     private var short: Double { max(0, stake + protectionCost + predictions.setUp - account.usdc) }
     private var affordable: Bool { short <= 0 || inWallet >= short * 1.005 + 0.02 }
@@ -81,12 +88,14 @@ struct SolanaPerpTicketSheet: View {
             await predictions.refresh()
             await app.refreshBalances()
         }
-        .task(id: long) { await followProtection() }
+        .task(id: CoverKey(long: long, leverage: leverage)) { await followProtection() }
         #if DEBUG
         .onAppear {
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "-updown-amount"), index + 1 < arguments.count { amount = arguments[index + 1] }
             if arguments.contains("-perp-protect") { protects = true }
+            if let index = arguments.firstIndex(of: "-perp-leverage"), index + 1 < arguments.count, let asked = Double(arguments[index + 1]) { leverage = asked }
+            if let index = arguments.firstIndex(of: "-perp-span"), index + 1 < arguments.count { span = arguments[index + 1] }
         }
         #endif
         .sheet(isPresented: $showsFunds, onDismiss: { Task { await app.refreshBalances() } }) {
@@ -221,19 +230,20 @@ struct SolanaPerpTicketSheet: View {
         .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    /// Protect: the other side of the coin's 15-minute Up or Down window, bought with the trade.
+    /// Cover: the market that pays if the coin touches the trade's liquidation price, bought
+    /// with the trade.
     @ViewBuilder private var protectRow: some View {
         HStack(spacing: 10) {
-            Label("Protect", systemImage: "shield.lefthalf.filled")
+            Label("Cover", systemImage: "shield.lefthalf.filled")
                 .font(.system(size: 15, weight: .medium, design: .rounded))
-            if protecting {
+            if protects, let offer, let spans = protection?.spans, spans.count > 1 {
                 Menu {
-                    Picker("Protection", selection: $cover.animation(.snappy(duration: 0.18))) {
-                        ForEach(Self.covers, id: \.self) { Text("$\(Int($0))").tag($0) }
+                    Picker("Covered for", selection: Binding(get: { offer.span ?? "" }, set: { picked in withAnimation(.snappy(duration: 0.18)) { span = picked } })) {
+                        ForEach(spans, id: \.end) { Text($0.spanTitle).tag($0.span ?? "") }
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        Text("$\(Int(cover))").monospacedDigit()
+                        Text(offer.spanTitle)
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
                     }
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -247,13 +257,13 @@ struct SolanaPerpTicketSheet: View {
                 .transition(.opacity)
             }
             Spacer(minLength: 4)
-            Toggle("Protect", isOn: $protects.animation(.snappy(duration: 0.2)))
+            Toggle("Cover", isOn: $protects.animation(.snappy(duration: 0.2)))
                 .labelsHidden()
                 .tint(tint)
-                .disabled(isBusy || protection?.worth != true)
+                .disabled(isBusy || (offer == nil && coverProblem == nil))
         }
-        if protects || protection?.worth == false {
-            Text(protectionTerms)
+        if protects {
+            Text(coverTerms)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,27 +273,33 @@ struct SolanaPerpTicketSheet: View {
         }
     }
 
-    /// What protection pays and when, in one honest sentence.
-    private var protectionTerms: String {
-        guard let protection else { return "Checking the next 15 minutes…" }
-        let end = protection.endDate.formatted(date: .omitted, time: .shortened)
-        guard protection.worth else {
-            return "Not worth buying right now: \(symbol) has already moved this window. Try again after \(end)."
+    /// What the cover costs, what it pays and when, in plain sentences.
+    private var coverTerms: String {
+        guard let offer, let level = offer.level else { return coverProblem ?? "Checking what cover is listed…" }
+        let at = SolanaPerpFormat.price(level)
+        guard offer.worth else {
+            return "\(symbol) is close to \(at), so cover to \(offer.endText) costs more than half of what it pays. Lower leverage is cheaper to cover."
         }
-        let pays = String(format: "Pays $%.2f", cover * protection.pays)
-        let spent = "If not, the $\(Int(cover)) is spent, like insurance."
-        if protection.hasStarted, let beat = protection.priceToBeat {
-            return "\(pays) if \(symbol) ends \(end) \(long ? "below" : "above") \(SolanaPerpFormat.price(beat)). \(spent)"
+        guard stake > 0 else {
+            return "Pays if \(symbol) touches \(at) by \(offer.endText), just before this trade is liquidated. Enter an amount to see the cost."
         }
-        let span = (protection.startDate..<protection.endDate).formatted(.interval.hour().minute())
-        return "\(pays) if \(symbol) \(long ? "falls" : "rises") in the \(span) window. \(spent)"
+        let paid = String(format: "$%.2f", cover), back = String(format: "$%.2f", cover * offer.pays)
+        return "Costs \(paid). Pays \(back) if \(symbol) touches \(at) by \(offer.endText), just before this trade is liquidated. If it never gets there, the \(paid) is spent."
     }
 
-    /// The window's price every 15 seconds while the sheet is open, and the next one when it ends.
+    private struct CoverKey: Hashable { let long: Bool; let leverage: Double }
+
+    /// The cover's price every 15 seconds while the sheet is open, for the side and leverage shown.
     private func followProtection() async {
         protection = nil
+        coverProblem = nil
         while !Task.isCancelled {
-            if let fresh = try? await SolanaPerpsAPI.protection(market: symbol, long: long) { withAnimation(.snappy) { protection = fresh } }
+            do {
+                let fresh = try await SolanaPerpsAPI.protection(market: symbol, long: long, leverage: leverage)
+                withAnimation(.snappy) { protection = fresh; coverProblem = nil }
+            } catch let refusal as BetsAPI.Failure where refusal.reason == "leverage" || refusal.reason == "unlisted" {
+                withAnimation(.snappy) { protection = nil; coverProblem = refusal.sentence }
+            } catch {}
             try? await Task.sleep(for: .seconds(15))
         }
     }
@@ -323,7 +339,7 @@ struct SolanaPerpTicketSheet: View {
             } else if !affordable {
                 primary("Add funds") { showsFunds = true }
             } else {
-                HoldToConfirm(title: "Hold to \(long ? "long" : "short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + protect" : "")",
+                HoldToConfirm(title: "Hold to \(long ? "long" : "short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + cover" : "")",
                               tint: long ? DeskColor.rise : DeskColor.fall, duration: .milliseconds(600)) { open() }
             }
         }
@@ -353,7 +369,7 @@ struct SolanaPerpTicketSheet: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if let protected = result.protected {
-                Label(protected ? protectedSentence : "The protection didn't go through. The trade is open without it.",
+                Label(protected ? protectedSentence : "The cover didn't go through. The trade is open without it.",
                       systemImage: protected ? "shield.lefthalf.filled" : "exclamationmark.shield")
                     .font(.footnote.weight(.semibold).monospacedDigit())
                     .foregroundStyle(protected ? tint : DeskColor.fall.color)
@@ -368,14 +384,13 @@ struct SolanaPerpTicketSheet: View {
     }
 
     private var protectedSentence: String {
-        guard let protection else { return "Protected" }
-        return String(format: "Protected until %@: pays $%.2f if %@ goes the other way", protection.endDate.formatted(date: .omitted, time: .shortened),
-                      cover * protection.pays, symbol)
+        guard let offer, let level = offer.level else { return "Covered" }
+        return String(format: "Covered to %@: pays $%.2f if %@ touches %@", offer.endText, cover * offer.pays, symbol, SolanaPerpFormat.price(level))
     }
 
     private func open() {
         let usd = stake, side = long, lev = leverage
-        let covering = protecting ? protection : nil, amount = cover
+        let covering = protecting ? offer : nil, amount = cover
         phase = .working(app.isTradingSessionOpen ? "Working…" : "Confirm with Face ID")
         Task {
             do {

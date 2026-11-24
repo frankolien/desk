@@ -336,7 +336,13 @@ struct SolanaPerpDetailScreen: View {
                 figure("Entry", position.entry.map(SolanaPerpFormat.price) ?? "—")
                 figure("Liquidation", position.liquidation.map(SolanaPerpFormat.price) ?? "—", tint: DeskColor.fall.color)
                 if let cover {
-                    figure("Protected until", cover.end.formatted(date: .omitted, time: .shortened), tint: DeskColor.rise.color)
+                    if let level = cover.level {
+                        figure("Covered at", SolanaPerpFormat.price(level), tint: DeskColor.rise.color)
+                        figure("Cover pays", String(format: "$%.2f · until %@", cover.payout, cover.end.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))),
+                               tint: DeskColor.rise.color)
+                    } else {
+                        figure("Protected until", cover.end.formatted(date: .omitted, time: .shortened), tint: DeskColor.rise.color)
+                    }
                 }
             }
             Button { close(position) } label: {

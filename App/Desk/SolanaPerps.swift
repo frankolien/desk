@@ -73,8 +73,9 @@ struct SolanaPerpTrade: Decodable {
     let quote: Quote
 }
 
-/// What protecting a trade would buy: the side of the coin's 15-minute Up or Down window that
-/// wins if the trade goes wrong, and what each dollar staked on it pays (fees in).
+/// What covering a trade would buy: the prediction market that pays if the coin touches a
+/// price just inside the trade's liquidation price before `end`, and what each dollar spent on
+/// it pays (fees in). `spans` holds the same for each span it is listed for (day, week, month).
 struct SolanaPerpProtection: Decodable, Equatable {
     let event: String
     let market: String
@@ -87,10 +88,27 @@ struct SolanaPerpProtection: Decodable, Equatable {
     let pays: Double
     let minimum: Double
     let worth: Bool
+    let span: String?
+    let level: Double?
+    let spans: [SolanaPerpProtection]?
 
     var startDate: Date { Date(timeIntervalSince1970: start) }
     var endDate: Date { Date(timeIntervalSince1970: end) }
     var hasStarted: Bool { startDate <= .now }
+    var spanTitle: String { span == "day" ? "Today" : span == "month" ? "This month" : "This week" }
+    /// "Mon 30 Nov": the day the cover stops, in the phone's own time; today's says the hour.
+    var endText: String {
+        Calendar.current.isDateInToday(endDate) || Calendar.current.isDateInTomorrow(endDate)
+            ? endDate.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            : endDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+    }
+
+    /// What covering `stake` dollars costs: enough to pay the stake back, and at least the
+    /// smallest order the market takes.
+    func cost(covering stake: Double) -> Double {
+        guard pays > 0 else { return minimum }
+        return max(minimum, (stake / pays * 100).rounded(.up) / 100)
+    }
 }
 
 /// Protection bought with a trade, kept on the phone to show it beside the position and to
@@ -103,6 +121,8 @@ struct SolanaPerpCover: Codable, Equatable {
     let end: Date
     /// The bet's position, once Jupiter named it.
     let bet: String?
+    /// The price the coin must touch for the cover to pay.
+    var level: Double? = nil
 }
 
 enum SolanaPerpsAPI {
@@ -148,8 +168,9 @@ enum SolanaPerpsAPI {
         try await call("perp-market", query: [.init(name: "market", value: market)])
     }
 
-    static func protection(market: String, long: Bool) async throws -> SolanaPerpProtection {
-        try await call("perp-protect", query: [.init(name: "market", value: market), .init(name: "side", value: long ? "long" : "short")])
+    static func protection(market: String, long: Bool, leverage: Double) async throws -> SolanaPerpProtection {
+        try await call("perp-protect", query: [.init(name: "market", value: market), .init(name: "side", value: long ? "long" : "short"),
+                                               .init(name: "leverage", value: String(leverage))])
     }
 
     static func close(owner: String, position: String) async throws -> SolanaPerpTrade {
@@ -324,8 +345,8 @@ final class SolanaPerpsAccount {
                 SolanaPerpPosition(id: "demo", market: "SOL", side: "long", size: 50, collateral: 10, leverage: 5, entry: sol * 0.985, mark: sol,
                                    liquidation: sol * 0.985 * 0.805, pnl: 0.71, pnlPercent: 7.1, value: 10.71),
             ])
-            let end = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / 900).rounded(.up) * 900)
-            covers = ["SOL-long": SolanaPerpCover(market: "SOL", long: true, stake: 5, payout: 9.6, end: end, bet: nil)]
+            covers = ["SOL-long": SolanaPerpCover(market: "SOL", long: true, stake: 5, payout: 10.4, end: .now.addingTimeInterval(4 * 86_400), bet: nil,
+                                                  level: (sol * 0.985 * 0.82 / 5).rounded(.up) * 5)]
             return
         }
         #endif
@@ -349,8 +370,8 @@ final class SolanaPerpsAccount {
 
     /// Opens a position under one Face ID: tops the Solana side up from the wallet if it's
     /// short of USDC, sets it up for fees the first time, then signs the trade Jupiter built.
-    /// With `protection`, `cover` dollars also go on the Up or Down window that pays if the coin
-    /// turns against the trade, in the same Face ID, after the trade itself is sent.
+    /// With `protection`, `cover` dollars also buy the market that pays if the coin touches the
+    /// trade's liquidation price, in the same Face ID, after the trade itself is sent.
     /// Returns once Jupiter's keeper has opened it (or after about 45 seconds, still pending).
     func open(market: String, long: Bool, usd: Double, leverage: Double, protection: SolanaPerpProtection? = nil, cover: Double = 0,
               model: AppModel, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Opened {
@@ -379,14 +400,15 @@ final class SolanaPerpsAccount {
             try await SolanaPerpsAPI.send(signed, action: trade.action)
             guard protecting, let protection else { return nil }
             // The trade is out; protection failing now must not read as the trade failing.
-            await progress("Protecting it…")
+            await progress("Covering it…")
             do {
                 let order = try await BetsAPI.order(owner: owner, event: protection.event, market: protection.market, side: protection.side, usd: cover,
-                                                    purpose: "protect")
+                                                    price: protection.price, purpose: "protect")
                 let bet = try PredictionsAccount.read(order.transaction).signed(by: solana, allowing: SolanaPrograms.prediction)
                 try await BetsAPI.send(bet)
-                await self.remember(SolanaPerpCover(market: market, long: long, stake: cover, payout: cover * protection.pays,
-                                                    end: protection.endDate, bet: order.order.position), owner: owner)
+                // A share pays a dollar, so what was bought is what it pays.
+                await self.remember(SolanaPerpCover(market: market, long: long, stake: cover, payout: order.order.shares ?? cover * protection.pays,
+                                                    end: protection.endDate, bet: order.order.position, level: protection.level), owner: owner)
                 return true
             } catch {
                 return false
@@ -424,7 +446,7 @@ final class SolanaPerpsAccount {
             await progress("Closing…")
             try await SolanaPerpsAPI.send(signed, action: trade.action)
             if let running {
-                await progress("Selling its protection…")
+                await progress("Selling its cover…")
                 if let sale = try? await BetsAPI.sell(owner: solana.address, position: running.id),
                    let sold = try? PredictionsAccount.read(sale.transaction).signed(by: solana, allowing: SolanaPrograms.prediction) {
                     try? await BetsAPI.send(sold)
