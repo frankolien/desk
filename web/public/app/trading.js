@@ -58,12 +58,16 @@ async function withKey(run) {
   try { return await run(key, current); } finally { key.seed.fill(0); }
 }
 
-export function openPerp({ symbol, side, usd, leverage, progress = () => {} }) {
+/// Opens a position. With `cover` (the offer from view=perp-protect and what to spend on it),
+/// the market that pays if the coin touches the trade's liquidation price is bought right
+/// after, under the same unlock. The trade is already out by then, so cover that fails is
+/// reported as `covered: false` and never as the trade failing.
+export function openPerp({ symbol, side, usd, leverage, cover = null, progress = () => {} }) {
   return withKey(async (key, current) => {
     const who = key.address;
     const account = await read("bets", who);
     // Short of SOL as well, the fee swap comes out of the dollars moved across.
-    const needs = usd + (account.balance.fuelled ? 0 : FEES_USD);
+    const needs = usd + (cover ? cover.usd : 0) + (account.balance.fuelled ? 0 : FEES_USD);
     const short = needs - (await read("perps", who)).usdc;
     if (short > 0.005) {
       await topUpSolana({ current, owner: who, short, progress, arrived: async () => ((await peek("perps", who))?.usdc ?? 0) >= needs - 0.005 });
@@ -72,7 +76,15 @@ export function openPerp({ symbol, side, usd, leverage, progress = () => {} }) {
     progress("Opening your trade…");
     const trade = await postJSON("/api/market-snapshot?view=perp-open", { owner: who, market: symbol, side, usd, leverage });
     await postJSON("/api/market-snapshot?view=perp-send", { transaction: signSolana(trade.transaction, key, PERPS), action: trade.action });
-    return trade;
+    if (!cover) return trade;
+    progress("Covering it…");
+    try {
+      const order = await postJSON("/api/market-snapshot?view=bet-order", { owner: who, event: cover.event, market: cover.market, side: cover.side, usd: cover.usd, price: cover.price, purpose: "protect" });
+      await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+      return { ...trade, covered: true, cover: order };
+    } catch {
+      return { ...trade, covered: false };
+    }
   });
 }
 

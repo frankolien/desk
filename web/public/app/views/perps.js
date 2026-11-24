@@ -8,6 +8,7 @@ import { isUnlocked } from "../session.js";
 import { Refused, openPerp } from "../trading.js";
 
 const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
+const SPANS = { day: "Today", week: "This week", month: "This month" };
 const BARS = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400], ["1d", 86400]];
 const LEVERAGES = [2, 5, 10, 20, 50];
 const QUICK = [10, 25, 50, 100];
@@ -36,9 +37,12 @@ export default async function mount(el, params) {
   let savedBar = "15m";
   try { savedBar = localStorage.getItem(BAR_KEY) ?? "15m"; } catch {}
   const state = {
-    side: query.side === "short" ? "short" : "long", leverage: 5, bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
+    side: query.side === "short" ? "short" : "long", leverage: LEVERAGES.includes(Number(query.leverage)) ? Number(query.leverage) : 5, bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
     positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
+    // Liquidation cover: whether it is on, what the server offers for this side and leverage
+    // (or why it can't), and the span picked.
+    covers: query.cover != null, offer: null, coverProblem: "", span: null, offerFor: "",
   };
   try { state.faces = localStorage.getItem(FACES_KEY) !== "off"; } catch {}
   const owner = () => connectedWallet()?.solana ?? null;
@@ -99,6 +103,13 @@ export default async function mount(el, params) {
           <div><span>Fee</span><b data-fee>—</b></div>
         </div>
         <div class="tix-say" data-say></div>
+        <div class="tix-cover">
+          <span>Cover</span>
+          <select data-span aria-label="How long the cover lasts" hidden></select>
+          <span class="gap"></span>
+          <button class="tix-switch" type="button" role="switch" aria-checked="false" aria-label="Cover this trade" data-cover></button>
+        </div>
+        <div class="tix-say" data-cover-say hidden></div>
         <button class="tix-go" type="button" data-open></button>
         <div class="tix-progress" data-progress></div>
         <div class="tix-problem" data-problem></div>
@@ -148,21 +159,43 @@ export default async function mount(el, params) {
     const say = liq && usd > 0 ? `You put in <b>$${usd}</b>. If ${symbol} ${long ? "falls" : "rises"} to <b>${price(liq)}</b>, the trade closes and that <b>$${usd}</b> is lost.` : "";
     if (q("[data-say]").innerHTML !== say) q("[data-say]").innerHTML = say;
 
+    // Cover: the market that pays if the coin touches this trade's liquidation price.
+    const offer = coverOffer(), covering = state.covers && offer?.worth === true && usd > 0;
+    const cost = offer ? coverCost(offer, usd) : 0;
+    q("[data-cover]").setAttribute("aria-checked", String(state.covers));
+    const spans = state.covers ? state.offer?.spans ?? [] : [];
+    const picker = q("[data-span]");
+    picker.hidden = spans.length < 2;
+    const options = spans.map((s) => `<option value="${s.span}">${SPANS[s.span] ?? s.span}</option>`).join("");
+    if (picker.dataset.for !== options) { picker.innerHTML = options; picker.dataset.for = options; }
+    if (offer) picker.value = offer.span;
+    const coverSay = q("[data-cover-say]");
+    coverSay.hidden = !state.covers;
+    let terms = state.coverProblem || "Checking what cover is listed…";
+    if (offer) {
+      const at = `<b>${price(offer.level)}</b>`, by = coverEnd(offer);
+      if (!offer.worth) terms = `${symbol} is close to ${at}, so cover to ${by} costs more than half of what it pays. Lower leverage is cheaper to cover.`;
+      else if (!(usd > 0)) terms = `Pays if ${symbol} touches ${at} by ${by}, just before this trade is liquidated.`;
+      else terms = `Costs <b>${fmtUsd(cost)}</b>. Pays <b>${fmtUsd(cost * offer.pays)}</b> if ${symbol} touches ${at} by ${by}, just before this trade is liquidated. If it never gets there, the ${fmtUsd(cost)} is spent.`;
+    }
+    if (state.covers && coverSay.innerHTML !== terms) coverSay.innerHTML = terms;
+
     const wallet = connectedWallet();
     const have = balances().spendable;
     const balance = wallet && have != null ? `Balance <b>${fmtUsd(have)}</b>` : "";
     if (q("[data-balance]").innerHTML !== balance) q("[data-balance]").innerHTML = balance;
     const minimum = perpLimits().minimum;
-    const short = wallet?.via === "passkey" && have != null && usd > have + 0.005;
+    const total = usd + (covering ? cost : 0);
+    const short = wallet?.via === "passkey" && have != null && total > have + 0.005;
     const button = q("[data-open]");
     let label, tone = state.side === "long" ? "rise" : "fall", disabled = state.working;
     if (state.working) label = "Working…";
     else if (usd < minimum) { label = `The smallest trade is $${minimum}`; tone = ""; disabled = true; }
     else if (!wallet) label = `Sign in to ${state.side} ${symbol}`;
     else if (wallet.via !== "passkey") { label = "Sign in with your passkey to trade"; tone = "plain"; }
-    else if (short) { label = `Not enough balance · ${fmtUsd(usd - have)} short`; tone = ""; disabled = true; }
+    else if (short) { label = `Not enough balance · ${fmtUsd(total - have)} short`; tone = ""; disabled = true; }
     else if (!isUnlocked()) label = `Unlock to ${state.side} ${symbol}`;
-    else label = `${long ? "Long" : "Short"} ${symbol} ${state.leverage}× · $${usd}`;
+    else label = `${long ? "Long" : "Short"} ${symbol} ${state.leverage}× · $${usd}${covering ? " + cover" : ""}`;
     button.className = `tix-go ${tone}`;
     button.disabled = disabled;
     if (button.textContent !== label) button.textContent = label;
@@ -388,6 +421,28 @@ export default async function mount(el, params) {
     if (state.tab === "trades") paintTable();
   }
 
+  /// The cover on offer for the span picked, or the one the server put first.
+  const coverOffer = () => (state.offer ? state.offer.spans?.find((s) => s.span === state.span) ?? state.offer : null);
+  /// Enough shares to pay the stake back, and at least the smallest order the market takes.
+  const coverCost = (offer, usd) => Math.max(offer.minimum, Math.ceil(usd / offer.pays * 100) / 100);
+  const coverEnd = (offer) => new Date(offer.end * 1000).toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
+
+  /// What cover is listed for the side and leverage on the ticket, read again every 15 seconds
+  /// while it is on. A leverage nothing fits is the server's sentence, shown as it is.
+  async function loadCover() {
+    if (!state.covers) return;
+    const key = `${state.side}:${state.leverage}`;
+    if (state.offerFor !== key) { state.offer = null; state.coverProblem = ""; state.offerFor = key; paintTicket(); }
+    try {
+      const response = await fetch(`/api/market-snapshot?view=perp-protect&market=${symbol}&side=${state.side}&leverage=${state.leverage}`, { cache: "no-store" });
+      const body = await response.json();
+      if (state.offerFor !== key) return;
+      if (response.ok) { state.offer = body; state.coverProblem = ""; }
+      else if (body.reason === "leverage" || body.reason === "unlisted") { state.offer = null; state.coverProblem = body.error; }
+    } catch {}
+    if (!state.working) paintTicket();
+  }
+
   /// Opens a position as the phone does; trading.js moves the AUSD across first if it has to
   /// and signs only a trade that calls the perps program and nothing else.
   async function open() {
@@ -398,8 +453,13 @@ export default async function mount(el, params) {
     state.working = true; state.problem = ""; state.progress = "";
     paintTicket();
     try {
-      const trade = await openPerp({ symbol, side, usd, leverage, progress: (text) => { state.progress = text; paintTicket(); } });
-      toast({ title: `${side === "long" ? "Long" : "Short"} ${symbol} ${leverage}×`, sub: `$${usd} in · entry ≈ ${price(trade.quote?.entry ?? now())}`, amount: fmtUsd(usd * leverage) });
+      const offer = coverOffer();
+      const cover = state.covers && offer?.worth && state.offerFor === `${side}:${leverage}`
+        ? { event: offer.event, market: offer.market, side: offer.side, price: offer.price, usd: coverCost(offer, usd) } : null;
+      const trade = await openPerp({ symbol, side, usd, leverage, cover, progress: (text) => { state.progress = text; paintTicket(); } });
+      const covered = trade.covered ? ` · covered at ${price(offer.level)}, pays ${fmtUsd(trade.cover?.order?.shares > 0 ? trade.cover.order.shares : cover.usd * offer.pays)}` : "";
+      toast({ title: `${side === "long" ? "Long" : "Short"} ${symbol} ${leverage}×`, sub: `$${usd} in · entry ≈ ${price(trade.quote?.entry ?? now())}${covered}`, amount: fmtUsd(usd * leverage) });
+      if (trade.covered === false) state.problem = "The cover didn't go through. The trade is open without it.";
       setTimeout(() => { loadOverview(); loadTrades(); refreshBalances(); document.dispatchEvent(new CustomEvent("positions")); }, 4_000);
     } catch (error) {
       state.problem = error instanceof Refused ? error.message : "That didn't go through. Nothing was spent.";
@@ -411,9 +471,10 @@ export default async function mount(el, params) {
 
   el.addEventListener("click", (event) => {
     const side = event.target.closest("[data-side]");
-    if (side) { state.side = side.dataset.side; paintTicket(); return; }
+    if (side) { state.side = side.dataset.side; paintTicket(); loadCover(); return; }
     const lev = event.target.closest("[data-lev]");
-    if (lev) { state.leverage = Number(lev.dataset.lev); paintTicket(); return; }
+    if (lev) { state.leverage = Number(lev.dataset.lev); paintTicket(); loadCover(); return; }
+    if (event.target.closest("[data-cover]")) { state.covers = !state.covers; paintTicket(); loadCover(); return; }
     const amount = event.target.closest("[data-amount]");
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
     if (event.target.closest("[data-open]")) { event.stopPropagation(); open(); return; }
@@ -448,6 +509,7 @@ export default async function mount(el, params) {
     }
   });
   el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket(); });
+  el.addEventListener("change", (event) => { if (event.target.closest("[data-span]")) { state.span = event.target.value; paintTicket(); } });
   el.addEventListener("mouseover", (event) => { const face = event.target.closest("[data-face]"); if (face) showTip(face.dataset.face, face); });
   el.addEventListener("mouseout", (event) => { if (event.target.closest("[data-face]")) q("[data-tip]").hidden = true; });
 
@@ -456,14 +518,14 @@ export default async function mount(el, params) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
     const key = event.key.toLowerCase();
-    if (key === "l" || key === "s") { state.side = key === "l" ? "long" : "short"; paintTicket(); event.preventDefault(); }
+    if (key === "l" || key === "s") { state.side = key === "l" ? "long" : "short"; paintTicket(); loadCover(); event.preventDefault(); }
   };
   document.addEventListener("keydown", onKey);
 
   paintHeader(); paintTicket(); paintTable();
   const stopPositions = mountPositions(q("[data-mine]"));
   const stops = [
-    poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000),
+    poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000), poll(loadCover, 15_000),
     onLive(() => { paintHeader(); tickCandle(); if (!state.working) paintTicket(); }),
   ];
   const onWallet = () => { loadOverview(); loadTrades(); paintTicket(); };
