@@ -50,7 +50,9 @@ export async function stockList({ fetchImpl = fetch } = {}) {
     const jupiter = priced.get(stock.mint);
     if (!jupiter || !(Number(jupiter.liquidity) >= MIN_LIQUIDITY) || !(Number(jupiter.usdPrice) > 0)) return [];
     const row = tokenRow(jupiter);
-    return [{ ...row, symbol: stock.symbol.replace(/x$/, ""), name: stock.name, logoURL: stock.logo ?? row.logoURL, communityRecognized: true, kind: "stock", ticker: stock.symbol }];
+    // The token's own market cap is only what has been tokenized, not the company's: rows
+    // show the company's name in its place.
+    return [{ ...row, symbol: stock.symbol.replace(/x$/, ""), name: stock.name, logoURL: stock.logo ?? row.logoURL, marketCap: null, communityRecognized: true, kind: "stock", ticker: stock.symbol }];
   });
   if (!rows.length) throw new Error("No stocks priced right now");
   return rows;

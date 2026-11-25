@@ -37,6 +37,7 @@ test("the list is popular first, priced by Jupiter, without stocks too thin to t
     [["SPY", "S&P 500", "SPYx", SPY, "501", 715.18, "stock"], ["NVDA", "NVIDIA", "NVDAx", NVDA, "501", 151.2, "stock"]]);
   assert.equal(rows[1].change, -8.4);
   assert.match(rows[0].logoURL, /xstocks-metadata\.backed\.fi/);
+  assert.equal(rows[0].marketCap, null, "the tokenized supply is not the company's market cap");
 });
 
 test("no list from Backed is an error, never an empty market", async () => {

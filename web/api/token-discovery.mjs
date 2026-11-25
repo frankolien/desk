@@ -228,7 +228,7 @@ export default async function handler(req, res) {
     }
     if (!query && sort === "stocks") {
       // Backed's list changes a few times a week; prices are Jupiter's, kept a minute.
-      const { value, stale } = await lastGood(redisStore(), "swr:discovery:stocks1", { freshMs: 60_000, keepS: 86_400 },
+      const { value, stale } = await lastGood(redisStore(), "swr:discovery:stocks2", { freshMs: 60_000, keepS: 86_400 },
         async () => ({ mode: "stocks", observedAt: Date.now(), tokens: await stockList() }));
       res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=60, stale-while-revalidate=300");
       return res.status(200).json(stale ? { ...value, refreshing: true } : value);
