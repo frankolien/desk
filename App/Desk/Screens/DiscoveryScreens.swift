@@ -4584,3 +4584,97 @@ struct WalletProfileCover: View {
         }
     }
 }
+
+/// A token in half a screen, made for that size: its tile, price and day, a smooth chart over
+/// the last hour or day, what it's worth and how it's held, and Buy and Sell. The full page
+/// only if it's wanted.
+struct SpotTokenPreview: View {
+    let target: TokenOpenRequest.Target
+    let model: AppModel
+    let onOpenFull: () -> Void
+    @StateObject private var lookup = TokenDiscoveryModel()
+    @State private var token: TrendingSpotToken?
+
+    var body: some View {
+        Group {
+            if let token { SpotTokenPreviewBody(token: token, model: model, onOpenFull: onOpenFull) }
+            else { ProgressView().frame(maxWidth: .infinity, minHeight: 260) }
+        }
+        .task { token = await lookup.find(target) }
+    }
+}
+
+private struct SpotTokenPreviewBody: View {
+    let token: TrendingSpotToken
+    let model: AppModel
+    let onOpenFull: () -> Void
+    @StateObject private var feed: SpotLiveFeed
+    @State private var range = "1H"
+    @State private var tradeSide: String?
+
+    init(token: TrendingSpotToken, model: AppModel, onOpenFull: @escaping () -> Void) {
+        self.token = token
+        self.model = model
+        self.onOpenFull = onOpenFull
+        _feed = StateObject(wrappedValue: SpotLiveFeed(symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract))
+    }
+
+    private var tone: Color { feed.changePercent == nil ? DeskColor.nightMuted.color : feed.isUp ? DeskColor.rise.color : DeskColor.fall.color }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                TokenTile(symbol: token.symbol, artwork: token.artworkURL, chainIndex: token.chainIndex, size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(token.name).font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1)
+                    Text("\(token.symbol) · \(token.chainName)").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text((feed.latestPrice ?? token.price).map(spotPrice) ?? "$—")
+                        .font(.system(size: 19, weight: .bold, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                    Text(feed.changePercent.map { String(format: "%@ %.2f%% · %@", $0 >= 0 ? "↑" : "↓", abs($0), range) } ?? "—")
+                        .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(tone)
+                }
+            }
+            ZStack(alignment: .topTrailing) {
+                PreviewLine(values: feed.candles.map(\.close), tone: tone)
+                    .frame(height: 96)
+                Picker("Range", selection: $range) {
+                    Text("1H").tag("1H")
+                    Text("1D").tag("1D")
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 92)
+                .controlSize(.mini)
+            }
+            HStack(spacing: 8) {
+                PreviewStat(value: feed.details?.marketCap ?? SpotLiveFeed.compactUSD(token.marketCap), label: "Market cap")
+                PreviewStat(value: feed.details?.liquidity ?? SpotLiveFeed.compactUSD(token.liquidity), label: "Liquidity")
+                PreviewStat(value: feed.details?.volume24H ?? SpotLiveFeed.compactUSD(token.volume24H), label: "24h vol")
+                PreviewStat(value: feed.details?.holderCount ?? token.holders.map { $0.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) } ?? "—", label: "Holders")
+            }
+            if Showcase.spotTrading {
+                HStack(spacing: 10) {
+                    Button { tradeSide = "Buy" } label: { Text("Buy") }
+                        .deskGlassAction(tint: DeskColor.rise.color, height: 48)
+                    Button { tradeSide = "Sell" } label: { Text("Sell") }
+                        .deskGlassAction(tint: DeskColor.fall.color, height: 48)
+                }
+            }
+            Button(action: onOpenFull) { Label("Open token page", systemImage: "arrow.up.left.and.arrow.down.right") }
+                .deskSecondaryButton()
+                .frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(DeskColor.nightText.color)
+        .task { await feed.run(period: range) }
+        .onChange(of: range) { _, value in feed.changePeriod(value) }
+        .sheet(isPresented: Binding(get: { tradeSide != nil }, set: { if !$0 { tradeSide = nil } })) {
+            SpotTradeTicket(token: token, side: tradeSide ?? "Buy", model: model)
+                .fittedSheet()
+                .presentationDragIndicator(.visible)
+        }
+    }
+}

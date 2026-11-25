@@ -28,6 +28,9 @@ struct PulsePost: Decodable, Identifiable, Equatable {
     let source: String?
     let url: String?
     let symbols: [String]?
+    /// The exact market a bet was on ("POLY-123" or "POLY-123-1") and whether it was its Yes.
+    let marketId: String?
+    let yes: Bool?
     /// A Desk trader's own trade, with what they said about it.
     let shared: Bool?
     let note: String?
