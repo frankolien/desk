@@ -91,12 +91,9 @@ struct MarketsScreen: View {
                 })
                 .toolbar(.hidden, for: .tabBar)
             }
-            // An event opens as its own page in a sheet at half height; pull it up for the whole page.
-            .sheet(item: $openEvent) { event in
-                NavigationStack { BoardEventScreen(summary: event, app: model, showsBack: false) }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    .presentationContentInteraction(.resizes)
+            // An event opens as its own full page; half-height previews belong to the Signals feed.
+            .navigationDestination(item: $openEvent) { event in
+                BoardEventScreen(summary: event, app: model).toolbar(.hidden, for: .tabBar)
             }
             .sheet(item: $roundPick) { pick in
                 BetTicketSheet(app: model, ticket: BetTicket(round: pick.round), first: pick.isUp)
