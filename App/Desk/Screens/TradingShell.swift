@@ -17,6 +17,7 @@ struct TradingShell: View {
     @State private var showsFunding = false
     @State private var showsSetup = false
     @State private var showsWithdraw = false
+    @State private var showsReceive = false
     @State private var showsNetwork = false
     @State private var showsSwap = false
     @State private var showsActivity = false
@@ -76,6 +77,7 @@ struct TradingShell: View {
                     onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } },
                     onSetup: { showsSetup = true },
                     onWithdraw: { showsWithdraw = true },
+                    onReceive: { showsReceive = true },
                     onNetwork: { showsNetwork = true },
                     onFollowing: { tab = .signals },
                     onActivity: { showsActivity = true },
@@ -96,6 +98,7 @@ struct TradingShell: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showsFunding) { AddFundsSheet(model: model) }
+        .sheet(isPresented: $showsReceive) { AddFundsSheet(model: model, start: .receive) }
         .sheet(isPresented: $showsNetwork) {
             NetworkSheet(model: model)
                 .presentationDetents([.medium, .large])
@@ -108,6 +111,7 @@ struct TradingShell: View {
             if arguments.contains("-open-settings") { showsAccount = true }
             if arguments.contains("-open-withdraw") { showsWithdraw = true }
             if arguments.contains("-open-funds") { showsFunding = true }
+            if arguments.contains("-open-receive") { showsReceive = true }
             if arguments.contains("-open-network") { showsNetwork = true }
             if arguments.contains("-open-swap") { showsSwap = true }
         }

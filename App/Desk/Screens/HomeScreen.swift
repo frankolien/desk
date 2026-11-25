@@ -33,6 +33,7 @@ struct HomeScreen: View {
     let onFund: () -> Void
     var onSetup: () -> Void = {}
     var onWithdraw: () -> Void = {}
+    var onReceive: () -> Void = {}
     var onNetwork: () -> Void = {}
     var onFollowing: () -> Void = {}
     var onActivity: () -> Void = {}
@@ -87,6 +88,14 @@ struct HomeScreen: View {
     private var totalLocal: String? {
         guard total != nil, DisplayCurrency.shared.code != "USD" else { return nil }
         return "≈ " + totalInCurrency
+    }
+
+    /// Money anywhere in the account: Desk offers Withdraw beside Add funds; with none, Receive.
+    private var funded: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-home-unfunded") { return false }
+        #endif
+        return canWithdraw || (total.map { !$0.isZero } ?? false)
     }
 
     private var canWithdraw: Bool {
@@ -586,38 +595,48 @@ struct HomeScreen: View {
     }
 
     private var cashRow: some View {
-        HStack(spacing: 12) {
-            TokenLogo(asset: .ausd, size: 40)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Available to trade")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(DeskColor.nightText.color)
-                Text(hidesBalance ? "•••••" : "\(model.collateral.value?.display() ?? Unavailable.text) desk · \(model.walletAUSD.value?.display() ?? Unavailable.text) wallet")
-                    .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
-                    .foregroundStyle(DeskColor.nightMuted.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                TokenLogo(asset: .ausd, size: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Available to trade")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightText.color)
+                    Text(hidesBalance ? "•••••" : "\(model.collateral.value?.display() ?? Unavailable.text) desk · \(model.walletAUSD.value?.display() ?? Unavailable.text) wallet")
+                        .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 8)
-            squareButton(symbol: "plus", label: "Add funds", action: onFund)
-            squareButton(symbol: "arrow.up", label: "Withdraw", isEnabled: canWithdraw, action: onWithdraw)
+            // The pair follows the money: nothing in yet, Add funds and Receive; some in, Add
+            // funds and Withdraw (Receive stays inside Add funds, under Crypto).
+            HStack(spacing: 10) {
+                Button(action: onFund) {
+                    Label("Add funds", systemImage: "plus").frame(maxWidth: .infinity)
+                }
+                .deskGlassAction(height: 48)
+                if funded {
+                    Button(action: onWithdraw) {
+                        Label("Withdraw", systemImage: "arrow.up").frame(maxWidth: .infinity)
+                    }
+                    .deskGlassAction(tint: DeskColor.nightText.color, height: 48)
+                    .disabled(!canWithdraw)
+                } else {
+                    Button(action: onReceive) {
+                        Label("Receive", systemImage: "qrcode").frame(maxWidth: .infinity)
+                    }
+                    .deskGlassAction(tint: DeskColor.nightText.color, height: 48)
+                }
+            }
+            if !funded, total != nil {
+                Text("Your balance is empty. Add funds from a wallet, an exchange or a card to make your first trade or bet.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .frame(height: 52)
-    }
-
-    private func squareButton(symbol: String, label: String, isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(DeskColor.nightText.color)
-                .frame(width: 44, height: 44)
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(DeskPressStyle())
-        .homeGlass(interactive: true, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .opacity(isEnabled ? 1 : 0.42)
-        .disabled(!isEnabled)
-        .accessibilityLabel(label)
     }
 
     private var setupCard: some View {
