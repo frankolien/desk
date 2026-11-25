@@ -17,6 +17,9 @@ test("a bettor's fills on one side within two hours are one bet, and payouts on 
   ], { record: "47/74 won" });
   const bet = posts.find((p) => p.kind === "bet" && p.side === "Under");
   assert.deepEqual([bet.amount, bet.price, bet.event, bet.record, bet.image], [2446.45, 0.54, "77", "47/74 won", "https://img.example/a%20b.png"]);
+  assert.deepEqual([bet.marketId, bet.yes], [null, true], "the fixture rows carry no market id");
+  const [named] = betPosts("Owner1", [fill(10_000, 50, "Over", true, { marketId: "POLY-555-1", isYes: true })]);
+  assert.deepEqual([named.marketId, named.yes], ["POLY-555-1", true]);
   assert.equal(posts.filter((p) => p.kind === "bet").length, 2, "Over is its own bet");
   const win = posts.find((p) => p.kind === "win");
   assert.deepEqual([win.amount, win.pnl], [7182.33, 3316.1]);

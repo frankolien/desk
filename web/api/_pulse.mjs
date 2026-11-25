@@ -60,6 +60,8 @@ export function betPosts(owner, events, { record = null } = {}) {
       id: `${kind}:${owner}:${key}`, kind, owner, at, amount, pnl,
       side: String(market.title ?? ""), subject: String(meta.title).trim(), image: imageOf(meta.imageUrl),
       price: kind === "bet" && fill > 0 && fill < 1 ? cents(fill) : null,
+      // The exact market and side, so the app can open on the one the trader took.
+      marketId: /^POLY-\d+(-[01])?$/.test(String(row.marketId ?? "")) ? String(row.marketId) : null, yes: row.isYes !== false,
       event, record,
     });
   }
