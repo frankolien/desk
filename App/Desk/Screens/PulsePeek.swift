@@ -6,8 +6,10 @@ import SwiftUI
 struct TraderPeekSheet: View {
     let address: String
     let posts: [PulsePost]
+    let app: AppModel
     let onOpenProfile: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var opened: PulsePost?
     @State private var perps: SolanaTraderRecord?
     @State private var bets: BetLeader?
 
@@ -61,14 +63,23 @@ struct TraderPeekSheet: View {
                 if !posts.isEmpty {
                     Text("Latest moves").font(.caption.weight(.bold)).foregroundStyle(.secondary).textCase(.uppercase)
                     ForEach(posts.prefix(5)) { post in
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(post.headline).font(.system(size: 15, weight: .semibold, design: .rounded)).lineLimit(1)
-                                Text(post.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Button { opened = post } label: {
+                            HStack(alignment: .center, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(post.headline).font(.system(size: 15, weight: .semibold, design: .rounded)).lineLimit(1)
+                                    Text(post.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text(PulseTime.ago(post.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                if PulseMarketSheet.opens(post) {
+                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(DeskColor.nightMuted.color)
+                                }
                             }
-                            Spacer(minLength: 8)
-                            Text(PulseTime.ago(post.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(!PulseMarketSheet.opens(post))
                     }
                 }
             }
@@ -79,6 +90,7 @@ struct TraderPeekSheet: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $opened) { post in PulseMarketSheet(post: post, app: app) }
         .task {
             guard isSolana else { return }
             async let p = try? SolanaPerpsAPI.trader(address)
@@ -102,98 +114,74 @@ struct TraderPeekSheet: View {
     }
 }
 
-/// A bet in the feed, in half a screen: the match, both sides at their live price, and a bet
-/// on either straight from here. The match's own page only if it's wanted.
-struct BetPeekSheet: View {
+/// A move's market, as its own full page in a sheet that opens at half height: the match's page
+/// with its chart, lines and bets; the token's page with its chart and buy; the perp's market
+/// with its chart and Long and Short. Pull it up for the whole page. A line at the top says
+/// who made the move.
+struct PulseMarketSheet: View {
     let post: PulsePost
     let app: AppModel
-    let onOpenMatch: (BoardEvent) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var event: BoardEvent?
     @State private var failed = false
-    @State private var ticket: Pick?
 
-    private struct Pick: Identifiable { let option: BoardOption; let group: BoardGroup?; var id: String { option.id } }
-
-    /// The option the post was on, and the others in the same market.
-    private var choices: [(BoardOption, BoardGroup?)] {
-        guard let event else { return [] }
-        let grouped = (event.groups ?? []).flatMap { group in
-            (group.options ?? []).map { ($0, Optional(group)) } + (group.lines ?? []).flatMap { line in line.options.map { ($0, Optional(group)) } }
-        }
-        let all = grouped.isEmpty ? event.options.map { ($0, BoardGroup?.none) } : grouped
-        if let side = post.side, let hit = all.first(where: { $0.0.label == side || $0.0.name == side }) {
-            let others = all.filter { $0.0.market == hit.0.market && $0.0.id != hit.0.id }
-            return [hit] + others
-        }
-        return Array(event.options.prefix(3)).map { ($0, BoardGroup?.none) }
+    /// Whether a post has a market to open.
+    static func opens(_ post: PulsePost) -> Bool {
+        (post.isBet && post.event != nil) || (post.isToken && post.token != nil && post.chainIndex != nil) || (post.isPerp && post.market != nil)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                RemoteImage(url: post.imageURL, fill: true) { Color.white.opacity(0.06) }
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(event?.title ?? post.subject ?? "").font(.system(size: 18, weight: .bold, design: .rounded)).lineLimit(2)
-                    if let event, let score = event.score, event.live {
-                        Text("Live · \(score.text) · \(score.stage)").font(.caption.weight(.semibold)).foregroundStyle(DeskColor.fall.color)
-                    } else if let when = event?.timing() {
-                        Text(when).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if let owner = post.owner {
-                HStack(spacing: 8) {
-                    TraderAvatar(address: owner, size: 22)
-                    Text("\(IdentityDirectory.shared.displayName(for: owner)) · \(post.headline)")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            if event == nil {
-                HStack { Spacer(); if failed { Text("This market couldn't be read right now.").font(.footnote).foregroundStyle(.secondary) } else { ProgressView() }; Spacer() }
-                    .frame(height: 110)
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(Array(choices.prefix(3).enumerated()), id: \.offset) { index, choice in
-                        Button { ticket = Pick(option: choice.0, group: choice.1) } label: {
-                            HStack {
-                                Text(index == 0 ? "Bet on \(choice.0.label)" : choice.0.label).lineLimit(1)
-                                Spacer(minLength: 8)
-                                Text(PredictionFormat.cents(choice.0.price)).monospacedDigit()
-                                if choice.0.price > 0, choice.0.price < 1 {
-                                    Text("· pays \(UpDownScreen.multiple(1 / choice.0.price))×").monospacedDigit().opacity(0.7)
-                                }
-                            }
-                            .padding(.horizontal, 6)
-                        }
-                        .deskGlassAction(tint: index == 0 ? DeskColor.action.color : choice.0.ink, height: 50)
-                        .disabled(choice.0.isDecided)
-                    }
-                }
-                Button {
-                    if let event { dismiss(); onOpenMatch(event) }
-                } label: { Text("Open the full market") }
-                    .deskSecondaryButton()
-                    .frame(maxWidth: .infinity)
-            }
+        VStack(spacing: 0) {
+            if let owner = post.owner { banner(owner) }
+            // The pages paint their own backgrounds past their edges; kept under the line above.
+            page
+                .frame(maxHeight: .infinity)
+                .clipped()
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .foregroundStyle(DeskColor.nightText.color)
-        .background(DeskColor.night.color.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.resizes)
         .task {
-            guard let id = post.event else { failed = true; return }
-            if let read = try? await BoardAPI.event(id: id) { withAnimation(.snappy) { event = read } } else { failed = true }
+            guard post.isBet, let id = post.event else { return }
+            if let read = try? await BoardAPI.event(id: id) { event = read } else { failed = true }
         }
-        .sheet(item: $ticket) { pick in
+    }
+
+    private func banner(_ owner: String) -> some View {
+        HStack(spacing: 10) {
+            TraderAvatar(address: owner, size: 26)
+            Text(IdentityDirectory.shared.displayName(for: owner))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+            Text("· \(post.headline)")
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(DeskColor.nightMuted.color)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(PulseTime.ago(post.date)).font(.caption.monospacedDigit()).foregroundStyle(DeskColor.nightMuted.color)
+        }
+        .foregroundStyle(DeskColor.nightText.color)
+        .padding(.horizontal, 18)
+        .padding(.top, 22)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder private var page: some View {
+        if post.isBet {
             if let event {
-                BetTicketSheet(app: app, ticket: BetTicket(event: event, option: pick.option, group: pick.group), first: pick.option.side == 0)
+                NavigationStack { BoardEventScreen(summary: event, app: app, showsBack: false) }
+            } else {
+                VStack {
+                    Spacer()
+                    if failed { Text("This market couldn't be read right now.").font(.footnote).foregroundStyle(.secondary) } else { ProgressView() }
+                    Spacer()
+                }
             }
+        } else if post.isToken, let chain = post.chainIndex, let token = post.token {
+            NavigationStack { SpotTokenPage(target: .init(chainIndex: chain, contract: token, symbol: post.symbol ?? ""), model: app) }
+        } else if post.isPerp, let market = post.market {
+            NavigationStack { SolanaPerpDetailScreen(app: app, symbol: market) }
         }
     }
 }

@@ -24,12 +24,10 @@ struct SignalsScreen: View {
     @State private var pulse = PulseModel()
     @State private var openEvent: BoardEvent?
     @State private var openNews: NewsItem?
-    @State private var perpTicket: PerpTicket?
     @State private var peekTrader: PeekTrader?
-    @State private var peekBet: PulsePost?
+    @State private var peekPost: PulsePost?
     /// A trader shown in half a screen first; `perpl` when their full profile is Perpl's.
     private struct PeekTrader: Identifiable { let address: String; var perpl: TraderSnapshot? = nil; var id: String { address } }
-    private struct PerpTicket: Identifiable { let symbol: String; let long: Bool; var id: String { symbol + (long ? "L" : "S") } }
     @State private var showsMarket = false
     @State private var directory = TraderDirectory()
     @State private var selectedTrader: TraderSnapshot?
@@ -236,15 +234,12 @@ struct SignalsScreen: View {
                 NewsArticleScreen(item: item, market: market)
                     .toolbar(.hidden, for: .tabBar)
             }
-            .sheet(item: $perpTicket) { ticket in SolanaPerpTicketSheet(app: model, symbol: ticket.symbol, long: ticket.long) }
             .sheet(item: $peekTrader) { peek in
-                TraderPeekSheet(address: peek.address, posts: pulse.posts.filter { $0.owner == peek.address }) {
+                TraderPeekSheet(address: peek.address, posts: pulse.posts.filter { $0.owner == peek.address }, app: model) {
                     if let perpl = peek.perpl { selectedTrader = perpl } else { openWallet(peek.address) }
                 }
             }
-            .sheet(item: $peekBet) { post in
-                BetPeekSheet(post: post, app: model) { event in openEvent = event }
-            }
+            .sheet(item: $peekPost) { post in PulseMarketSheet(post: post, app: model) }
             .navigationDestination(isPresented: $showsCopying) {
                 CopyActivityScreen(model: model, copier: copier, directory: directory)
                     .toolbar(.hidden, for: .tabBar)
@@ -274,10 +269,12 @@ struct SignalsScreen: View {
         .task { if ProcessInfo.processInfo.arguments.contains("-copy-activity") { showsCopying = true } }
         .task {
             let arguments = ProcessInfo.processInfo.arguments
-            guard arguments.contains("-pulse-peek-trader") || arguments.contains("-pulse-peek-bet") else { return }
+            guard arguments.contains("-pulse-peek-trader") || arguments.contains("-pulse-peek-bet") || arguments.contains("-pulse-peek-token") || arguments.contains("-pulse-peek-perp") else { return }
             for _ in 0..<30 where pulse.posts.isEmpty { try? await Task.sleep(for: .seconds(1)) }
             if arguments.contains("-pulse-peek-trader"), section == .feed, let owner = pulse.posts.first(where: { $0.owner != nil && $0.isBet })?.owner { peekTrader = PeekTrader(address: owner) }
-            if arguments.contains("-pulse-peek-bet"), let post = pulse.posts.first(where: { $0.kind == "bet" && $0.event != nil }) { peekBet = post }
+            if arguments.contains("-pulse-peek-bet"), let post = pulse.posts.first(where: { $0.kind == "bet" && $0.event != nil }) { peekPost = post }
+            if arguments.contains("-pulse-peek-token"), let post = pulse.posts.first(where: { $0.isToken && $0.token != nil }) { peekPost = post }
+            if arguments.contains("-pulse-peek-perp"), let post = pulse.posts.first(where: { $0.isPerp }) { peekPost = post }
         }
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-crowd-demo") else { return }
@@ -407,15 +404,9 @@ struct SignalsScreen: View {
             ?? TrackedWallet(address: address, name: "", minUsd: 250, firstBuysOnly: false)
     }
 
-    /// The button under a post: the same bet's market, the same perp's ticket, the same token.
+    /// A post's attached market: its own page, opening at half height.
     private func act(_ post: PulsePost) {
-        if post.isPerp, let symbol = post.market {
-            perpTicket = PerpTicket(symbol: symbol, long: post.kind == "close" ? true : post.side != "short")
-        } else if post.isToken, let chain = post.chainIndex, let token = post.token {
-            openToken = .init(chainIndex: chain, contract: token, symbol: post.symbol ?? "")
-        } else if post.isBet, post.event != nil {
-            peekBet = post
-        }
+        if PulseMarketSheet.opens(post) { peekPost = post }
     }
 
     private func copy(_ position: TraderPosition) {

@@ -66,6 +66,8 @@ struct BoardLineRuler: View {
 struct BoardEventScreen: View {
     let summary: BoardEvent
     let app: AppModel
+    /// Off in a sheet, where the drag handle closes it.
+    var showsBack = true
     @Environment(\.dismiss) private var dismiss
     @State private var event: BoardEvent?
     @State private var range: PredictionRange = .fourHours
@@ -162,6 +164,7 @@ struct BoardEventScreen: View {
 
     private var bar: some View {
         HStack {
+            if showsBack {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .bold))
@@ -171,10 +174,12 @@ struct BoardEventScreen: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
+            }
             Spacer()
             if shown.live { BoardLiveLabel() }
         }
-        .padding(.bottom, -10)
+        .frame(minHeight: showsBack ? nil : 18)
+        .padding(.bottom, showsBack ? -10 : 0)
     }
 
     private var header: some View {
