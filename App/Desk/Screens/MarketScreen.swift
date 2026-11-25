@@ -788,7 +788,7 @@ private struct HotMarketCard: View {
     }
 }
 
-private struct PerpMarketRow: View {
+struct PerpMarketRow: View {
     let market: Market
     let model: MarketModel
 
