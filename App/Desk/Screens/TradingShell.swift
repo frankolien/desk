@@ -24,7 +24,7 @@ struct TradingShell: View {
     @State private var fillConfirmation: String?
 
     enum Destination: Hashable {
-        case home, signals, perps, search
+        case home, signals, perps, markets, search
     }
 
     init(model: AppModel) {
@@ -39,6 +39,7 @@ struct TradingShell: View {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("signals") || arguments.contains("signal-detail") || arguments.contains("watchlist") { return .signals }
         if arguments.contains("search") { return .search }
+        if arguments.contains("-open-markets") { return .markets }
         if arguments.contains("home") || arguments.contains("home-setup") { return .home }
         #endif
         return .perps
@@ -55,11 +56,12 @@ struct TradingShell: View {
                     onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } })
             }
 
-            Tab("Search", systemImage: "magnifyingglass", value: .search) {
-                MarketSearchScreen(
+            Tab("Markets", systemImage: "chart.bar.xaxis", value: .markets) {
+                MarketsScreen(
                     model: model, market: market, session: session,
                     onOrderFilled: orderFilled,
-                    onOpenTopTraders: { opensTopTraders = true; tab = .signals })
+                    onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } },
+                    onProfile: { tab = .home })
             }
 
             Tab("Signals", systemImage: "antenna.radiowaves.left.and.right", value: .signals) {
@@ -86,6 +88,13 @@ struct TradingShell: View {
                     onAccount: { showsAccount = true },
                     isActive: tab == .home)
                 }
+            }
+
+            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
+                MarketSearchScreen(
+                    model: model, market: market, session: session,
+                    onOrderFilled: orderFilled,
+                    onOpenTopTraders: { opensTopTraders = true; tab = .signals })
             }
         }
         .tint(.white)
