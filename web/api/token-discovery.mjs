@@ -4,6 +4,7 @@ import { redisStore } from "./_store.mjs";
 import { lastGood } from "./_swr.mjs";
 import { withPoolDepth } from "./_pools.mjs";
 import { searchTokens as searchSolana, tokenList } from "./_solana-tokens.mjs";
+import { stockList } from "./_stocks.mjs";
 
 function authHeaders(timestamp, requestPath) {
   const signature = crypto.createHmac("sha256", process.env.OKX_SECRET_KEY)
@@ -223,6 +224,13 @@ export default async function handler(req, res) {
       const { value, stale } = await lastGood(redisStore(), `swr:discovery:jupiter3:${sort}`, { freshMs: 30_000, keepS: 86_400 },
         async () => ({ mode: sort, observedAt: Date.now(), tokens: (await tokenList({ kind: sort })).filter((t) => !impostor(t)) }));
       res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=30, stale-while-revalidate=90");
+      return res.status(200).json(stale ? { ...value, refreshing: true } : value);
+    }
+    if (!query && sort === "stocks") {
+      // Backed's list changes a few times a week; prices are Jupiter's, kept a minute.
+      const { value, stale } = await lastGood(redisStore(), "swr:discovery:stocks1", { freshMs: 60_000, keepS: 86_400 },
+        async () => ({ mode: "stocks", observedAt: Date.now(), tokens: await stockList() }));
+      res.setHeader("Cache-Control", stale ? "no-store" : "s-maxage=60, stale-while-revalidate=300");
       return res.status(200).json(stale ? { ...value, refreshing: true } : value);
     }
     if (!query && sort === "crypto") {

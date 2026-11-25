@@ -126,6 +126,7 @@ export async function searchTokens({ fetchImpl = fetch, query }) {
 }
 
 /// Prices and names for a set of mints, 100 at a time.
+export const describeMints = (fetchImpl, mints) => describe(fetchImpl, mints);
 async function describe(fetchImpl, mints) {
   const out = new Map();
   for (let i = 0; i < mints.length; i += 100) {
