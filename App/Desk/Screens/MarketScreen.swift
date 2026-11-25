@@ -1609,9 +1609,14 @@ extension MarketScreen {
 struct CoinRow: View {
     let token: TrendingSpotToken
     var verified = false
+    /// The token's picture as a rounded square with its chain's badge in the corner.
+    var tile = false
 
     var body: some View {
         HStack(spacing: 13) {
+            if tile {
+                TokenTile(symbol: token.symbol, artwork: token.artworkURL, chainIndex: token.chainIndex, size: 44)
+            } else {
             MarketTokenLogo(symbol: token.symbol, size: 42, remoteURL: token.artworkURL)
                 .overlay(alignment: .bottomTrailing) {
                     if verified {
@@ -1623,6 +1628,7 @@ struct CoinRow: View {
                             .offset(x: 3, y: 3)
                     }
                 }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(token.symbol)
                     .font(.system(size: 16, weight: .bold, design: .rounded))

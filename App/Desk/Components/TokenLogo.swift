@@ -257,3 +257,72 @@ private extension View {
         else { background(.ultraThinMaterial, in: shape) }
     }
 }
+
+/// A chain's mark: the app's own artwork for the chains it ships, else the chain's logo from
+/// CoinGecko, else its first letter.
+struct ChainBadge: View {
+    let chainIndex: String
+    var size: CGFloat = 16
+
+    private static let artwork: [String: String] = ["501": "SOL", "1": "ETH", "143": "MON"]
+    private static let remote: [String: String] = [
+        "56": "https://assets.coingecko.com/coins/images/825/large/bnb-icon2_2x.png",
+        "8453": "https://assets.coingecko.com/asset_platforms/images/131/large/base-network.png",
+        "42161": "https://assets.coingecko.com/coins/images/16547/large/arb.jpg",
+        "137": "https://assets.coingecko.com/coins/images/4713/large/polygon.png",
+        "196": "https://assets.coingecko.com/coins/images/4463/large/WeChat_Image_20220118095654.png",
+    ]
+
+    var body: some View {
+        Group {
+            if let name = Self.artwork[chainIndex] {
+                Image(name).resizable().scaledToFill()
+            } else if let url = Self.remote[chainIndex].flatMap(URL.init(string:)) {
+                RemoteImage(url: url, fill: true) { letter }
+            } else {
+                letter
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .padding(1.5)
+        .background(Circle().fill(Color.black))
+        .accessibilityLabel(ChainTable.name(chainIndex))
+    }
+
+    private var letter: some View {
+        Text(String(ChainTable.name(chainIndex).prefix(1)))
+            .font(.system(size: size * 0.6, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color.white.opacity(0.25))
+    }
+}
+
+/// A token's picture as a rounded square, the way launchpads show coins, with the chain it is
+/// on in the corner.
+struct TokenTile: View {
+    let symbol: String
+    let artwork: URL?
+    let chainIndex: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        Group {
+            if let artwork {
+                RemoteImage(url: artwork, fill: true) { MarketTokenLogo(symbol: symbol, size: size) }
+            } else {
+                MarketTokenLogo(symbol: symbol, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+        .overlay(alignment: .bottomTrailing) {
+            ChainBadge(chainIndex: chainIndex, size: size * 0.36)
+                .offset(x: size * 0.1, y: size * 0.1)
+        }
+        .padding(.trailing, size * 0.08)
+    }
+}
