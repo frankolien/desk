@@ -2,12 +2,19 @@ import DeskMoney
 import DeskUI
 import SwiftUI
 
-/// Adding money, the way a money app does it: pick how (crypto, or card when it's live), pick
-/// the network the money is on, and get an address. Whatever arrives turns into AUSD; which
-/// chain carries it is the person's choice of where to send from, never something to manage.
+/// Adding money, the way a money app does it: pick how (crypto or cash), and for crypto go
+/// straight to an address with the network as a switch above it. Whatever arrives turns into
+/// AUSD; which chain carries it is the person's choice of where to send from, never something
+/// to manage.
 struct AddFundsSheet: View {
+    /// Where the sheet opens: the ways to add money, or straight on the address (Receive).
+    enum Start { case methods, receive }
+
     let model: AppModel
+    var start: Start = .methods
     @Environment(\.dismiss) private var dismiss
+    /// The way this phone added money last, marked "Last used" on its row.
+    @AppStorage("desk.deposit.lastMethod") private var lastMethod = ""
     @State private var showsSwap = false
     @State private var showsUSDC = false
     @State private var usdc: (raw: Int128, decimals: Int)?
@@ -32,10 +39,13 @@ struct AddFundsSheet: View {
                 Section {
                     if mainnet {
                         NavigationLink(value: DepositNetwork.choose) {
-                            way("Crypto", detail: "USDC, USDT, ETH or SOL from any wallet or exchange", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
+                            way("Crypto", detail: "Transfer from any wallet or exchange", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared),
+                                tag: lastMethod == "crypto" ? "Last used" : nil)
                         }
-                        way("Card or Apple Pay", detail: "Coming soon", icon: DepositIcon(symbol: "creditcard.fill", color: .gray, bounce: appeared))
-                            .foregroundStyle(.secondary)
+                        NavigationLink(value: DepositNetwork.cash) {
+                            way("Cash", detail: "Apple Pay or a debit card", icon: DepositIcon(symbol: "banknote.fill", color: .green, bounce: appeared),
+                                tag: lastMethod == "cash" ? "Last used" : "Soon")
+                        }
                     } else {
                         NavigationLink(value: DepositNetwork.monad) {
                             way("Receive test AUSD", detail: "Send test AUSD to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
@@ -48,7 +58,7 @@ struct AddFundsSheet: View {
                         .disabled(model.isWorking)
                     }
                 } header: {
-                    Text("Deposit with")
+                    Text("Add funds with")
                 }
                 if model.swappableMON != nil || (mainnet && (usdc?.raw ?? 0) > 0) {
                     Section {
@@ -93,9 +103,14 @@ struct AddFundsSheet: View {
                     .padding(.bottom, 8)
             }
             .navigationDestination(for: DepositNetwork.self) { network in
-                if network == .choose {
-                    DepositNetworkList(heights: $heights)
-                } else {
+                switch network {
+                case .choose:
+                    CryptoDepositView(model: model, addresses: addresses, heights: $heights)
+                        .onAppear { lastMethod = "crypto" }
+                case .cash:
+                    CashDepositView(heights: $heights)
+                        .onAppear { lastMethod = "cash" }
+                default:
                     DepositAddressView(model: model, network: network, addresses: addresses, heights: $heights)
                 }
             }
@@ -106,6 +121,7 @@ struct AddFundsSheet: View {
         .presentationDragIndicator(.visible)
         .task { await model.refreshBalances() }
         .task {
+            if start == .receive, mainnet { path = [.choose] } else if start == .receive { path = [.monad] }
             try? await Task.sleep(for: .milliseconds(250))
             appeared = true
         }
@@ -133,6 +149,7 @@ struct AddFundsSheet: View {
         .task {
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("-open-deposit") { path = [.choose] }
+            if arguments.contains("-open-cash") { path = [.cash] }
             if let index = arguments.firstIndex(of: "-open-deposit-network"), index + 1 < arguments.count,
                let network = DepositNetwork(rawValue: arguments[index + 1]) {
                 path = [.choose]
@@ -143,14 +160,24 @@ struct AddFundsSheet: View {
         #endif
     }
 
-    private func way(_ title: String, detail: String, icon: DepositIcon) -> some View {
+    private func way(_ title: String, detail: String, icon: DepositIcon, tag: String? = nil) -> some View {
         Label {
-            Text(title)
+            HStack(spacing: 6) {
+                Text(title)
+                if let tag {
+                    Text(tag)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(tag == "Soon" ? Color.secondary : DeskColor.rise.color)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background((tag == "Soon" ? Color.white : DeskColor.rise.color).opacity(0.14), in: Capsule())
+                }
+            }
             Text(detail)
         } icon: {
             icon
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
     private var hasStatus: Bool {
@@ -232,7 +259,7 @@ struct AddFundsSheet: View {
 /// Where money can be sent from. Every network but Monad shares a Relay deposit address per
 /// family; Monad is the wallet itself.
 enum DepositNetwork: String, Hashable, CaseIterable {
-    case choose
+    case choose, cash
     case solana, ethereum, base, arbitrum, optimism, polygon, bnb, monad
 
     static let listed: [DepositNetwork] = [.solana, .ethereum, .base, .arbitrum, .optimism, .polygon, .bnb, .monad]
@@ -240,6 +267,7 @@ enum DepositNetwork: String, Hashable, CaseIterable {
     var name: String {
         switch self {
         case .choose: "Crypto"
+        case .cash: "Cash"
         case .solana: "Solana"
         case .ethereum: "Ethereum"
         case .base: "Base"
@@ -253,7 +281,7 @@ enum DepositNetwork: String, Hashable, CaseIterable {
 
     var chainID: Int {
         switch self {
-        case .choose: 0
+        case .choose, .cash: 0
         case .solana: 792_703_809
         case .ethereum: 1
         case .base: 8453
@@ -267,7 +295,7 @@ enum DepositNetwork: String, Hashable, CaseIterable {
 
     var family: DepositAPI.Family? {
         switch self {
-        case .choose, .monad: nil
+        case .choose, .cash, .monad: nil
         case .solana: .solana
         default: .evm
         }
@@ -280,7 +308,7 @@ enum DepositNetwork: String, Hashable, CaseIterable {
         case .ethereum, .base, .arbitrum, .optimism: "USDC, USDT or ETH"
         case .polygon, .bnb: "USDC or USDT"
         case .monad: "AUSD or USDC"
-        case .choose: ""
+        case .choose, .cash: ""
         }
     }
 
@@ -296,7 +324,7 @@ enum DepositNetwork: String, Hashable, CaseIterable {
         case .polygon: "15/large/polygon_pos.png"
         case .bnb: "1/large/bnb_smart_chain.png"
         case .monad: "22182/large/monad.png"
-        case .choose: ""
+        case .choose, .cash: ""
         }
         return URL(string: "https://coin-images.coingecko.com/asset_platforms/images/" + path)
     }
@@ -384,6 +412,197 @@ private struct DepositNetworkList: View {
     }
 }
 
+/// Crypto: the address at once, for the network last used (Monad's AUSD the first time), with
+/// the network as a switch above it that opens the list.
+private struct CryptoDepositView: View {
+    let model: AppModel
+    let addresses: DepositAddresses
+    @Binding var heights: [String: CGFloat]
+    @AppStorage("desk.deposit.network") private var saved = DepositNetwork.monad.rawValue
+    @State private var picking = false
+
+    private var network: DepositNetwork {
+        DepositNetwork(rawValue: saved).flatMap { DepositNetwork.listed.contains($0) ? $0 : nil } ?? .monad
+    }
+
+    var body: some View {
+        DepositAddressView(model: model, network: network, addresses: addresses, heights: $heights, onSwitch: { picking = true })
+            .id(network)
+            #if DEBUG
+            .task { if ProcessInfo.processInfo.arguments.contains("-deposit-pick-network") { try? await Task.sleep(for: .seconds(1)); picking = true } }
+            #endif
+            .sheet(isPresented: $picking) {
+                DepositNetworkPicker(selected: network) { picked in
+                    saved = picked.rawValue
+                    picking = false
+                }
+            }
+    }
+}
+
+/// The networks money can come from, each with what it takes, the current one ticked.
+private struct DepositNetworkPicker: View {
+    let selected: DepositNetwork
+    let onPick: (DepositNetwork) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(DepositNetwork.listed, id: \.self) { network in
+                        Button { onPick(network) } label: {
+                            HStack(spacing: 12) {
+                                ChainTile(network: network, size: 32)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(network.name).foregroundStyle(.primary)
+                                    Text(network.tokens).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if network == selected {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskColor.rise.color)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
+                }
+            }
+            .navigationTitle("Select network")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// Cash: how much, quick amounts, and how to pay. Card and Apple Pay purchases are waiting on
+/// the onramp's Monad enablement (see crossmint-onramp), so the last step says so instead of
+/// taking money. A bank transfer is one more `Method` case, kept out of the list until it's real.
+private struct CashDepositView: View {
+    @Binding var heights: [String: CGFloat]
+    @State private var amount = ""
+    @State private var method: Method = .applePay
+
+    enum Method: String, CaseIterable, Identifiable {
+        case applePay, card, bank
+        var id: String { rawValue }
+        /// What's offered. Add `.bank` here when bank transfers go live.
+        static let offered: [Method] = [.applePay, .card]
+        var title: String {
+            switch self {
+            case .applePay: "Apple Pay"
+            case .card: "Debit card"
+            case .bank: "Bank transfer"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .applePay: "apple.logo"
+            case .card: "creditcard.fill"
+            case .bank: "building.columns.fill"
+            }
+        }
+    }
+
+    private static let quick = [50, 100, 500, 1_000]
+
+    private func press(_ key: String) {
+        Haptics.selection()
+        if key == "\u{232B}" { if !amount.isEmpty { amount.removeLast() }; return }
+        if key == ".", amount.contains(".") { return }
+        if let dot = amount.firstIndex(of: "."), amount.distance(from: dot, to: amount.endIndex) > 2 { return }
+        if amount.count >= 7 { return }
+        amount = (amount == "0" && key != ".") ? key : amount + key
+    }
+    private var value: Double { Double(amount) ?? 0 }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 4) {
+                Text("$\(amount.isEmpty ? "0" : amount)")
+                    .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(amount.isEmpty ? Color.white.opacity(0.32) : .white)
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.18), value: amount)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                Text(value > 0 ? "You get about \(String(format: "%.2f", value)) AUSD, before fees" : "Arrives as AUSD in your balance")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 8)
+
+            Menu {
+                ForEach(Method.offered) { option in
+                    Button { method = option } label: { Label(option.title, systemImage: option.symbol) }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: method.symbol).frame(width: 22)
+                    Text(method.title).fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                }
+                .font(.system(size: 16, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .frame(height: 50)
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .deskGlass(interactive: true, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            HStack(spacing: 8) {
+                ForEach(Self.quick, id: \.self) { quick in
+                    Button {
+                        Haptics.selection()
+                        amount = String(quick)
+                    } label: {
+                        Text(quick >= 1_000 ? "$\(quick / 1_000)K" : "$\(quick)")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
+                    }
+                    .deskGlassPill(tint: amount == String(quick) ? DeskColor.action.color : DeskColor.nightText.color)
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 4) {
+                ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "\u{232B}"], id: \.self) { key in
+                    Button { press(key) } label: {
+                        Text(key)
+                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DeskPressStyle())
+                }
+            }
+
+            Button {} label: { Text("Card and Apple Pay open soon").frame(maxWidth: .infinity) }
+                .deskGlassAction(height: 52)
+                .disabled(true)
+            Text("Until then, add crypto from any wallet or exchange.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onAppear { heights[DepositNetwork.cash.rawValue] = ceil(proxy.size.height) + 70 }
+            }
+        }
+        .navigationTitle("Add cash")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 /// Deposit addresses are made once per family and shared by every network in it.
 @MainActor @Observable
 final class DepositAddresses {
@@ -395,6 +614,8 @@ private struct DepositAddressView: View {
     let network: DepositNetwork
     let addresses: DepositAddresses
     @Binding var heights: [String: CGFloat]
+    /// Set when this is Crypto's own page: the network is a switch at the top, not a step before.
+    var onSwitch: (() -> Void)? = nil
     @State private var problem: String?
     @State private var deposits: [DepositAPI.Deposit] = []
     @State private var copied = false
@@ -429,7 +650,24 @@ private struct DepositAddressView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                ChainTile(network: network, size: 56)
+                if let onSwitch {
+                    Button(action: onSwitch) {
+                        HStack(spacing: 8) {
+                            Text("Deposit on").foregroundStyle(.secondary)
+                            ChainTile(network: network, size: 22)
+                            Text(network.name).fontWeight(.semibold)
+                            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                        }
+                        .font(.system(size: 15, design: .rounded))
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .deskGlass(interactive: true, in: Capsule())
+                } else {
+                    ChainTile(network: network, size: 56)
+                }
                 if network == .solana {
                     Picker("What you're sending", selection: $direct.animation(.snappy)) {
                         Text("USDC").tag(true)
@@ -448,14 +686,16 @@ private struct DepositAddressView: View {
                         .font(.system(.callout, design: .monospaced))
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
-                    Button(copied ? "Copied" : "Copy address", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    Button {
                         UIPasteboard.general.string = address
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         withAnimation(.snappy) { copied = true }
-                        Task { try? await Task.sleep(for: .seconds(1.4)); withAnimation { copied = false } }
+                        Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation { copied = false } }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy address", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .frame(maxWidth: .infinity)
                     }
-                    .deskSecondaryButton()
-                    .controlSize(.large)
+                    .deskGlassAction(height: 52)
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
                 } else if isDirect {
@@ -490,9 +730,20 @@ private struct DepositAddressView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
-        .fitsSheet(network.rawValue, into: $heights)
-        .navigationTitle("Deposit on \(network.name)")
+        .fitsSheet(onSwitch == nil ? network.rawValue : DepositNetwork.choose.rawValue, into: $heights)
+        .navigationTitle(onSwitch == nil ? "Deposit on \(network.name)" : "Add crypto")
         .navigationBarTitleDisplayMode(.inline)
+        .overlay(alignment: .top) {
+            if copied {
+                Label("Copied to clipboard", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .deskGlass(in: Capsule())
+                    .padding(.top, 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         .task(id: isDirect) { if isDirect { await watchDirect() } else { await follow() } }
     }
 
@@ -531,6 +782,9 @@ private struct DepositAddressView: View {
     /// Makes (or fetches) the address, then watches what arrives there while it's on screen.
     private func follow() async {
         guard let family = network.family, let wallet = model.address?.checksummed else {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-no-permission-asks") { return }
+            #endif
             if network == .monad { await TradeAlerts.shared.askForDeposits() }
             return
         }
