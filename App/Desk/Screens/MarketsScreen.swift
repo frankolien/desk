@@ -10,6 +10,26 @@ struct MarketsScreen: View {
         case coins = "Coins", perps = "Perps", predict = "Predict", stocks = "Stocks"
         var id: String { rawValue }
     }
+    /// What Predict is narrowed to: everything (live rounds first, then each category), only
+    /// what's being played now, or one category.
+    enum PredictPick: String, CaseIterable, Identifiable, Hashable {
+        case all = "All", live = "Live", sports = "Sports", crypto = "Crypto", politics = "Politics", esports = "Esports"
+        case culture = "Culture", economics = "Economics", tech = "Tech", finance = "Finance"
+        var id: String { rawValue }
+        var filter: BoardFilter {
+            switch self {
+            case .all: BoardFilter()
+            case .live: BoardFilter(liveOnly: true)
+            default: BoardFilter(category: rawValue.lowercased())
+            }
+        }
+        var shelf: BoardShelf? { BoardShelf(rawValue: rawValue) }
+    }
+    /// The categories shown as sections under the live rounds, in this order.
+    static let sections: [PredictPick] = [.sports, .crypto, .politics, .esports, .culture]
+    private struct RoundPick: Identifiable { let round: UpDownRound; let isUp: Bool; var id: String { round.id + (isUp ? "U" : "D") } }
+    private struct UpDownTarget: Hashable { let coin: UpDownCoin }
+
     enum PerpSort: String, CaseIterable, Identifiable {
         case volume = "Volume", gainers = "Gainers", losers = "Losers", name = "Name"
         var id: String { rawValue }
@@ -23,11 +43,13 @@ struct MarketsScreen: View {
     var onProfile: () -> Void = {}
 
     @State private var segment: Segment = .coins
-    @State private var coinShelf: TokenShelves.Kind = .crypto
+    @State private var coinShelf: TokenShelves.Kind = .trending
     @State private var tokens = TokenShelves()
     @State private var stocks = StocksModel()
     @State private var board = BoardModel()
-    @State private var boardCategory: BoardShelf = .all
+    @State private var predictPick: PredictPick = .all
+    @State private var roundPick: RoundPick?
+    @State private var openUpDown: UpDownTarget?
     @State private var perpSort: PerpSort = .volume
     @State private var openToken: TokenOpenRequest.Target?
     @State private var openEvent: BoardEvent?
@@ -61,13 +83,24 @@ struct MarketsScreen: View {
             .navigationDestination(item: $openToken) { target in
                 SpotTokenPage(target: target, model: model).toolbar(.hidden, for: .tabBar)
             }
-            .navigationDestination(item: $openEvent) { event in BoardEventScreen(summary: event, app: model) }
+            .navigationDestination(item: $openUpDown) { target in UpDownScreen(app: model, coin: target.coin) }
             .navigationDestination(isPresented: $showsMarket) {
                 PerpDetailScreen(model: model, market: market, session: session, onOrderFilled: { side, symbol in
                     showsMarket = false
                     onOrderFilled(side, symbol)
                 })
                 .toolbar(.hidden, for: .tabBar)
+            }
+            // An event opens as its own page in a sheet at half height; pull it up for the whole page.
+            .sheet(item: $openEvent) { event in
+                NavigationStack { BoardEventScreen(summary: event, app: model, showsBack: false) }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationContentInteraction(.resizes)
+            }
+            .sheet(item: $roundPick) { pick in
+                BetTicketSheet(app: model, ticket: BetTicket(round: pick.round), first: pick.isUp)
+                    .presentationDragIndicator(.visible)
             }
             .sheet(item: $boardPick) { pick in
                 BetTicketSheet(app: model, ticket: BetTicket(event: pick.event, option: pick.option), first: pick.option.side == 0)
@@ -76,12 +109,14 @@ struct MarketsScreen: View {
         }
         .task(id: coinShelf) { if segment == .coins { await tokens.load(coinShelf) } }
         .task(id: segment) { await load(segment) }
-        .task(id: boardCategory) { if segment == .predict { await board.load(boardCategory.filter) } }
+        .task(id: predictPick) { if segment == .predict { await loadPredict() } }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "-markets-segment"), index + 1 < arguments.count,
                let picked = Segment(rawValue: arguments[index + 1].capitalized) { segment = picked }
+            if let index = arguments.firstIndex(of: "-markets-predict"), index + 1 < arguments.count,
+               let picked = PredictPick(rawValue: arguments[index + 1].capitalized) { predictPick = picked }
         }
         #endif
     }
@@ -140,7 +175,7 @@ struct MarketsScreen: View {
     // MARK: Coins
 
     @ViewBuilder private var coins: some View {
-        chips(TokenShelves.Kind.allCases, selected: coinShelf) { coinShelf = $0 }
+        chips([TokenShelves.Kind.trending, .crypto, .mostHeld], selected: coinShelf) { coinShelf = $0 }
         let list = tokens.lists[coinShelf] ?? []
         if list.isEmpty {
             if tokens.failed.contains(coinShelf) { empty("This list couldn't load. Pull down to try again.") } else { placeholders }
@@ -148,7 +183,7 @@ struct MarketsScreen: View {
             LazyVStack(spacing: 0) {
                 ForEach(list) { token in
                     Button { openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol) } label: {
-                        CoinRow(token: token, verified: coinShelf == .crypto)
+                        CoinRow(token: token, verified: coinShelf == .crypto, tile: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -210,25 +245,52 @@ struct MarketsScreen: View {
     // MARK: Predict
 
     @ViewBuilder private var predict: some View {
-        chips(BoardShelf.allCases, selected: boardCategory) { boardCategory = $0 }
-        let filter = boardCategory.filter
-        if let page = board.pages[filter], !page.events.isEmpty {
-            LazyVStack(spacing: 12) {
-                ForEach(page.events) { event in
-                    Group {
-                        if event.isGame && event.teams.count == 2 {
-                            BoardGameCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
-                        } else {
-                            BoardQuestionCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
-                        }
-                    }
-                    .onAppear { if event.id == page.events.last?.id { Task { await board.loadMore(filter) } } }
+        chips(PredictPick.allCases, selected: predictPick) { predictPick = $0 }
+        if predictPick == .all {
+            UpDownCarousel(onOpen: { openUpDown = UpDownTarget(coin: $0) }, onPick: { roundPick = RoundPick(round: $0, isUp: $1) })
+            ForEach(Self.sections) { pick in
+                if let shelf = pick.shelf, let events = board.pages[pick.filter]?.events, !events.isEmpty {
+                    PredictCategorySection(shelf: shelf, events: events,
+                                           onFilter: { withAnimation(.snappy(duration: 0.2)) { predictPick = pick } },
+                                           onOpen: { openEvent = $0 },
+                                           onPick: { boardPick = .init(event: $0, option: $1) })
+                        .padding(.top, 8)
                 }
             }
-        } else if board.failed.contains(filter) {
-            empty("Predictions couldn't load. Pull down to try again.")
+            if Self.sections.allSatisfy({ board.pages[$0.filter] == nil }) { placeholders }
         } else {
-            placeholders
+            let filter = predictPick.filter
+            if let page = board.pages[filter], !page.events.isEmpty {
+                LazyVStack(spacing: 12) {
+                    ForEach(page.events) { event in
+                        Group {
+                            if event.isGame && event.teams.count == 2 {
+                                BoardGameCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                            } else {
+                                BoardQuestionCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                            }
+                        }
+                        .onAppear { if event.id == page.events.last?.id { Task { await board.loadMore(filter) } } }
+                    }
+                }
+            } else if board.failed.contains(filter) {
+                empty("Predictions couldn't load. Pull down to try again.")
+            } else if board.pages[filter] != nil {
+                empty(predictPick == .live ? "Nothing is being played right now." : "Nothing to bet on here right now.")
+            } else {
+                placeholders
+            }
+        }
+    }
+
+    /// The lists Predict shows now: each section's when it's everything, else the one picked.
+    private func loadPredict() async {
+        if predictPick == .all {
+            await withTaskGroup(of: Void.self) { group in
+                for pick in Self.sections { group.addTask { await board.load(pick.filter) } }
+            }
+        } else {
+            await board.load(predictPick.filter)
         }
     }
 
@@ -241,7 +303,7 @@ struct MarketsScreen: View {
             LazyVStack(spacing: 0) {
                 ForEach(stocks.list) { token in
                     Button { openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol) } label: {
-                        CoinRow(token: token)
+                        CoinRow(token: token, tile: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -262,7 +324,7 @@ struct MarketsScreen: View {
         case .perps: await SolanaPerpsAccount.shared.refresh()
         case .predict:
             while !Task.isCancelled {
-                await board.load(boardCategory.filter)
+                await loadPredict()
                 try? await Task.sleep(for: .seconds(20))
             }
         case .stocks:
@@ -277,7 +339,7 @@ struct MarketsScreen: View {
         switch segment {
         case .coins: await tokens.load(coinShelf)
         case .perps: await SolanaPerpsAccount.shared.refresh()
-        case .predict: await board.load(boardCategory.filter)
+        case .predict: await loadPredict()
         case .stocks: await stocks.load()
         }
     }

@@ -434,6 +434,8 @@ final class UpDownModel {
 
 struct UpDownScreen: View {
     let app: AppModel
+    /// The coin it opens on; the page's own picker changes it after.
+    var coin: UpDownCoin = .btc
     @State private var model = UpDownModel()
     @State private var pick: UpDownRound.Side?
     @State private var showsRules = false
@@ -517,7 +519,10 @@ struct UpDownScreen: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task { await model.run() }
+        .task {
+            if model.round == nil, model.coin != coin { model.coin = coin }
+            await model.run()
+        }
         .task {
             account.bind(wallet: app.address?.checksummed)
             // Open bets settle and become collectable while the screen is up.
