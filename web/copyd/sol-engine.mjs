@@ -207,7 +207,7 @@ export function createSolEngine({ store, reads, executor = null, now = Date.now,
         ...(turningOff ? { stage: "off", offAt: now() } : {}),
       }));
       if (ask.closeAll) { await store.set(SC.open(owner), "[]"); await store.set(SC.held(owner), "{}"); }
-      if (turningOff) await store.srem(SC.copiers, owner);
+      if (turningOff) { await store.srem(SC.copiers, owner); await store.sadd(SC.retire, owner); }
       await log(owner, [{ kind: turningOff ? "off" : "withdraw", what: "Money back to you", usd: paid, status: "done", signature, mode: Number(copier.budget ?? 0) > 0 ? "live" : "shadow" }]);
       done += 1;
     }

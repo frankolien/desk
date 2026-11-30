@@ -47,7 +47,26 @@ export const SC = {
   seen: (leader) => `scopy:seen:${leader}`,
   held: (owner) => `scopy:held:${owner}`,
   today: (owner, day) => `scopy:today:${owner}:${day}`,
+  retire: "scopy:retire",
 };
+
+/// Copy wallets that were turned off and paid out, their keys disabled and scheduled for deletion.
+/// Only the API's role may retire a key, so the engine queues them and copyd's sweep calls here.
+export async function retireSolKeys({ store, kms, kmsCommands }) {
+  let retired = 0;
+  for (const owner of await store.smembers(SC.retire)) {
+    const copier = parse(await store.get(SC.copier(owner)));
+    if (!copier || copier.stage !== "off" || copier.keyRetiredAt) { await store.srem(SC.retire, owner); continue; }
+    if (!kms) continue;
+    try {
+      await retireKey({ client: kms, keyId: copier.keyId, commands: kmsCommands });
+      await store.set(SC.copier(owner), JSON.stringify({ ...copier, keyRetiredAt: Date.now() }));
+      await store.srem(SC.retire, owner);
+      retired += 1;
+    } catch { /* tried again on the next sweep */ }
+  }
+  return retired;
+}
 
 export class SolCopyRefusal extends Error {
   constructor(status, message) { super(message); this.status = status; }

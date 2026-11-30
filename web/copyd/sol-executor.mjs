@@ -147,6 +147,7 @@ export function createSolExecutor({ store, rpc, now = Date.now, live, owners, si
     if (info.audit?.mintAuthorityDisabled === false) refuse("Its creator can still mint more of it.");
     if (info.audit?.freezeAuthorityDisabled === false) refuse("Its creator can still freeze it.");
     if (Number(info.liquidity ?? 0) < MIN_POOL_USD) refuse(`Its pool is under ${MIN_POOL_USD.toLocaleString("en-US")} USD.`);
+    if (info.organicScoreLabel === "low") refuse("Jupiter scores its trading as mostly not real.");
     return info;
   }
 

@@ -144,28 +144,69 @@ function createNotifierSend() {
     : async () => ({ skipped: "notifications not configured" });
 }
 
-/// Solana Auto-Copy (docs/solana-copy.md), shadow only: decisions are logged on a paper book and
-/// nothing is signed. Off with SOLANA_COPY=off; SOLANA_RPC should be a paid endpoint.
+/// Solana Auto-Copy (docs/solana-copy.md). Every copier starts in shadow: decisions are logged on
+/// a paper book and nothing is signed. Live copies need all of SOLANA_COPY_LIVE=1, the owner in
+/// SOLANA_COPY_OWNERS (the same list as the API's) and desk-copyd's AWS credentials, and stop at
+/// once with SOLANA_COPY_HALT or COPY_HALT set, or `scopy:halt` in Redis. Off with
+/// SOLANA_COPY=off; SOLANA_RPC should be a paid endpoint.
 const SOL_TICK_MS = Number(process.env.SOL_COPY_TICK_MS || 20_000);
+
+async function solExecutor(rpc) {
+  const owners = new Set(String(process.env.SOLANA_COPY_OWNERS ?? "").split(",").map((o) => o.trim()).filter(Boolean));
+  const client = copydKms();
+  if (process.env.SOLANA_COPY_LIVE !== "1" || process.env.SOLANA_COPY_HALT || process.env.COPY_HALT || !client || !owners.size) return null;
+  const [{ createSolExecutor, decreaseBySize, quoteBack }, perps, tokens, jupiter, { kmsSigner }, { base58 }] = await Promise.all([
+    import("./sol-executor.mjs"), import("../api/_jupiter-perps.mjs"), import("../api/_solana-tokens.mjs"),
+    import("../api/_jupiter.mjs"), import("./kms.mjs"), import("../api/_solana-tx.mjs"),
+  ]);
+  const signers = new Map();
+  return createSolExecutor({
+    store, rpc, owners,
+    live: () => process.env.SOLANA_COPY_LIVE === "1" && !process.env.SOLANA_COPY_HALT,
+    async signerFor(copier) {
+      if (!signers.has(copier.keyId)) {
+        const signer = await kmsSigner({ client, keyId: copier.keyId });
+        signers.set(copier.keyId, { address: base58(signer.publicKey), sign: (message) => signer.sign(message) });
+      }
+      return signers.get(copier.keyId);
+    },
+    perps: {
+      open: perps.open, close: perps.close, send: perps.send,
+      positions: ({ owner }) => perps.openPositions({ owner }),
+      decrease: ({ owner, position, sizeUsd }) => decreaseBySize({ owner, position, sizeUsd }),
+    },
+    tokens: {
+      order: tokens.order,
+      send: ({ transaction, request }) => jupiter.swapSend({ transaction, request }),
+      describe: async (mints) => [...(await tokens.describeMints(fetch, mints)).values()],
+      quoteBack: ({ mint, amount }) => quoteBack({ mint, amount }),
+      float: ({ owner, usd }) => jupiter.swapQuote({ owner, from: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", to: "So11111111111111111111111111111111111111112", amount: Math.round(usd * 1e6) }),
+    },
+  });
+}
+
 async function startSolanaCopy() {
   if (process.env.SOLANA_COPY === "off") { console.log("copyd: Solana copy off"); return; }
   const [{ createSolEngine, solReads }, { openPositions }, { solanaRpc, solanaMovement }] = await Promise.all([
     import("./sol-engine.mjs"), import("../api/_jupiter-perps.mjs"), import("../api/_solana.mjs"),
   ]);
-  const engine = createSolEngine({ store, reads: solReads({ rpc: solanaRpc(), openPositions, solanaMovement }) });
+  const rpc = solanaRpc();
+  const executor = await solExecutor(rpc).catch((error) => { console.error(`copyd: Solana live copies unavailable: ${error.message}`); return null; });
+  const engine = createSolEngine({ store, executor, reads: solReads({ rpc, openPositions, solanaMovement }) });
   (async () => {
     while (!stopping) {
       const started = Date.now();
       if (lease.holds()) {
         try {
           const round = await engine.tick();
-          if (round.decided) console.log(`copyd: Solana copy (shadow) decided ${round.decided} for ${round.copiers} copier(s)`);
+          if (round.decided) console.log(`copyd: Solana copy decided ${round.decided} for ${round.copiers} copier(s)`);
+          if (round.paidOut) console.log(`copyd: Solana copy paid out ${round.paidOut} copy wallet(s)`);
         } catch (error) { console.error(`copyd: Solana copy tick: ${error.message}`); }
       }
       await new Promise((resolve) => setTimeout(resolve, Math.max(1_000, SOL_TICK_MS - (Date.now() - started))));
     }
   })();
-  console.log(`copyd: Solana copy on (shadow), every ${SOL_TICK_MS} ms`);
+  console.log(`copyd: Solana copy on, every ${SOL_TICK_MS} ms, live copies ${executor ? "allowed for invited owners in live mode" : "off (shadow only)"}`);
 }
 startSolanaCopy().catch((error) => console.error(`copyd: Solana copy didn't start: ${error.message}`));
 

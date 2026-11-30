@@ -465,6 +465,9 @@ async function sweepPending({ req, deps, store, now }) {
     await store.pipeline([["DEL", C.pending(id)], ["SREM", C.pendings, id]]);
     retired += 1;
   }
+  // Solana copy wallets turned off and paid out (loaded here: _sol-copy.mjs imports this file).
+  const { retireSolKeys } = await import("./_sol-copy.mjs");
+  retired += await retireSolKeys({ store, kms: deps.kms, kmsCommands: deps.kmsCommands }).catch(() => 0);
   return { pending: ids.length - retired, retired };
 }
 

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { SC } from "../api/_sol-copy.mjs";
+import { SC, retireSolKeys } from "../api/_sol-copy.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { base58, compileTransaction, fromBase58, inspectTransaction } from "../api/_solana-tx.mjs";
 import { FirewallError, PROGRAMS, USDC, firewall, payoutTransaction, readMessage, tokenAccount } from "../copyd/sol-copy.mjs";
@@ -163,6 +163,8 @@ test("a token is bought only when it can't be minted or frozen, has a real pool,
   assert.match((await executor.act(copier, { kind: "buy", mint: "m", usd: 5 })).reason, /mint more/);
   deps.tokens.info = { audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }, liquidity: 4_000 };
   assert.match((await executor.act(copier, { kind: "buy", mint: "m", usd: 5 })).reason, /pool is under/);
+  deps.tokens.info = { audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }, liquidity: 90_000, organicScoreLabel: "low" };
+  assert.match((await executor.act(copier, { kind: "buy", mint: "m", usd: 5 })).reason, /mostly not real/);
   deps.tokens.info = { audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }, liquidity: 90_000 };
   deps.tokens.back = 3.9;
   assert.match((await executor.act(copier, { kind: "buy", mint: "m", usd: 5 })).reason, /Can't sell back/);
@@ -224,6 +226,14 @@ test("turning off pays out and ends the copier; one that never held money ends w
   const after = JSON.parse(await live.store.get(SC.copier(OWNER)));
   assert.deepEqual([after.stage, after.budget, after.withdraw.paid], ["off", 0, 20]);
   assert.deepEqual(live.deps.perps.built.map(([kind]) => kind), ["close"]);
+  // The key is queued for the API's sweep, the only role that may retire it.
+  const retired = [];
+  const kms = { send: async (command) => { retired.push(command.kind); return {}; } };
+  const kmsCommands = { DisableKeyCommand: class { constructor() { this.kind = "disable"; } }, ScheduleKeyDeletionCommand: class { constructor() { this.kind = "delete"; } } };
+  assert.equal(await retireSolKeys({ store: live.store, kms, kmsCommands }), 1);
+  assert.deepEqual(retired, ["disable", "delete"]);
+  assert.ok(JSON.parse(await live.store.get(SC.copier(OWNER))).keyRetiredAt);
+  assert.equal(await retireSolKeys({ store: live.store, kms, kmsCommands }), 0);
 
   const shadow = world();
   await shadow.store.set(SC.copier(OWNER), JSON.stringify({ ...shadow.copier, budget: 0, stage: "closing", withdraw: { requestedAt: 1, closeAll: true } }));
