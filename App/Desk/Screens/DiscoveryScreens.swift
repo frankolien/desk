@@ -4272,9 +4272,12 @@ private struct WalletProfileScreen: View {
     /// Read apart from the wallet itself: the record crosses several venues and takes longer.
     private func loadRecord() async {
         guard isEVM || isSolana else { return }
+        // Opened from the half sheet, the record it read is already here.
+        if record == nil { record = TraderPeekStore.shared.ledger(wallet.address) }
         // A busy wallet's first read can outlast one request; the server keeps what it built for the next.
         for attempt in 0..<3 {
             if let fresh = try? await BoardAPI.traderRecord(address: wallet.address) {
+                TraderPeekStore.shared.keep(fresh, for: wallet.address)
                 withAnimation(.snappy(duration: 0.2)) { record = fresh }
                 #if DEBUG
                 let arguments = ProcessInfo.processInfo.arguments

@@ -221,6 +221,7 @@ struct TopGlobalTraders: View {
         .task {
             for attempt in 0..<3 {
                 if let fresh = try? await BoardAPI.topTraders(), !fresh.isEmpty {
+                    for trader in fresh { TraderPeekStore.shared.note(trader.address, name: trader.name, from: trader.from, pnl7d: trader.pnl) }
                     withAnimation(.snappy) { traders = fresh; loaded = true }
                     await IdentityDirectory.shared.resolve(fresh.map(\.address))
                     return
@@ -284,7 +285,11 @@ struct TopBetTraders: View {
         }
         .task {
             for attempt in 0..<3 {
-                if let fresh = try? await BoardAPI.leaders() { withAnimation(.snappy) { leaders = fresh; loaded = true }; return }
+                if let fresh = try? await BoardAPI.leaders() {
+                    for leader in fresh { TraderPeekStore.shared.note(leader.owner, from: "Predictions on Jupiter", monthBets: leader) }
+                    withAnimation(.snappy) { leaders = fresh; loaded = true }
+                    return
+                }
                 try? await Task.sleep(for: .seconds(2 * Double(attempt + 1)))
             }
             loaded = true
@@ -344,6 +349,7 @@ struct TopTokenTraders: View {
         .task {
             if let fresh = try? await BoardAPI.knownTraders(), !fresh.isEmpty {
                 await IdentityDirectory.shared.resolve(fresh.map(\.owner))
+                for trader in fresh { TraderPeekStore.shared.note(trader.owner, name: trader.name, from: "Memecoins on Solana", pnl7d: trader.pnl) }
                 withAnimation(.snappy) { known = fresh }
             }
             knownLoaded = true
@@ -359,7 +365,10 @@ struct TopTokenTraders: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(leaders.enumerated()), id: \.element.id) { index, leader in
-                        Button { onOpen(leader.wallet) } label: {
+                        Button {
+                            TraderPeekStore.shared.note(leader.wallet, from: "Tokens on \(leader.chain)")
+                            onOpen(leader.wallet)
+                        } label: {
                             RankedRow(rank: index + 1, address: leader.wallet, name: traderName(leader.wallet), detail: Self.detail(leader),
                                       money: leader.realized, isFollowed: TrackedWallets.shared.isTracking(leader.wallet), isLast: index == leaders.count - 1)
                         }

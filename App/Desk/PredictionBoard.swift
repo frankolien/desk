@@ -214,6 +214,13 @@ enum BoardAPI {
         try await get([.init(name: "view", value: "trader-record"), .init(name: "address", value: address)])
     }
 
+    /// Where that record is read from, for a caller that keeps the phone's copy of it.
+    static func traderRecordURL(address: String) -> URL {
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        components.queryItems = [.init(name: "view", value: "trader-record"), .init(name: "address", value: address)]
+        return components.url!
+    }
+
     /// One position: its fills and the price around them.
     static func traderPosition(address: String, row: TraderPositionRow, range: String) async throws -> TraderPositionDetail {
         var items: [URLQueryItem] = [.init(name: "view", value: "trader-position"), .init(name: "address", value: address),

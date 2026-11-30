@@ -28,6 +28,8 @@ struct SignalsScreen: View {
     @State private var peekPost: PulsePost?
     /// A trader shown in half a screen first; `perpl` when their full profile is Perpl's.
     private struct PeekTrader: Identifiable { let address: String; var perpl: TraderSnapshot? = nil; var id: String { address } }
+    private struct PeekPosition: Hashable { let address: String; let name: String; let row: TraderPositionRow }
+    @State private var peekPosition: PeekPosition?
     @State private var showsMarket = false
     @State private var directory = TraderDirectory()
     @State private var selectedTrader: TraderSnapshot?
@@ -235,9 +237,20 @@ struct SignalsScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .sheet(item: $peekTrader) { peek in
-                TraderPeekSheet(address: peek.address, posts: pulse.posts.filter { $0.owner == peek.address }, app: model) {
-                    if let perpl = peek.perpl { selectedTrader = perpl } else { openWallet(peek.address) }
-                }
+                TraderPeekSheet(address: peek.address, perpl: peek.perpl, posts: pulse.posts.filter { $0.owner == peek.address },
+                                onOpenProfile: { if let perpl = peek.perpl { selectedTrader = perpl } else { openWallet(peek.address) } },
+                                onOpenPosition: { row, name in peekPosition = PeekPosition(address: peek.address, name: name, row: row) },
+                                // The market's sheet waits for this one to leave.
+                                onOpenPost: { post in
+                                    Task {
+                                        try? await Task.sleep(for: .milliseconds(550))
+                                        peekPost = post
+                                    }
+                                })
+            }
+            .navigationDestination(item: $peekPosition) { position in
+                TraderPositionScreen(address: position.address, traderName: position.name, row: position.row, model: model)
+                    .toolbar(.hidden, for: .tabBar)
             }
             .sheet(item: $peekPost) { post in PulseMarketSheet(post: post, app: model) }
             .navigationDestination(isPresented: $showsCopying) {
@@ -269,6 +282,14 @@ struct SignalsScreen: View {
         .task { if ProcessInfo.processInfo.arguments.contains("-copy-activity") { showsCopying = true } }
         .task {
             let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-peek-trader"), index + 1 < arguments.count {
+                try? await Task.sleep(for: .seconds(1))
+                peekTrader = PeekTrader(address: arguments[index + 1])
+            }
+            if arguments.contains("-peek-perpl") {
+                for _ in 0..<40 where directory.top.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
+                if let first = directory.top.first { peekTrader = PeekTrader(address: first.address, perpl: first) }
+            }
             guard arguments.contains("-pulse-peek-trader") || arguments.contains("-pulse-peek-bet") || arguments.contains("-pulse-peek-token") || arguments.contains("-pulse-peek-perp") else { return }
             for _ in 0..<30 where pulse.posts.isEmpty { try? await Task.sleep(for: .seconds(1)) }
             if arguments.contains("-pulse-peek-trader"), section == .feed, let owner = pulse.posts.first(where: { $0.owner != nil && $0.isBet })?.owner { peekTrader = PeekTrader(address: owner) }

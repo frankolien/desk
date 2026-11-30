@@ -634,7 +634,10 @@ struct TradersFeed: View {
                                 }
                                 .buttonStyle(.plain)
                             case .solana(let leader):
-                                Button { onOpenWallet(leader.owner) } label: {
+                                Button {
+                                    TraderPeekStore.shared.note(leader.owner, from: "Perps on Jupiter", pnl7d: leader.pnl)
+                                    onOpenWallet(leader.owner)
+                                } label: {
                                     SolanaLeaderRow(leader: leader, rank: index + 1,
                                                     name: IdentityDirectory.shared.displayName(for: leader.owner),
                                                     isFollowed: TrackedWallets.shared.isTracking(leader.owner),
