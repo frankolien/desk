@@ -143,8 +143,10 @@ struct MarketSearchScreen: View {
     let session: TradingSession
     let onOrderFilled: (Direction, String) -> Void
     var onOpenTopTraders: () -> Void = {}
+    var isActive = true
     @State private var query = ""
     @State private var showsMarket = false
+    @State private var openedMarket = ""
     @State private var selectedSpot: TrendingSpotToken?
     @State private var buysOnOpen = false
     @State private var selectedPerson: SpotWallet?
@@ -347,6 +349,7 @@ struct MarketSearchScreen: View {
                                 Button { open(entry) } label: {
                                     SearchMarketCard(model: market, market: entry,
                                                      closes: Self.perpTokens[entry.symbol.uppercased()].flatMap { perpSparks.closes[$0] })
+                                        .matchedTransitionSource(id: "perp-\(entry.symbol)", in: navigationSpace)
                                 }
                                 .buttonStyle(DeskPressStyle())
                             }
@@ -436,11 +439,22 @@ struct MarketSearchScreen: View {
             .searchFocused($typing)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-            .navigationDestination(isPresented: $showsMarket) {
-                PerpDetailScreen(
-                    model: model, market: market, session: session,
-                    onOrderFilled: onOrderFilled)
-                    .toolbar(.hidden, for: .tabBar)
+            // Pages open over Search, not pushed into its stack: while the search field is live the
+            // system keeps that stack's navigation bar on screen, back button and all.
+            .fullScreenCover(isPresented: $showsMarket) {
+                NavigationStack {
+                    PerpDetailScreen(
+                        model: model, market: market, session: session,
+                        onOrderFilled: onOrderFilled)
+                }
+                .navigationTransition(.zoom(sourceID: openedMarket, in: navigationSpace))
+            }
+            // A cover outlives a change of tab, so a fill or a tapped alert that moves on closes it.
+            .onChange(of: isActive) { _, active in
+                guard !active else { return }
+                showsMarket = false
+                selectedSpot = nil
+                selectedPerson = nil
             }
             #if DEBUG
             .task {
@@ -459,11 +473,12 @@ struct MarketSearchScreen: View {
                 }
             }
             #endif
-            .navigationDestination(item: $selectedSpot) { token in
-                SpotTokenDetailScreen(token: token, model: model, opensBuy: buysOnOpen)
-                    .navigationTransition(.zoom(sourceID: "spot-\(token.id)", in: navigationSpace))
-                    .onDisappear { buysOnOpen = false }
-                    .toolbar(.hidden, for: .tabBar)
+            .fullScreenCover(item: $selectedSpot) { token in
+                NavigationStack {
+                    SpotTokenDetailScreen(token: token, model: model, opensBuy: buysOnOpen)
+                }
+                .navigationTransition(.zoom(sourceID: "spot-\(token.id)", in: navigationSpace))
+                .onDisappear { buysOnOpen = false }
             }
             .task { if Showcase.spotTrading { await discovery.run() } }
             .task { if Showcase.spotTrading { await monadTrending.load(.trending) } }
@@ -502,6 +517,16 @@ struct MarketSearchScreen: View {
                 let arguments = ProcessInfo.processInfo.arguments
                 if let index = arguments.firstIndex(of: "-search-demo"), arguments.indices.contains(index + 1) { query = arguments[index + 1] }
                 if arguments.contains("-search-focus") { typing = true }
+                if arguments.contains("-search-open-first") || arguments.contains("-search-open-market") {
+                    Task {
+                        try? await Task.sleep(for: .seconds(10))
+                        if arguments.contains("-search-open-market"), let first = market.allMarkets.first { open(first) } else { selectedSpot = spotResults.first }
+                        guard arguments.contains("-search-close-after") else { return }
+                        try? await Task.sleep(for: .seconds(8))
+                        selectedSpot = nil
+                        showsMarket = false
+                    }
+                }
             }
             #endif
             .fullScreenCover(item: $selectedPerson) { wallet in
@@ -533,6 +558,7 @@ struct MarketSearchScreen: View {
 
     private func open(_ entry: Market) {
         market.select(entry)
+        openedMarket = "perp-\(entry.symbol)"
         Task {
             await session.selectMarket(entry)
             showsMarket = true

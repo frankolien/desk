@@ -97,9 +97,11 @@ struct TradingShell: View {
                 MarketSearchScreen(
                     model: model, market: market, session: session,
                     onOrderFilled: orderFilled,
-                    onOpenTopTraders: { opensTopTraders = true; tab = .signals })
+                    onOpenTopTraders: { opensTopTraders = true; tab = .signals },
+                    isActive: tab == .search)
             }
         }
+        .modifier(SearchOpensOnSelection())
         .tint(.white)
         .onChange(of: tab) { _, _ in Haptics.selection() }
         .onChange(of: TokenOpenRequest.shared.pending) { _, target in if target != nil { tab = .search } }
@@ -270,6 +272,18 @@ struct TradingShell: View {
             try? await Task.sleep(for: .seconds(2.4))
             guard fillConfirmation == message else { return }
             fillConfirmation = nil
+        }
+    }
+}
+
+/// Since iOS 27 a search tab only stands apart from the others, as its own round button, when
+/// choosing it opens straight into the search field; otherwise it sits in the bar as a fifth tab.
+private struct SearchOpensOnSelection: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.tabViewSearchActivation(.searchTabSelection)
+        } else {
+            content
         }
     }
 }
