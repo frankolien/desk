@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 
 import { handleBets } from "./_bets.mjs";
 import { handleBoard } from "./_board.mjs";
+import { handleTraders, TRADER_VIEWS } from "./_traders-global.mjs";
 import { handlePerps } from "./_jupiter-perps.mjs";
 import { filter, headlines } from "./_news.mjs";
 import { handlePredictions } from "./_predictions.mjs";
@@ -58,6 +59,7 @@ export default async function handler(req, res) {
   if (/^meme-/.test(String(req.query.view))) return handleSolanaTokens(req, res);
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
   if (["predictions", "prediction", "prediction-history", "updown"].includes(req.query.view)) return handlePredictions(req, res);
+  if (TRADER_VIEWS.includes(req.query.view)) return handleTraders(req, res);
   if (["board", "board-event", "board-top", "board-leaders", "board-trader", "pulse", "kol-leaders"].includes(req.query.view)) return handleBoard(req, res);
   if (req.query.view === "usage") return handleUsage(req, res);
   if (req.query.view === "news") {
