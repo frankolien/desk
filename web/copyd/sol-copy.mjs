@@ -23,10 +23,20 @@ export const PROGRAMS = {
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const WSOL = "So11111111111111111111111111111111111111112";
 
+/// Jupiter Perps' instant trades, for an account that can pay: its oracle is updated in the same
+/// transaction behind a signature check, and its keeper and its own signer co-sign.
+export const PERPS_INSTANT = {
+  oracle: "DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e",
+  sigVerify: "Ed25519SigVerify111111111111111111111111111",
+  keeper: "Ag28fGtwtpnqassHURUBsQ1WfiyaWWzDDNs4Q28qHRjv",
+  signer: "perpSnt3NivMdD5DRFc7VmW6x7PuvQJGNyDTL74mEYx",
+};
+
 /// Programs whose instructions are opaque to the firewall and trusted as a whole: Jupiter's
-/// perps program and its swap routers. Anything they move happens inside their own rules.
-const VENUES = new Set([PROGRAMS.perps, PROGRAMS.metis, PROGRAMS.rfq, PROGRAMS.dflow]);
-const ALLOWED = new Set([...VENUES, PROGRAMS.system, PROGRAMS.computeBudget, PROGRAMS.token, PROGRAMS.token2022, PROGRAMS.associated]);
+/// perps program and oracle, and its swap routers. Anything they move happens inside their own rules.
+const VENUES = new Set([PROGRAMS.perps, PERPS_INSTANT.oracle, PROGRAMS.metis, PROGRAMS.rfq, PROGRAMS.dflow]);
+const SWAPS = new Set([PROGRAMS.metis, PROGRAMS.rfq, PROGRAMS.dflow]);
+const ALLOWED = new Set([...VENUES, PERPS_INSTANT.sigVerify, PROGRAMS.system, PROGRAMS.computeBudget, PROGRAMS.token, PROGRAMS.token2022, PROGRAMS.associated]);
 
 const isAddress = (value) => {
   try { return fromBase58(String(value ?? "")).length === 32; } catch { return false; }
@@ -162,18 +172,29 @@ function onCurve(bytes) { try { Point.fromHex(bytes); return true; } catch { ret
 
 export class FirewallError extends Error {}
 
-/// Throws unless the transaction is one a copy wallet may sign: the copy wallet is its only
-/// signer and fee payer; every program is Jupiter's or Solana's basic ones; and nothing at the top
-/// level moves money anywhere but the copy wallet's own accounts or its owner's.
+/// Throws unless the transaction is one a copy wallet may sign. Who signs is one of three shapes:
+/// the copy wallet alone, paying its own fee; a Jupiter Perps instant trade, the copy wallet paying
+/// with Jupiter's keeper and signer beside it; or a gasless swap, where only Jupiter's swap routers
+/// run and someone else pays the fee. Every program is Jupiter's or Solana's basic ones, and
+/// nothing at the top level moves money anywhere but the copy wallet's own accounts or its owner's.
 export function firewall(serialized, { copyWallet, owner }) {
   const refuse = (why) => { throw new FirewallError(why); };
   let read;
   try { read = readMessage(serialized); } catch { return refuse("The transaction can't be read."); }
-  if (read.signers.length !== 1 || read.signers[0] !== copyWallet) refuse("Only the copy wallet may sign, and it must pay the fee.");
+  const programs = new Set(read.instructions.map((ix) => ix.program));
+  const [payer, ...others] = read.signers;
+  const alone = read.signers.length === 1 && payer === copyWallet;
+  const instant = payer === copyWallet && others.length === 2 && others[0] === PERPS_INSTANT.keeper && others[1] === PERPS_INSTANT.signer && programs.has(PROGRAMS.perps);
+  const gasless = read.signers.length === 2 && others[0] === copyWallet && payer !== owner && [...programs].some((p) => SWAPS.has(p)) && !programs.has(PROGRAMS.perps) && !programs.has(PROGRAMS.system);
+  if (!alone && !instant && !gasless) refuse("Only the copy wallet may sign, beside Jupiter's own signers on a Jupiter trade.");
   const mine = new Set([copyWallet]);
   const ours = (account, mint, program) => account !== null && (account === tokenAccount(copyWallet, mint, program) || account === tokenAccount(owner, mint, program));
   for (const { program, accounts, data } of read.instructions) {
     if (!ALLOWED.has(program)) refuse(`A program Desk doesn't allow is in it: ${program}.`);
+    if (program === PERPS_INSTANT.sigVerify) {
+      if (accounts.length) refuse("A signature check that names accounts is in it.");
+      continue;
+    }
     if (VENUES.has(program) || program === PROGRAMS.computeBudget) continue;
     if (program === PROGRAMS.associated) {
       // Create and create-idempotent only: recover-nested moves tokens.
@@ -210,6 +231,51 @@ export function firewall(serialized, { copyWallet, owner }) {
     refuse("A token instruction Desk doesn't allow is in it (approve, authority, burn or mint).");
   }
   return read;
+}
+
+// ---------- paying out ----------
+
+/// The copy wallet's USDC back to its owner: the owner's USDC account made if missing (paid by
+/// the copy wallet), then `usdcRaw` moved into it. With `lamports`, that much SOL goes too (on
+/// turning off, what's left of the float). Only the owner can receive it; the firewall holds that.
+export function payoutTransaction({ copyWallet, owner, usdcRaw = 0n, lamports = 0n, blockhash, compile }) {
+  const instructions = [];
+  if (BigInt(usdcRaw) > 0n) {
+    const data = Buffer.alloc(10);
+    data[0] = 12;
+    data.writeBigUInt64LE(BigInt(usdcRaw), 1);
+    data[9] = 6;
+    instructions.push(
+      {
+        programId: PROGRAMS.associated, data: Buffer.from([1]),
+        keys: [
+          { pubkey: copyWallet, isSigner: true, isWritable: true },
+          { pubkey: tokenAccount(owner, USDC), isSigner: false, isWritable: true },
+          { pubkey: owner, isSigner: false, isWritable: false },
+          { pubkey: USDC, isSigner: false, isWritable: false },
+          { pubkey: PROGRAMS.system, isSigner: false, isWritable: false },
+          { pubkey: PROGRAMS.token, isSigner: false, isWritable: false },
+        ],
+      },
+      {
+        programId: PROGRAMS.token, data,
+        keys: [
+          { pubkey: tokenAccount(copyWallet, USDC), isSigner: false, isWritable: true },
+          { pubkey: USDC, isSigner: false, isWritable: false },
+          { pubkey: tokenAccount(owner, USDC), isSigner: false, isWritable: true },
+          { pubkey: copyWallet, isSigner: true, isWritable: false },
+        ],
+      },
+    );
+  }
+  if (BigInt(lamports) > 0n) {
+    const data = Buffer.alloc(12);
+    data.writeUInt32LE(2, 0);
+    data.writeBigUInt64LE(BigInt(lamports), 4);
+    instructions.push({ programId: PROGRAMS.system, data, keys: [{ pubkey: copyWallet, isSigner: true, isWritable: true }, { pubkey: owner, isSigner: false, isWritable: true }] });
+  }
+  if (!instructions.length) throw new Error("nothing to pay out");
+  return compile({ payer: copyWallet, blockhash, instructions });
 }
 
 // ---------- copying perps ----------
