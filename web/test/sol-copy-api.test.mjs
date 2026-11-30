@@ -224,3 +224,24 @@ test("a shadow run can be turned on with no budget: nothing is sent and nothing 
   assert.equal(rpc.sent.length, 0);
   assert.equal(await store.get(SC.custody), null);
 });
+
+test("a shadow copy wallet can be funded later to go live, within the beta, and only by its owner's signed transfer", async () => {
+  const { turnOn, store, rpc, call, owner, signFunding, signedCall } = setup({ live: true });
+  await turnOn({ amount: 0, tamper: (b) => ({ ...b, amount: 0, funding: undefined }) });
+  const asked = await call("sol-funding", { body: { owner: owner.address, amount: 20 } });
+  assert.equal(asked.status, 200, JSON.stringify(asked.body));
+  const forged = Buffer.from(asked.body.transaction, "base64");
+  const funded = await call("sol-fund", { body: { owner: owner.address, amount: 20, funding: forged.toString("base64") } });
+  assert.equal(funded.status, 403, "an unsigned transfer is refused");
+  const ok = await call("sol-fund", { body: { owner: owner.address, amount: 20, funding: signFunding(asked.body.transaction) } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.copier.budget, 20);
+  assert.equal(await store.get(SC.custody), "20");
+  assert.equal(rpc.sent.length, 1);
+  // Past the beta's per-wallet budget is refused before anything is built.
+  const over = await call("sol-funding", { body: { owner: owner.address, amount: 81 } });
+  assert.equal(over.status, 403);
+  const live = await signedCall("sol-rules", { mode: "live" });
+  assert.equal(live.status, 200, JSON.stringify(live.body));
+  assert.equal(live.body.copier.rules.mode, "live");
+});

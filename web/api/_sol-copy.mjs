@@ -194,6 +194,7 @@ export async function handleSolCopy({ action, req, deps, text, now, header }) {
   if (action === "sol-prepare") return prepare({ store, deps, now, body: body() });
   if (action === "sol-funding") return funding({ store, deps, now, body: body() });
   if (action === "sol-enable") return enable({ store, deps, now, body: body() });
+  if (action === "sol-fund") return addFunds({ store, deps, body: body() });
   const signed = Object.keys(SIGNED);
   if (!signed.includes(action)) refuse(404, "No such Auto-Copy action.");
   if (text === null) refuse(415, "Send the body as text/plain, exactly as it was signed.");
@@ -247,15 +248,42 @@ function budgetOf(value) {
   return amount;
 }
 
+/// The funding transfer to sign: into the copy wallet being set up, or, once Auto-Copy is on, into
+/// the one it has, as long as the budget stays within the beta's.
 async function funding({ store, deps, now, body }) {
   const owner = String(body.owner ?? "");
   invited(deps, owner);
-  const pending = parse(await store.get(SC.pending(owner)));
-  if (!pending || now() - pending.createdAt > PENDING_FRESH_MS) refuse(409, "That setup expired. Start again.");
   const amount = budgetOf(body.amount);
+  const on = await current(store, owner);
+  let copyWallet;
+  if (on) {
+    if (on.stage !== "on") refuse(409, "This copy wallet is closing.");
+    if (Number(on.budget ?? 0) + amount > BETA.budget) refuse(403, `During the beta a copy wallet holds at most ${BETA.budget} AUSD.`);
+    copyWallet = on.copyWallet;
+  } else {
+    const pending = parse(await store.get(SC.pending(owner)));
+    if (!pending || now() - pending.createdAt > PENDING_FRESH_MS) refuse(409, "That setup expired. Start again.");
+    copyWallet = pending.copyWallet;
+  }
   const latest = await deps.solanaRpc("getLatestBlockhash", [{ commitment: "finalized" }]);
-  const transaction = fundingTransaction({ owner, copyWallet: pending.copyWallet, amount, blockhash: latest.value.blockhash });
-  return { transaction: transaction.toString("base64"), copyWallet: pending.copyWallet, amount };
+  const transaction = fundingTransaction({ owner, copyWallet, amount, blockhash: latest.value.blockhash });
+  return { transaction: transaction.toString("base64"), copyWallet, amount };
+}
+
+/// Money into a copy wallet that's already on: the owner-signed transfer is checked byte for byte
+/// against Desk's, the beta's totals are held, and the budget grows only once it has landed.
+async function addFunds({ store, deps, body }) {
+  const owner = String(body.owner ?? "");
+  invited(deps, owner);
+  const copier = await current(store, owner);
+  if (!copier || copier.stage !== "on") refuse(404, "Solana Auto-Copy isn't on for this account.");
+  const amount = budgetOf(body.amount);
+  if (Number(copier.budget ?? 0) + amount > BETA.budget) refuse(403, `During the beta a copy wallet holds at most ${BETA.budget} AUSD.`);
+  await fund({ store, deps, owner, copyWallet: copier.copyWallet, amount, funding: body.funding });
+  const fresh = parse(await store.get(SC.copier(owner))) ?? copier;
+  const next = { ...fresh, budget: Math.round((Number(fresh.budget ?? 0) + amount) * 100) / 100, withdraw: null };
+  await write(store, next);
+  return { funded: amount, copier: publicSolView(next) };
 }
 
 async function enable({ store, deps, now, body }) {
