@@ -157,6 +157,7 @@ struct MarketSearchScreen: View {
     @State private var perpSparks = TickerSparklines()
     @State private var coinSparks = TickerSparklines()
     @Namespace private var navigationSpace
+    @FocusState private var typing: Bool
 
     private var looksLikeAName: Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -225,6 +226,22 @@ struct MarketSearchScreen: View {
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                         .frame(maxWidth: .infinity)
+                        .overlay(alignment: .trailing) {
+                            if query.isEmpty {
+                                Button {
+                                    query = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                } label: {
+                                    Text("Paste")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .foregroundStyle(DeskColor.nightText.color)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 32)
+                                        .background(Color.white.opacity(0.12), in: Capsule())
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(DeskPressStyle())
+                            }
+                        }
                         .padding(.top, 10)
 
                     let people = peopleRows
@@ -415,11 +432,10 @@ struct MarketSearchScreen: View {
             .refreshable { if Showcase.spotTrading { await discovery.refresh() } }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom) {
-                field
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
+            .searchable(text: $query, prompt: "Search anything")
+            .searchFocused($typing)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
             .navigationDestination(isPresented: $showsMarket) {
                 PerpDetailScreen(
                     model: model, market: market, session: session,
@@ -485,6 +501,7 @@ struct MarketSearchScreen: View {
             .onAppear {
                 let arguments = ProcessInfo.processInfo.arguments
                 if let index = arguments.firstIndex(of: "-search-demo"), arguments.indices.contains(index + 1) { query = arguments[index + 1] }
+                if arguments.contains("-search-focus") { typing = true }
             }
             #endif
             .fullScreenCover(item: $selectedPerson) { wallet in
@@ -504,50 +521,6 @@ struct MarketSearchScreen: View {
                 _ = TokenOpenRequest.shared.take()
             }
         }
-    }
-
-    private var field: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DeskColor.nightMuted.color)
-            TextField("", text: $query, prompt: Text("Search anything")
-                .foregroundStyle(DeskColor.nightMuted.color))
-                .font(.system(size: 16, weight: .medium, design: .rounded))
-                .foregroundStyle(DeskColor.nightText.color)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-            if !query.isEmpty {
-                // A glyph-sized target next to a glass edge is easy to miss; the whole corner clears.
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(DeskColor.nightMuted.color)
-                        .frame(width: 40, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            } else {
-                Button {
-                    query = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                } label: {
-                    Text("Paste")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(DeskColor.nightText.color)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(Color.white.opacity(0.12), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(DeskPressStyle())
-            }
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .frame(height: 52)
-        .perpSearchGlass(in: Capsule())
     }
 
     private func toggle(_ id: UInt32) {
