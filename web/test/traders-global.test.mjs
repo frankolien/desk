@@ -43,6 +43,37 @@ test("a board that can't be read leaves the others standing, and says which", as
   assert.equal(out.period, "7d");
 });
 
+test("a trader's row and page give one figure for the week", async () => {
+  // The board says 5.4M for an account whose own last seven days made 1.8M.
+  const portfolio = (week) => [["perpWeek", { pnlHistory: [[NOW - 7 * DAY, "0"], [NOW, String(week)]], vlm: "0" }]];
+  const own = { [EVM(4)]: 1_785_727.96, [EVM(3)]: 4_900_000 };
+  const fetchImpl = async (url, init = {}) => {
+    if (url.includes("stats-data.hyperliquid")) return { ok: true, json: async () => ({ leaderboardRows: [board(EVM(4), 5_418_321, 33_000_000, 42_000_000), board(EVM(3), 4_900_000, 712_000_000, 32_000_000, "BobbyBigSize"), board(EVM(5), 300_000, 9_000_000, 2_000_000)] }) };
+    if (url.includes("api.hyperliquid")) {
+      const asked = JSON.parse(init.body);
+      if (asked.type === "portfolio" && asked.user in own) return { ok: true, json: async () => portfolio(own[asked.user]) };
+      if (asked.type === "portfolio") throw new Error("down");
+      if (asked.type === "userFills") return { ok: true, json: async () => [] };
+      if (asked.type === "clearinghouseState") return { ok: true, json: async () => ({ marginSummary: { accountValue: "1" }, assetPositions: [] }) };
+    }
+    if (url.includes("mobula")) return { ok: true, json: async () => ({ data: [] }) };
+    throw new Error(`unexpected ${url}`);
+  };
+  const kv = new Map();
+  const store = {
+    get: async (key) => kv.get(key) ?? null, set: async (key, value) => { kv.set(key, value); return true; }, del: async () => 1,
+    hmget: async () => [null], pipeline: async () => [],
+  };
+  const out = await globalLeaders({ fetchImpl, store, now: NOW, background: () => {} });
+  const rows = out.traders.filter((t) => t.source === "hyperliquid").map((t) => [t.address, t.pnl]);
+  // Ranked by each account's own week; one that couldn't be asked keeps the board's.
+  assert.deepEqual(rows, [[EVM(3), 4_900_000], [EVM(4), 1_785_727.96], [EVM(5), 300_000]]);
+  const record = await traderRecord({ fetchImpl, store, address: EVM(4), now: NOW });
+  assert.equal(record.stats.pnl7d, 1_785_727.96);
+  // A wallet on no board is worked out from its own trades, as before.
+  assert.equal((await traderRecord({ fetchImpl, store, address: EVM(8), now: NOW })).stats.pnl7d, 0);
+});
+
 test("chains are named as people know them, with Desk's own index", () => {
   assert.deepEqual([chainName("evm:1"), chainName("evm:56"), chainName("solana:solana"), chainName("evm:999", "HyperEVM"), chainName("evm:999")], ["Ethereum", "BNB Chain", "Solana", "HyperEVM", "evm:999"]);
   assert.deepEqual([chainIndex("evm:8453"), chainIndex("solana:solana"), chainIndex("hyperliquid")], ["8453", "501", null]);

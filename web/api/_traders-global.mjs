@@ -83,9 +83,14 @@ export async function hyperliquidLeaders({ fetchImpl = fetch, store = null } = {
   const response = await fetchImpl(HYPERLIQUID_BOARD, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`hyperliquid board ${response.status}`);
   const rows = (await response.json())?.leaderboardRows;
-  const traders = rankHyperliquid(rows);
-  if (!traders.length) throw new Error("hyperliquid board empty");
+  const candidates = rankHyperliquid(rows);
+  if (!candidates.length) throw new Error("hyperliquid board empty");
   if (store) await keepNames(store, rows).catch(() => {});
+  // The board's week and an account's own last seven days can be millions apart. The account's
+  // own figure is what its profile shows, so it is what ranks it here.
+  const weeks = await each(candidates, 4, (t) => hyperliquidWeek(fetchImpl, t.address));
+  const traders = candidates.map((t, i) => (weeks[i] == null ? t : { ...t, pnl: cents(weeks[i]) })).filter((t) => t.pnl > 0).sort((a, b) => b.pnl - a.pnl);
+  if (!traders.length) throw new Error("hyperliquid board empty");
   return traders;
 }
 
@@ -155,7 +160,7 @@ async function jupiterBetRows({ fetchImpl }) {
 
 export const SOURCES = [
   // Hyperliquid's best week is in the millions: unbounded, its top fifty would be the whole list.
-  { id: "hyperliquid", label: "Hyperliquid perps", freshMs: 30 * 60_000, listed: 12, read: hyperliquidLeaders },
+  { id: "hyperliquid", label: "Hyperliquid perps", freshMs: 30 * 60_000, listed: 12, version: 2, read: hyperliquidLeaders },
   // Built from some two hundred reads, which takes minutes: never while someone waits.
   { id: "spot", label: "Tokens on Ethereum, Base and BNB Chain", freshMs: 2 * 3_600_000, slow: true, read: spotLeaders },
   { id: "kol", label: "Known traders on Solana", freshMs: 15 * 60_000, listed: 15, read: kolRows },
@@ -180,9 +185,20 @@ export function mergeLeaders(boards, { limit = 60 } = {}) {
   return [...byAddress.values()].sort((a, b) => b.pnl - a.pnl).slice(0, limit);
 }
 
+const boardKey = (source) => `swr:top:${source.version ?? 1}:${source.id}`;
+
+/// What the rankings last said this wallet made in the week, across the boards it is on; null
+/// when it is on none. A profile repeats this, so a trader's row and page give one figure.
+export async function rankedWeek(store, wallet) {
+  if (!store) return null;
+  const boards = await Promise.all(SOURCES.map((source) => store.get(boardKey(source)).then((text) => JSON.parse(text ?? "null")?.value).catch(() => null)));
+  const mine = boards.flatMap((rows) => (Array.isArray(rows) ? rows : []).filter((row) => (evmAddress(row?.address) ? row.address.toLowerCase() : row?.address) === wallet));
+  return mine.length ? cents(mine.reduce((sum, row) => sum + (num(row.pnl) ?? 0), 0)) : null;
+}
+
 export async function globalLeaders({ fetchImpl = fetch, store = null, now = Date.now(), background = waitUntil } = {}) {
   const read = await Promise.all(SOURCES.map(async (source) => {
-    const key = `swr:top:1:${source.id}`;
+    const key = boardKey(source);
     const build = () => lastGood(store, key, { freshMs: source.freshMs, keepS: 86_400, background }, () => source.read({ fetchImpl, store, now }));
     try {
       if (source.slow && store && !(await store.get(key).catch(() => null))) {
@@ -389,8 +405,11 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
     ...(Array.isArray(state?.assetPositions) ? state.assetPositions : []).map((entry) => openPerp(entry, cycles.open)).filter(Boolean),
     ...(held ?? []).map(openSpot).filter(Boolean),
   ].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const stats = statsOf(closed, now, { perpWeek: fills?.length ? perpWeek : null, closes: (fills ?? []).filter(perpFill).map((f) => num(f.closedPnl) ?? 0).filter((pnl) => pnl !== 0) });
+  const ranked = await rankedWeek(store, wallet).catch(() => null);
+  if (ranked != null) stats.pnl7d = ranked;
   return {
-    address: wallet, name: named ? String(named) : null, stats: statsOf(closed, now, { perpWeek: fills?.length ? perpWeek : null, closes: (fills ?? []).filter(perpFill).map((f) => num(f.closedPnl) ?? 0).filter((pnl) => pnl !== 0) }), open: open.map(withId), closed: closed.map(withId),
+    address: wallet, name: named ? String(named) : null, stats, open: open.map(withId), closed: closed.map(withId),
     activity: activityOf(swaps, cycles),
     covers: { tokens: recent != null || best != null, holdings: held != null, perps: evm ? fills != null : jupiter != null },
     perpAccount: num(state?.marginSummary?.accountValue),
@@ -521,7 +540,7 @@ export async function handleTraders(req, res, { fetchImpl = fetch, store = redis
     if (!evmAddress(address) && !solanaAddress(address)) return res.status(400).json({ error: "A wallet address is required." });
     const wallet = evmAddress(address) ? address.toLowerCase() : address;
     if (view === "trader-record") {
-      const { value, stale } = await lastGood(store, `swr:trader-record:2:${wallet}`, { freshMs: 60_000, keepS: 3_600 }, () => traderRecord({ fetchImpl, store, address: wallet }));
+      const { value, stale } = await lastGood(store, `swr:trader-record:3:${wallet}`, { freshMs: 60_000, keepS: 3_600 }, () => traderRecord({ fetchImpl, store, address: wallet }));
       res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
       return res.status(200).json({ observedAt: Date.now(), stale, ...value });
     }
