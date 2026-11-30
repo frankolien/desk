@@ -15,9 +15,6 @@ struct AddFundsSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The way this phone added money last, marked "Last used" on its row.
     @AppStorage("desk.deposit.lastMethod") private var lastMethod = ""
-    @State private var showsSwap = false
-    @State private var showsUSDC = false
-    @State private var usdc: (raw: Int128, decimals: Int)?
     @State private var addresses = DepositAddresses()
     @State private var path: [DepositNetwork] = []
     /// Each screen's own height, so the sheet is as tall as what's on it and no taller.
@@ -85,24 +82,6 @@ struct AddFundsSheet: View {
                         Text("On its way")
                     }
                 }
-                if model.swappableMON != nil || (mainnet && (usdc?.raw ?? 0) > 0) {
-                    Section {
-                        if let spare = model.swappableMON {
-                            Button { showsSwap = true } label: {
-                                way("Convert MON", detail: "\(spare.display(fractionDigits: 2)) MON in your wallet", icon: DepositIcon(symbol: "arrow.triangle.2.circlepath", color: .purple, bounce: appeared))
-                            }
-                        }
-                        if mainnet, let usdc, usdc.raw > 0 {
-                            Button { showsUSDC = true } label: {
-                                way("Convert USDC", detail: "\(USDCSwapModel.readable(usdc.raw, decimals: usdc.decimals)) USDC in your wallet", icon: DepositIcon(symbol: "dollarsign.arrow.circlepath", color: .blue, bounce: appeared))
-                            }
-                        }
-                    } header: {
-                        Text("Already in your wallet")
-                    } footer: {
-                        Text("Turns into AUSD in a few seconds.")
-                    }
-                }
                 if hasStatus {
                     Section {
                         statusLines
@@ -159,17 +138,6 @@ struct AddFundsSheet: View {
                 await TradeAlerts.shared.askForDeposits()
             }
         }
-        .sheet(isPresented: $showsSwap) {
-            SwapSheet(model: model) { showsSwap = false }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showsUSDC, onDismiss: { Task { await loadUSDC(); await model.refreshBalances() } }) {
-            USDCSwapSheet(model: model) { showsUSDC = false }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
-        .task { await loadUSDC() }
         .task {
             bank.bind(wallet: model.address?.checksummed)
             await bank.load()
@@ -233,11 +201,6 @@ struct AddFundsSheet: View {
             }
         }
         .font(.footnote)
-    }
-
-    private func loadUSDC() async {
-        guard mainnet, let token = try? AppModel.ethereumAddress(String(ChainTable.monadUSDC.dropFirst(2))) else { return }
-        usdc = try? await model.tokenBalance(token)
     }
 
     @ViewBuilder private var primary: some View {
