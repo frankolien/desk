@@ -127,12 +127,18 @@ public struct PriceAxis: Sendable, Equatable {
         return String(format: "%.\(places)f", value)
     }
 
+    /// Whole dollars with thousands separators. Written out by hand: a chart asks for a dozen of
+    /// these on every frame of a scrub, and a NumberFormatter apiece cost more than the drawing.
     static func grouped(_ value: Double) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        formatter.locale = Locale(identifier: "en_US")
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value)
+        guard value.isFinite, abs(value) < 1e18 else { return String(format: "%.0f", value) }
+        let digits = String(Int64(abs(value).rounded()))
+        var out = ""
+        out.reserveCapacity(digits.count + digits.count / 3 + 1)
+        for (offset, digit) in digits.enumerated() {
+            if offset > 0, (digits.count - offset) % 3 == 0 { out.append(",") }
+            out.append(digit)
+        }
+        return value < 0 && out != "0" ? "-" + out : out
     }
 
     static func niceStep(_ raw: Double) -> Double {

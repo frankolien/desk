@@ -8,24 +8,24 @@ import UIKit
 /// and liquidation lines all agree. The newest candle closes at Jupiter's price.
 @MainActor @Observable
 final class SolanaPerpChart {
-    enum Interval: String, CaseIterable, Identifiable {
-        case m5 = "5m", m15 = "15m", h1 = "1h", h4 = "4h", d1 = "1d"
-        var id: String { rawValue }
-        var label: String { self == .h1 ? "1H" : self == .h4 ? "4H" : self == .d1 ? "1D" : rawValue }
-        var seconds: Double {
-            switch self {
-            case .m5: 300
-            case .m15: 900
-            case .h1: 3_600
-            case .h4: 14_400
-            case .d1: 86_400
-            }
-        }
-    }
+    /// Hyperliquid's bar sizes, each named as the time it covers on a line and as its bar on candles.
+    static let series = [
+        ChartSeries(id: "1m", range: "1H", bar: "1m", span: 60, load: 240),
+        ChartSeries(id: "15m", range: "1D", bar: "15m", span: 96, load: 288),
+        ChartSeries(id: "1h", range: "1W", bar: "1h", span: 168, load: 336),
+        ChartSeries(id: "4h", range: "1M", bar: "4h", span: 180, load: 360),
+        ChartSeries(id: "1d", range: "All", bar: "1d", span: 1_000, load: 1_000),
+    ]
+    static let more = [
+        ChartSeries(id: "5m", range: "8H", bar: "5m", span: 96, load: 288),
+        ChartSeries(id: "30m", range: "3D", bar: "30m", span: 144, load: 288),
+    ]
+    private static let seconds: [String: Double] = ["1m": 60, "5m": 300, "15m": 900, "30m": 1_800, "1h": 3_600, "4h": 14_400, "1d": 86_400]
 
     private(set) var candles: [ChartCandle] = []
     private(set) var failed = false
-    var interval: Interval = .m15 { didSet { if interval != oldValue { candles = [] } } }
+    /// The chart keeps the last range on screen while this one loads, so the old candles go at once.
+    var series = SolanaPerpChart.series[1] { didSet { if series != oldValue { candles = [] } } }
 
     /// Fresh candles every ten seconds while the page is open.
     func run(symbol: String, price: @escaping () -> Double?) async {
@@ -36,33 +36,34 @@ final class SolanaPerpChart {
     }
 
     func load(symbol: String, price: Double?) async {
-        let asked = interval
-        guard let url = URL(string: "https://api.hyperliquid.xyz/info") else { return }
+        let asked = series
+        guard let url = URL(string: "https://api.hyperliquid.xyz/info"), let bar = Self.seconds[asked.id] else { return }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let now = Date.now.timeIntervalSince1970
-        let body: [String: Any] = ["type": "candleSnapshot", "req": ["coin": symbol, "interval": asked.rawValue,
-                                   "startTime": Int((now - asked.seconds * 120) * 1000), "endTime": Int(now * 1000)]]
+        let body: [String: Any] = ["type": "candleSnapshot", "req": ["coin": symbol, "interval": asked.id,
+                                   "startTime": Int((now - bar * Double(asked.load)) * 1000), "endTime": Int(now * 1000)]]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !rows.isEmpty else {
             if candles.isEmpty { failed = true }
             return
         }
-        guard asked == interval else { return }
+        guard asked == series else { return }
         let raw: [ChartCandle] = rows.compactMap { row in
             let value = { (key: String) in (row[key] as? String).flatMap(Double.init) }
             guard let open = value("o"), let high = value("h"), let low = value("l"), let close = value("c"), let start = row["t"] as? Double else { return nil }
             return ChartCandle(open: open, high: high, low: low, close: close, volume: value("v"), time: start / 1000)
         }
-        candles = Self.aligned(raw, to: price)
+        let next = Self.aligned(raw, to: price)
+        if next != candles { candles = next }
         failed = false
     }
 
     /// The newest candle follows the live price between loads.
     func follow(_ price: Double?) {
-        guard let price, let newest = candles.last else { return }
+        guard let price, let newest = candles.last, newest.close != price else { return }
         candles[candles.count - 1] = ChartCandle(open: newest.open, high: max(newest.high, price), low: min(newest.low, price), close: price,
                                                  volume: newest.volume, time: newest.time)
     }
@@ -96,6 +97,7 @@ struct SolanaPerpDetailScreen: View {
     @State private var tickTint: DeskRGB?
     @State private var tickFade: Task<Void, Never>?
     @State private var scrubbing = false
+    @State private var readout = ChartReadout()
     @State private var tab: Tab = .pool
     @State private var openTrader: String?
     @State private var detail: SolanaPerpMarketDetail?
@@ -115,8 +117,10 @@ struct SolanaPerpDetailScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     priceRow.padding(.top, 24)
-                    chartView.padding(.top, 18)
-                    intervals.padding(.top, 14)
+                    SolanaPerpChartSection(chart: chart, guides: guides, readout: readout) { active in
+                        withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }
+                    }
+                    .padding(.top, 18)
                     if !held.isEmpty {
                         VStack(spacing: 10) {
                             ForEach(held) { position in positionCard(position) }
@@ -150,7 +154,7 @@ struct SolanaPerpDetailScreen: View {
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(scrubbing)
         .perpsIntro()
-        .task(id: chart.interval) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
+        .task(id: chart.series) { await chart.run(symbol: symbol) { [account, symbol] in account.market(symbol)?.price } }
         .task { await account.keepFresh(wallet: app.address?.checksummed, every: 5) }
         .task { await SolanaPerpLive.shared.watch() }
         .onChange(of: market?.price) { _, price in chart.follow(price) }
@@ -219,7 +223,8 @@ struct SolanaPerpDetailScreen: View {
     private var priceRow: some View {
         let change = market?.change
         let up = (change ?? 0) >= 0
-        return VStack(alignment: .leading, spacing: 6) {
+        return ChartHeadline(readout: readout, format: SolanaPerpFormat.price) {
+        VStack(alignment: .leading, spacing: 6) {
             AmountText(market?.price.map(SolanaPerpFormat.price) ?? "—", size: 40, colour: tickTint ?? DeskColor.nightText)
                 .contentTransition(.numericText())
                 .animation(.snappy(duration: 0.25), value: market?.price)
@@ -248,26 +253,6 @@ struct SolanaPerpDetailScreen: View {
             }
             .foregroundStyle(change == nil ? DeskColor.nightMuted.color : up ? DeskColor.rise.color : DeskColor.fall.color)
         }
-    }
-
-    @ViewBuilder private var chartView: some View {
-        if !chart.candles.isEmpty {
-            CandlestickChart(candles: chart.candles, guides: guides) { active in
-                withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }
-            }
-            .frame(height: 260)
-            .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
-        } else if chart.failed {
-            ContentUnavailableView("Chart unavailable", systemImage: "chart.xyaxis.line",
-                                   description: Text("The price above is live; the chart will be back shortly."))
-                .frame(height: 260)
-        } else {
-            VStack(spacing: 18) {
-                SkeletonRow(widthFraction: 0.88)
-                SkeletonRow(widthFraction: 0.64)
-                SkeletonRow(widthFraction: 0.76)
-            }
-            .frame(height: 260)
         }
     }
 
@@ -284,27 +269,6 @@ struct SolanaPerpDetailScreen: View {
             }
             return lines
         }
-    }
-
-    private var intervals: some View {
-        HStack {
-            ForEach(SolanaPerpChart.Interval.allCases) { interval in
-                let selected = chart.interval == interval
-                Button {
-                    Haptics.selection()
-                    chart.interval = interval
-                } label: {
-                    Text(interval.label)
-                        .foregroundStyle(selected ? DeskColor.nightText.color : DeskColor.nightMuted.color)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .modifier(SelectedIntervalGlass(selected: selected))
-            }
-        }
-        .font(.system(size: 13, weight: .bold, design: .rounded))
     }
 
     private func positionCard(_ position: SolanaPerpPosition) -> some View {
@@ -555,5 +519,31 @@ struct SolanaPerpDetailScreen: View {
             working = nil
             acting = nil
         }
+    }
+}
+
+/// The chart and the row under it, as their own view: a price tick moves the newest candle and
+/// redraws this, not the page around it.
+private struct SolanaPerpChartSection: View {
+    let chart: SolanaPerpChart
+    let guides: [PriceGuide]
+    let readout: ChartReadout
+    let onScrub: (Bool) -> Void
+    @ChartModeChoice(default: .candles) private var mode
+
+    var body: some View {
+        VStack(spacing: 14) {
+            PriceChart(candles: chart.candles, mode: mode, span: chart.series.span, guides: guides,
+                       loading: chart.candles.isEmpty && !chart.failed, emptyText: "The price above is live; the chart will be back shortly.",
+                       readout: readout, onScrub: onScrub)
+                .frame(height: 260)
+                .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
+            ChartRail(series: SolanaPerpChart.series, more: SolanaPerpChart.more, selection: chart.series.id, mode: $mode) { item in
+                chart.series = item
+            }
+        }
+        #if DEBUG
+        .task { if let asked = ChartSeries.rehearsed(in: SolanaPerpChart.series + SolanaPerpChart.more) { chart.series = asked } }
+        #endif
     }
 }

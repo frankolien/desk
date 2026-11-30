@@ -215,8 +215,7 @@ struct HolderPositionSheet: View {
                     VStack(alignment: .leading, spacing: 0) {
                         who
                         marketRow.padding(.top, 22)
-                        chart.padding(.top, 18)
-                        CandleIntervalRail(market: market).padding(.top, 16)
+                        PerplChartSection(market: market, height: 230, guides: guides).padding(.top, 18)
                         card.padding(.top, 22)
                         if !closedHere.isEmpty { closed.padding(.top, 26) }
                     }
@@ -310,15 +309,6 @@ struct HolderPositionSheet: View {
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(market.trend.color)
             }
-        }
-    }
-
-    @ViewBuilder private var chart: some View {
-        if !market.candles.isEmpty {
-            CandlestickChart(candles: market.candles.map { $0.chartCandle(scale: scale) }, guides: guides)
-                .frame(height: 230)
-        } else {
-            SkeletonBlock(height: 230, cornerRadius: 14)
         }
     }
 

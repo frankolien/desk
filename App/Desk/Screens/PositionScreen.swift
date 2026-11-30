@@ -117,7 +117,6 @@ struct PositionScreen: View {
                     heading
                     priceBlock.padding(.top, 20)
                     chart(figures).padding(.top, 20)
-                    CandleIntervalRail(market: market).padding(.top, 14)
                     tabStrip.padding(.top, 20)
                     tabContent(figures).padding(.top, 16)
 
@@ -387,24 +386,10 @@ struct PositionScreen: View {
         return guides
     }
 
-    @ViewBuilder
     private func chart(_ figures: PositionFigures) -> some View {
-        if !market.candles.isEmpty, let config = market.market?.config {
-            let scale = pow(10.0, Double(config.priceDecimals))
-            CandlestickChart(
-                candles: market.candles.map { $0.chartCandle(scale: scale) },
-                guides: guides(figures, scale: scale))
-                .frame(height: 250)
-                .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
-                .overlay(alignment: .topTrailing) { ChartExpandButton { showsStudio = true } }
-        } else {
-            VStack(spacing: 18) {
-                SkeletonRow(widthFraction: 0.88)
-                SkeletonRow(widthFraction: 0.64)
-                SkeletonRow(widthFraction: 0.76)
-            }
-            .frame(height: 250)
-        }
+        let scale = pow(10.0, Double(market.market?.config.priceDecimals ?? 0))
+        return PerplChartSection(market: market, height: 250, guides: guides(figures, scale: scale),
+                                 onExpand: { showsStudio = true })
     }
 
     /// An estimate at the taker rate, not a quote: Perpl has charged closes since contract 1.7.5.

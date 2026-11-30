@@ -89,6 +89,10 @@ targets:
         # Dark only. A trading app on a near-black ground has no light mode to test, and
         # in thirty-one days an untested one is a liability rather than a feature.
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        # Keys Xcode will not generate from a build setting are merged in from this file. It holds
+        # one: CADisableMinimumFrameDurationOnPhone, which lets a chart that is being dragged or
+        # is coasting draw at 120 Hz on ProMotion phones instead of being held to 60.
+        INFOPLIST_FILE: App/Config/Desk-Info.plist
         # Desk uses exempt cryptography for passkeys, HTTPS and transaction signatures;
         # it does not ship non-exempt encryption. This suppresses the export-compliance
         # questionnaire for each uploaded build.

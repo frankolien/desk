@@ -203,6 +203,19 @@ final class MarketModel {
         Task { await syncLiveSubscriptions() }
     }
 
+    /// A bar size and how many bars of it to hold, set together so the candles are fetched once.
+    func selectCandles(interval seconds: Int, depth: Int) {
+        let clamped = min(max(depth, Self.defaultCandleDepth), Self.candleCap)
+        let deeper = clamped > candleDepth
+        candleDepth = clamped
+        if seconds != candleIntervalSeconds {
+            selectCandleInterval(seconds)
+        } else if deeper {
+            lastCandleFetch = nil
+            Task { await refreshCandles() }
+        }
+    }
+
     func setCandleDepth(_ depth: Int) {
         let clamped = min(max(depth, Self.defaultCandleDepth), Self.candleCap)
         guard clamped != candleDepth else { return }

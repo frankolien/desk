@@ -991,6 +991,7 @@ struct PerpDetailScreen: View {
     @State private var tickTint: DeskRGB?
     @State private var tickFade: Task<Void, Never>?
     @State private var scrubbing = false
+    @State private var readout = ChartReadout()
     @AppStorage("desk.watchlist") private var savedIDs = ""
     @Environment(\.duoPosture) private var duoPosture
 
@@ -1008,7 +1009,6 @@ struct PerpDetailScreen: View {
                         detailHeader
                         priceRow.padding(.top, 22)
                         chart(height: duoPage == .stacked ? 190 : 400).padding(.top, 18)
-                        ranges.padding(.top, 14)
                         if let held = heldHere { yourPosition(held).padding(.top, 22) }
                     }
                     .padding(.horizontal, 20)
@@ -1036,7 +1036,6 @@ struct PerpDetailScreen: View {
                         detailHeader
                         priceRow.padding(.top, 26)
                         chart(height: 250).padding(.top, 20)
-                        ranges.padding(.top, 16)
                         if let held = heldHere { yourPosition(held).padding(.top, 22) }
                         if Showcase.marketChat {
                             MarketChatPreview(chat: chat) { showsChat = true }.padding(.top, 26)
@@ -1365,6 +1364,7 @@ struct PerpDetailScreen: View {
 
     private var priceRow: some View {
         HStack(alignment: .top) {
+            ChartHeadline(readout: readout) {
             VStack(alignment: .leading, spacing: 6) {
                 AmountText(market.liveText == "—" ? "—" : "$" + market.liveText, size: 40, colour: tickTint ?? DeskColor.nightText)
                     .contentTransition(.numericText())
@@ -1401,6 +1401,7 @@ struct PerpDetailScreen: View {
                 }
                 .foregroundStyle(market.trend.color)
             }
+            }
             Spacer()
             if let openInterestText {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -1436,26 +1437,11 @@ struct PerpDetailScreen: View {
         }
     }
 
-    @ViewBuilder private func chart(height: CGFloat) -> some View {
-        if !market.candles.isEmpty, let config = market.market?.config {
-            let scale = pow(10.0, Double(config.priceDecimals))
-            CandlestickChart(candles: market.candles.map { $0.chartCandle(scale: scale) }) { active in
-                withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }
-            }
-                .frame(height: height)
-                .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.12)) }
-                .overlay(alignment: .topTrailing) { ChartExpandButton { showsStudio = true } }
-        } else {
-            VStack(spacing: 18) {
-                SkeletonRow(widthFraction: 0.88)
-                SkeletonRow(widthFraction: 0.64)
-                SkeletonRow(widthFraction: 0.76)
-            }
-            .frame(height: height)
-        }
+    private func chart(height: CGFloat) -> some View {
+        PerplChartSection(market: market, height: height, readout: readout,
+                          onScrub: { active in withAnimation(.easeOut(duration: 0.2)) { scrubbing = active } },
+                          onExpand: { showsStudio = true })
     }
-
-    private var ranges: some View { CandleIntervalRail(market: market) }
 
     private var tabs: some View {
         HStack(spacing: 0) {
