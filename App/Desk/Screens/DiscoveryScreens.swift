@@ -433,6 +433,7 @@ struct MarketSearchScreen: View {
                 .padding(.bottom, 24)
             }
             .refreshable { if Showcase.spotTrading { await discovery.refresh() } }
+            .scrollDismissesKeyboard(.immediately)
             }
             .toolbar(.hidden, for: .navigationBar)
             .searchable(text: $query, prompt: "Search anything")
