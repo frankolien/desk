@@ -1,6 +1,9 @@
 # Solana auto-copy: the copy wallet
 
-Status: branch `solana-venues`. Step 1 (the pure core, `web/copyd/sol-copy.mjs`) built 21 Nov 2026; nothing signs or moves money yet. Decided 19 Nov 2026: a copy wallet whose key
+Status (30 Nov 2026): branch `solana-venues`. Steps 1–3 and 5 are built; the shadow run has been
+live in production since 21 Nov (one copier, the owner's). The live path (step 4) is built and
+tested, and every live transaction shape was simulated on mainnet with a funded wallet, but it is
+switched off and has never signed: see "Going live" at the end. Decided 19 Nov 2026: a copy wallet whose key
 Desk's server holds (custodial), chosen over one-tap copy. Read with
 [server-copy.md](server-copy.md) (Perpl) and [spot-copy.md](spot-copy.md) (Monad tokens): this
 reuses their device key, request signing, engine shape, intents, halt and notifications.
@@ -259,3 +262,75 @@ Vercel: nothing new beyond the existing `COPY_AWS_*`.
   fee (about 0.00001 SOL a transaction).
 - Regulatory: holding users' money, even small budgets, is a different position from Desk's
   non-custodial rest. Worth a lawyer's read before mainnet beyond the founder's own account.
+
+## Going live (written 30 Nov 2026)
+
+What is built: `web/copyd/sol-executor.mjs` (every gate, the firewall on Jupiter's real shapes,
+KMS signing, intents and audit, money out), the engine carrying out a live copier's decisions,
+`sol-fund` for money into a copy wallet that's already on, the app's Go live and Withdraw, and the
+API's sweep retiring a turned-off wallet's key. Proven without money: unit tests for every gate and
+refusal, and mainnet `simulateTransaction` (signature checks off) of a perps open short and long,
+a trim, a close, a token buy, the USDC-to-SOL fee top-up (gasless) and a payout, each built fresh
+for a funded wallet and passed through the firewall first. A token sale was not simulated (no test
+wallet held a token Jupiter would route); it uses the same builder as the buy.
+
+Every switch below is off today. Do them in order; each step can be stopped at.
+
+1. **AWS** (the account owner). Renew the session, check the policies, then apply them:
+   ```
+   aws login --profile desk
+   cd ~/hackatons/desk/web/copyd/iam
+   ./check-solana.sh        # every line must say ok
+   ./update.sh              # only if the check passed
+   ./check-solana.sh        # again: now against what's live
+   ```
+2. **Railway, service `copyd`.** A paid Solana RPC (the public one rate-limits: on 30 Nov the
+   shadow run read no token trades for six hours because of it), and the owner list:
+   ```
+   cd ~/hackatons/desk/web/copyd
+   railway variables --service copyd --set "SOLANA_RPC=<paid https endpoint>"
+   railway variables --service copyd --set "SOLANA_COPY_OWNERS=DTyR54C98jtA2CVqZtSXN8afQasGyYMkdnJt2KNQoHYb"
+   ```
+   Leave `SOLANA_COPY_LIVE` unset for now. Deploy copyd (`./deploy.sh`) and read its log for
+   `Solana copy on … live copies off (shadow only)`.
+3. **Fund in shadow.** Deploy the web API first (`cd ~/hackatons/desk/web && vercel deploy --prod`)
+   so `sol-fund` exists. In the app: Signals → Following → the Solana copy wallet → Copy for real,
+   budget 20 AUSD, Face ID. The copy wallet shows 20 AUSD within a couple of minutes and stays in
+   shadow because live isn't switched on yet: the API refuses it.
+4. **Exercise halt and withdraw before any copy.** Withdraw everything in the app; the 20 AUSD must
+   come back to your balance (the payout needs a little SOL in the copy wallet: if it says so, that
+   is the gap described below). Then fund 20 AUSD again.
+5. **Switch live on, both sides:**
+   ```
+   cd ~/hackatons/desk/web && vercel env add SOLANA_COPY_LIVE production   # value: 1
+   vercel deploy --prod
+   railway variables --service copyd --set "SOLANA_COPY_LIVE=1" && (cd copyd && ./deploy.sh)
+   ```
+   copyd's log now says `live copies allowed for invited owners in live mode`. In the app, Go live.
+6. **Watch** the copy wallet's log in the app and `railway logs --service copyd`. Every signature
+   is in Redis `scopy:audit:<owner>` with its purpose and result.
+
+**Stop everything, at once:** `scopy:halt` stops the engine before it reads anything and is
+checked again right before every signature.
+```
+cd ~/hackatons/desk/web && node -e 'import("./api/_store.mjs").then(async ({ redisStore }) => { await redisStore().set("scopy:halt", "1"); console.log("halted") })'
+```
+Remove the key to resume. `SOLANA_COPY_HALT=1` on Railway does the same for live copies across a
+redeploy.
+
+**A clean first run:** each leader move appears in the log as Copied with a signature you can open
+on a Solana explorer, from the copy wallet, to Jupiter; Skipped rows give a reason; no Didn't go
+through rows, or each with a reason that explains itself; `scopy:audit` has one row per signature
+and no purpose you don't recognise; the copy wallet's balance moves only by trades and fees; Withdraw
+brings back what the balance said.
+
+**Known gaps:**
+- The first live copy pays for SOL with a gasless 2 USDC swap. That shape passed the firewall and
+  simulated, but Jupiter only offers gasless above some size it doesn't publish; if it refuses,
+  the copy wallet has no SOL and every copy says so. Until that is proven, a cheap fallback is to
+  send 0.02 SOL to the copy wallet's address by hand after funding.
+- No push notifications for Solana copies yet; the log in the app is the record.
+- The phone checks the funding transfer's programs, not its destination; the server builds it and
+  checks it byte for byte before sending.
+- A trader's token buys are copied however small the trader's own buy was; the doc's 250 USD floor
+  needs the buy valued, which the engine doesn't do yet.
