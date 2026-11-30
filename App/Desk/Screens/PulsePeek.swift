@@ -90,9 +90,12 @@ struct PreviewLine: View {
             guard values.count > 1, let low = values.min(), let high = values.max() else { return }
             let range = max(high - low, abs(high) * 0.0005)
             let inset: CGFloat = 6
-            let points = values.enumerated().map { index, value in
-                CGPoint(x: (size.width - inset) * CGFloat(index) / CGFloat(values.count - 1),
-                        y: inset + (size.height - inset * 2) * (1 - (value - low) / range))
+            // In steps with their types written out: as one expression the Release build gave up on it.
+            let across: CGFloat = (size.width - inset) / CGFloat(values.count - 1)
+            let tall: CGFloat = size.height - inset * 2
+            let points: [CGPoint] = values.enumerated().map { index, value in
+                let share = CGFloat((value - low) / range)
+                return CGPoint(x: across * CGFloat(index), y: inset + tall * (1 - share))
             }
             let curve = UpDownChart.curve(through: points)
             var area = curve
