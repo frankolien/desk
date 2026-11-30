@@ -3589,8 +3589,13 @@ private struct WalletProfileScreen: View {
     @State private var showsAutoCopy = false
     @State private var showsSpotCopy = false
     @State private var sending = false
+    /// What the wallet has traded on every chain and on Hyperliquid (view=trader-record).
+    @State private var record: TraderLedger?
+    @State private var closedSort: ClosedSort = .top
+    @State private var openedPosition: TraderPositionRow?
 
     private enum Tab: String, CaseIterable { case positions = "Positions", closed = "Closed", activity = "Activity" }
+    private enum ClosedSort: String, CaseIterable { case top = "Top trades", recent = "Most recent" }
 
     private struct Row: Identifiable {
         let id: String
@@ -3605,6 +3610,12 @@ private struct WalletProfileScreen: View {
         var chainIndex = "143"
         var contract = ""
         var chainName: String? = nil
+        var valueTint: Color? = nil
+        var logoURL: URL? = nil
+        /// Shown by its symbol (a perp's coin) when there is no picture to fetch.
+        var symbolLogo = false
+        /// A row that opens as the trader's own position rather than as the token's page.
+        var position: TraderPositionRow? = nil
     }
 
     private func logo(_ chainIndex: String, _ contract: String) -> URL? {
@@ -3624,6 +3635,7 @@ private struct WalletProfileScreen: View {
     private var name: String {
         if let name = identity?.name { return name }
         if let tracked, !tracked.name.isEmpty { return tracked.name }
+        if let venue = record?.name, !venue.isEmpty { return venue }
         return IdentityDirectory.shared.displayName(for: wallet.address)
     }
     private var portfolioText: String {
@@ -3694,8 +3706,17 @@ private struct WalletProfileScreen: View {
                         avatar
                         Spacer(minLength: 14)
                         stat(portfolioText, label: portfolioLabel, tint: .white)
-                        Divider().frame(height: 38).overlay(Color.white.opacity(0.12)).padding(.horizontal, 18)
-                        stat(totalPnL.map(signed) ?? "—", label: "Total PnL", tint: totalPnL.map(tint) ?? .white)
+                        // A wallet with no record on Monad has no total to show; its week is in the strip below.
+                        if let totalPnL {
+                            Divider().frame(height: 38).overlay(Color.white.opacity(0.12)).padding(.horizontal, 18)
+                            stat(signed(totalPnL), label: "Total PnL", tint: tint(totalPnL))
+                        } else if let account = record?.perpAccount, account >= 1 {
+                            Divider().frame(height: 38).overlay(Color.white.opacity(0.12)).padding(.horizontal, 18)
+                            stat(SpotLiveFeed.compactUSD(account), label: "On Hyperliquid", tint: .white)
+                        } else if record == nil {
+                            Divider().frame(height: 38).overlay(Color.white.opacity(0.12)).padding(.horizontal, 18)
+                            stat("—", label: "Total PnL", tint: .white)
+                        }
                         Spacer(minLength: 0)
                     }.padding(.top, 22)
 
@@ -3748,6 +3769,10 @@ private struct WalletProfileScreen: View {
                             }
                         }
                     }.padding(.top, 20)
+
+                    if let record, record.hasTrades {
+                        TraderStatsStrip(stats: record.stats).padding(.top, 14)
+                    }
 
                     if let tracked, TradeAlerts.shared.permission == .denied {
                         NotificationsOffLine().padding(.top, 10)
@@ -3843,6 +3868,7 @@ private struct WalletProfileScreen: View {
             await IdentityDirectory.shared.resolve([wallet.address])
             await loadResource()
         }
+        .task { await loadRecord() }
         .task { await TradeAlerts.shared.refreshPermission() }
         .task(id: profileReady) {
             // A wallet seen for the first time is indexed while the page is open: ask again until it's done.
@@ -3856,9 +3882,14 @@ private struct WalletProfileScreen: View {
         .navigationDestination(item: $opened) { token in
             SpotTokenDetailScreen(token: token, model: model)
         }
+        .navigationDestination(item: $openedPosition) { position in
+            TraderPositionScreen(address: wallet.address, traderName: name, row: position, model: model)
+        }
         #if DEBUG
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-wallet-activity") { tab = .activity }
+            if ProcessInfo.processInfo.arguments.contains("-wallet-closed") { tab = .closed }
+            if ProcessInfo.processInfo.arguments.contains("-wallet-closed-recent") { closedSort = .recent }
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-spot-copy-sheet") { showsSpotCopy = true }
             if ProcessInfo.processInfo.arguments.contains("-send-sheet") { sending = true }
@@ -3868,6 +3899,7 @@ private struct WalletProfileScreen: View {
     }
 
     private func open(_ row: Row) {
+        if let position = row.position { openedPosition = position; return }
         guard !row.contract.isEmpty else { return }
         if let token, row.chainIndex == token.chainIndex, row.contract.caseInsensitiveCompare(token.contract) == .orderedSame {
             dismiss()
@@ -3995,25 +4027,58 @@ private struct WalletProfileScreen: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5).padding(.horizontal, -20) }
     }
 
+    private var emptyText: String {
+        if let record, tab != .positions {
+            if tab == .closed { return record.covers.tokens ? "No closed trades on record." : "Closed trades couldn't be read right now." }
+            return "No trades on record."
+        }
+        if ledger?.status == "indexing" { return "Reading this wallet’s last 45 days on Monad. A busy wallet takes a minute or two; trades appear as they’re priced." }
+        if ledger == nil, resource != nil, tab != .positions { return "Trade history is unavailable right now." }
+        if tab == .positions { return "No holdings found for this wallet." }
+        return tab == .closed ? "No closed trades on record." : "No trades on record."
+    }
+
+    /// The order of the Closed list: the biggest trades, or the latest.
+    private var closedSorting: some View {
+        HStack {
+            Spacer()
+            Menu {
+                ForEach(ClosedSort.allCases, id: \.self) { option in
+                    Button { withAnimation(.snappy(duration: 0.2)) { closedSort = option } } label: {
+                        if closedSort == option { Label(option.rawValue, systemImage: "checkmark") } else { Text(option.rawValue) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(closedSort.rawValue)
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 10, weight: .bold))
+                }
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.55))
+                .frame(height: 34)
+                .contentShape(Rectangle())
+            }
+        }
+        .padding(.top, 6)
+    }
+
     @ViewBuilder
     private var content: some View {
         let rows = rows(for: tab)
+        if tab == .closed, !(record?.closed.isEmpty ?? true) { closedSorting }
         if resource == nil, !resourceFailed, isEVM || isSolana, rows.isEmpty {
             SkeletonList(rows: 3, avatarSize: 46, spacing: 30)
                 .padding(.vertical, 16)
         } else {
             if rows.isEmpty {
-                Text(ledger?.status == "indexing" ? "Reading this wallet’s last 45 days on Monad. A busy wallet takes a minute or two; trades appear as they’re priced."
-                     : ledger == nil && resource != nil && tab != .positions ? "Trade history is unavailable right now."
-                     : tab == .positions ? "No holdings found for this wallet."
-                     : tab == .closed ? "No closed trades on record." : "No trades on record.")
+                Text(emptyText)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.white.opacity(0.4))
                     .padding(.top, 22)
             }
             let days = Array(NSOrderedSet(array: rows.map(\.day))) as? [String] ?? []
             ForEach(days, id: \.self) { day in
-                if tab != .positions {
+                if tab != .positions, !day.isEmpty {
                     Text(day)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
@@ -4029,7 +4094,9 @@ private struct WalletProfileScreen: View {
 
     @ViewBuilder
     private func profileLogo(_ row: Row) -> some View {
-        if let url = logo(row.chainIndex, row.contract), let image = preparedArtwork[url] {
+        if row.position != nil || row.logoURL != nil || row.symbolLogo {
+            TraderPositionLogo(symbol: row.symbol, seed: row.contract.isEmpty ? row.symbol : row.contract, url: row.logoURL)
+        } else if let url = logo(row.chainIndex, row.contract), let image = preparedArtwork[url] {
             Image(uiImage: image).resizable().scaledToFit()
                 .frame(width: 38, height: 38).clipShape(Circle())
                 .accessibilityLabel(row.symbol)
@@ -4064,7 +4131,7 @@ private struct WalletProfileScreen: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(row.value).font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white).lineLimit(1)
+                Text(row.value).font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(row.valueTint ?? .white).lineLimit(1)
                 if let detail = row.detail {
                     Text(detail).font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(row.tint).lineLimit(1)
                 }
@@ -4079,7 +4146,10 @@ private struct WalletProfileScreen: View {
         switch tab {
         case .positions:
             let unrealized = Dictionary((ledger?.tokens ?? []).map { (tokenKey($0.token), $0) }, uniquingKeysWith: { a, _ in a })
-            return (resource?.holdings ?? []).map { holding in
+            // Positions with a profit or loss on record lead; what else the wallet holds follows.
+            let traded = (record?.open ?? []).filter { $0.isPerp || $0.pnl != nil }
+            let covered = Set(traded.compactMap { row in row.chainIndex.map { "\($0):\(row.asset.lowercased())" } })
+            return traded.map(openRow) + (resource?.holdings ?? []).filter { !covered.contains("\($0.chainIndex):\($0.contract.lowercased())") }.map { holding in
                 let position = holding.chainIndex == ledgerChain ? unrealized[tokenKey(holding.contract)] : nil
                 return Row(id: holding.id, symbol: holding.symbol, title: holding.symbol,
                            subtitle: SpotLiveFeed.compactNumber(holding.balance),
@@ -4089,6 +4159,10 @@ private struct WalletProfileScreen: View {
                            chainIndex: holding.chainIndex, contract: holding.contract, chainName: holding.chain)
             }
         case .closed:
+            if let closed = record?.closed, !closed.isEmpty {
+                let ordered = closedSort == .top ? closed.sorted { ($0.pnl ?? 0) > ($1.pnl ?? 0) } : closed
+                return ordered.map { closedRow($0, dated: closedSort == .recent) }
+            }
             return (ledger?.trades ?? []).filter { $0.side == "sell" && $0.gain != nil }.map { trade in
                 let gain = trade.gain ?? 0
                 let cost = trade.value - gain
@@ -4106,6 +4180,14 @@ private struct WalletProfileScreen: View {
                         tint: Color.white.opacity(0.55), badge: trade.isBuy ? "+" : "−", day: Self.day(trade.time), chainIndex: ledgerChain, contract: trade.token)
                 }
             }
+            if let moves = record?.activity, !moves.isEmpty {
+                return moves.map { move in
+                    Row(id: move.id, symbol: move.symbol, title: "\(move.label) \(move.symbol)", subtitle: "\(Self.age(move.at)) · \(move.venue)",
+                        value: SpotLiveFeed.compactUSD(move.usd), detail: nil, tint: Color.white.opacity(0.55),
+                        badge: move.side == "buy" ? "+" : "−", day: Self.day(move.at), chainIndex: move.chainIndex ?? "", contract: move.kind == "perp" ? "" : move.asset,
+                        chainName: move.venue, logoURL: move.logo.flatMap(URL.init(string:)), symbolLogo: move.kind == "perp")
+                }
+            }
             guard let token, let feed else { return [] }
             return feed.transactions.filter { $0.wallet.address.caseInsensitiveCompare(wallet.address) == .orderedSame }.map { tx in
                 Row(id: tx.id, symbol: token.symbol, title: "\(tx.isBuy ? "Bought" : "Sold") \(token.symbol)", subtitle: "\(tx.age) ago",
@@ -4113,6 +4195,28 @@ private struct WalletProfileScreen: View {
                     badge: tx.isBuy ? "+" : "−", day: "Today", chainIndex: token.chainIndex, contract: token.contract, chainName: token.chainName)
             }
         }
+    }
+
+    /// An open position: what it is worth, and what it is up or down.
+    private func openRow(_ position: TraderPositionRow) -> Row {
+        let change = [position.pnl.map(signed), TraderText.percent(position.pct)].compactMap { $0 }.joined(separator: " · ")
+        return Row(id: position.id, symbol: position.symbol, title: [position.symbol, position.badge].compactMap { $0 }.joined(separator: " · "),
+                   subtitle: position.isPerp ? "Perp on \(position.venue)" : position.venue,
+                   value: position.value.map { SpotLiveFeed.compactUSD($0) } ?? "—", detail: change.isEmpty ? nil : change, tint: tint(position.pnl ?? 0),
+                   badge: nil, day: "", chainIndex: position.chainIndex ?? "", contract: position.asset, chainName: position.venue,
+                   logoURL: position.logoURL, position: position)
+    }
+
+    /// A closed position: what it made, in dollars and against what went in.
+    private func closedRow(_ position: TraderPositionRow, dated: Bool) -> Row {
+        let gain = position.pnl ?? 0
+        // Jupiter gives a close and what it made, not the fills behind it: a row, not a page.
+        let opens = position.chain != "jupiter"
+        return Row(id: position.id, symbol: position.symbol, title: [position.symbol, position.badge].compactMap { $0 }.joined(separator: " · "),
+                   subtitle: "\(TraderText.moment(position.closedAt)) · \(position.venue)",
+                   value: signed(gain), detail: TraderText.percent(position.pct), tint: tint(gain),
+                   badge: nil, day: dated ? Self.day(position.closedAt ?? 0) : "", chainIndex: position.chainIndex ?? "", contract: opens ? position.asset : "",
+                   chainName: position.venue, valueTint: tint(gain), logoURL: position.logoURL, symbolLogo: !opens, position: opens ? position : nil)
     }
 
     private func signed(_ value: Double) -> String {
@@ -4137,6 +4241,25 @@ private struct WalletProfileScreen: View {
         if Calendar.current.isDateInToday(date) { return "Today" }
         if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
         return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    /// Read apart from the wallet itself: the record crosses several venues and takes longer.
+    private func loadRecord() async {
+        guard isEVM || isSolana else { return }
+        // A busy wallet's first read can outlast one request; the server keeps what it built for the next.
+        for attempt in 0..<3 {
+            if let fresh = try? await BoardAPI.traderRecord(address: wallet.address) {
+                withAnimation(.snappy(duration: 0.2)) { record = fresh }
+                #if DEBUG
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-wallet-position-closed") { openedPosition = fresh.closed.filter { $0.chain != "jupiter" }.max { ($0.pnl ?? 0) < ($1.pnl ?? 0) } }
+                if arguments.contains("-wallet-position-open") { openedPosition = fresh.open.first }
+                #endif
+                return
+            }
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(2 * Double(attempt + 1)))
+        }
     }
 
     private func loadResource() async {
