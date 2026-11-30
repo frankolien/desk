@@ -103,6 +103,13 @@ enum BankAPI {
         return try await call(post: ["wallet": wallet, "order": id, "sent": true], timeout: 40)
     }
 
+    static func cancel(wallet: String, id: String) async throws {
+        #if DEBUG
+        if BankFixture.shared != nil { return }
+        #endif
+        let _: BankTransfer = try await call(post: ["wallet": wallet, "order": id, "cancelled": true], timeout: 20)
+    }
+
     private static func call<Body: Decodable>(query: [URLQueryItem] = [], post: [String: Any]? = nil, timeout: TimeInterval = 20) async throws -> Body {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "view", value: "bank")] + query
@@ -153,6 +160,7 @@ final class BankDeposits {
 
     private static func seenKey(_ wallet: String) -> String { "desk.bank.landed." + wallet.lowercased() }
     private static func currentKey(_ wallet: String) -> String { "desk.bank.current." + wallet.lowercased() }
+    private static func droppedKey(_ wallet: String) -> String { "desk.bank.dropped." + wallet.lowercased() }
 
     func bind(wallet: String?) {
         guard wallet?.lowercased() != self.wallet?.lowercased() else { return }
@@ -203,6 +211,17 @@ final class BankDeposits {
         show(nil)
     }
 
+    /// Calls off the unpaid transfer on screen. It stays gone here even if the server never hears.
+    func cancel() {
+        guard let current, let wallet else { return show(nil) }
+        var dropped = UserDefaults.standard.stringArray(forKey: Self.droppedKey(wallet)) ?? []
+        dropped.append(current.id)
+        UserDefaults.standard.set(Array(dropped.suffix(40)), forKey: Self.droppedKey(wallet))
+        transfers.removeAll { $0.id == current.id }
+        show(nil)
+        Task { try? await BankAPI.cancel(wallet: wallet, id: current.id) }
+    }
+
     /// Asks about every transfer still open, a sent one every few seconds, an unpaid or delayed
     /// one less often. Runs for as long as the app is in front.
     func keepFollowing(model: AppModel) async {
@@ -246,6 +265,9 @@ final class BankDeposits {
     }
 
     private func take(_ fresh: BankTransfer) {
+        // Called off and still unpaid; one that was paid anyway is let back in.
+        if fresh.phase == .waiting || fresh.phase == .expired, let wallet,
+           UserDefaults.standard.stringArray(forKey: Self.droppedKey(wallet))?.contains(fresh.id) == true { return }
         if let index = transfers.firstIndex(where: { $0.id == fresh.id }) {
             if transfers[index] != fresh { transfers[index] = fresh }
         } else {

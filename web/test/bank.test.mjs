@@ -270,6 +270,30 @@ test("someone who pays and closes the app without saying so still sees it arrive
   assert.deepEqual((await run(unpaid, { method: "GET", query: { wallet: WALLET } })).body.orders, []);
 });
 
+test("a transfer called off before paying is no longer listed, unless the money is sent anyway", async () => {
+  const store = memory();
+  const { fetchImpl, calls } = partner(["INIT", "INIT", "PROCESSING"]);
+  const deps = { fetchImpl, store, rpc: chain(), now: () => T0 + 5000 };
+  await run(deps, { method: "POST", body: { wallet: WALLET, owner: OWNER, naira: 5000 } });
+  const cancelled = await run(deps, { method: "POST", body: { wallet: WALLET, order: ID, cancelled: true } });
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual((await run(deps, { method: "GET", query: { wallet: WALLET } })).body.orders, []);
+  // Paid all the same: it comes back, because the money is on its way.
+  assert.deepEqual((await run(deps, { method: "GET", query: { wallet: WALLET } })).body.orders.map((o) => o.phase), ["arriving"]);
+
+  // Asking for the same amount again brings the same account back, and it is listed once more.
+  const again = memory();
+  const fresh = { fetchImpl: partner(["INIT"]).fetchImpl, store: again, rpc: chain(), now: () => T0 + 5000 };
+  await run(fresh, { method: "POST", body: { wallet: WALLET, owner: OWNER, naira: 5000 } });
+  await run(fresh, { method: "POST", body: { wallet: WALLET, order: ID, cancelled: true } });
+  const reopened = await run(fresh, { method: "POST", body: { wallet: WALLET, owner: OWNER, naira: 5000 } });
+  assert.deepEqual([reopened.status, reopened.body.id], [200, ID]);
+  assert.deepEqual((await run(fresh, { method: "GET", query: { wallet: WALLET } })).body.orders.map((o) => o.phase), ["waiting"]);
+  // Another wallet cannot call it off.
+  assert.equal((await run(fresh, { method: "POST", body: { wallet: "0x0000000000000000000000000000000000000001", order: ID, cancelled: true } })).status, 404);
+  assert.ok(calls.length > 0);
+});
+
 test("the partner being down leaves a transfer where it was, and another wallet cannot read it", async () => {
   const store = memory();
   let clock = T0 + 5000;

@@ -134,6 +134,9 @@ function isSettled(record, now) {
   return false;
 }
 
+/// Called off before paying. It is still asked about, so money sent anyway brings it back.
+const isDropped = (record) => Boolean(record.cancelledAt) && !record.sentAt && !record.paidAt && (record.status === "INIT" || record.status === "GONE");
+
 export function describe(record, now = Date.now()) {
   const phase = phaseOf(record, now);
   const payable = phase === "waiting" || phase === "looking";
@@ -219,7 +222,13 @@ async function recent(store, wallet, count = 10) {
 export async function openOrder({ fetchImpl = fetch, env, store, rpc, deposit, now = Date.now }) {
   const earlier = await recent(store, deposit.wallet);
   const again = earlier.find((r) => r.naira === deposit.naira && r.owner === deposit.owner && phaseOf(r, now()) === "waiting" && now() - r.createdAt < REUSE_MS);
-  if (again) return { status: 200, body: describe(again, now()) };
+  if (again) {
+    if (again.cancelledAt) {
+      delete again.cancelledAt;
+      await save(store, again).catch(() => {});
+    }
+    return { status: 200, body: describe(again, now()) };
+  }
   if (earlier.filter((r) => now() - r.createdAt < 3_600_000).length >= ORDERS_PER_HOUR) {
     return { status: 429, body: { error: "That's a lot of transfers in an hour. Try again a little later.", reason: "too-many" } };
   }
@@ -272,6 +281,7 @@ const mine = (record, wallet) => record && record.wallet === String(wallet ?? ""
 /// GET ?view=bank&order&wallet        one transfer, asked afresh
 /// POST {wallet, owner, naira}        open a transfer: the bank account to pay and what arrives
 /// POST {wallet, order, sent: true}   the person says they have paid
+/// POST {wallet, order, cancelled: true}   the person calls it off before paying
 export async function handleBank(req, res, { env = bankEnv(), fetchImpl = fetch, store = redisStore(), rpc = solanaRpc(undefined, fetchImpl), now = Date.now, sleep } = {}) {
   res.setHeader("Cache-Control", "private, no-store");
   const limits = { min: MIN_NAIRA, max: MAX_NAIRA, currency: "NGN", payWithinMinutes: PAY_WINDOW_MS / 60_000 };
@@ -290,7 +300,10 @@ export async function handleBank(req, res, { env = bankEnv(), fetchImpl = fetch,
     // In motion, or landed within the day so a reopened app can say so.
     const live = rows.filter((r) => (phaseOf(r, now()) === "arrived" ? now() - (r.doneAt ?? r.createdAt) < 86_400_000 : !isSettled(r, now())));
     const orders = await Promise.all(live.slice(0, 4).map((r) => follow(r, deps)));
-    return res.status(200).json({ available: true, limits, rate: rate?.rate ?? null, rateStale: rate?.stale ?? false, orders: orders.map((r) => describe(r, now())) });
+    return res.status(200).json({
+      available: true, limits, rate: rate?.rate ?? null, rateStale: rate?.stale ?? false,
+      orders: orders.filter((r) => !isDropped(r)).map((r) => describe(r, now())),
+    });
   }
 
   if (req.method !== "POST") return res.status(405).json({ error: "GET or POST required" });
@@ -302,6 +315,11 @@ export async function handleBank(req, res, { env = bankEnv(), fetchImpl = fetch,
     if (!mine(record, body.wallet)) return res.status(404).json({ error: "That transfer wasn't found.", reason: "not-found" });
     if (body.sent === true && !record.sentAt) {
       record.sentAt = now();
+      delete record.cancelledAt;
+      await save(store, record).catch(() => {});
+    }
+    if (body.cancelled === true && !record.sentAt && !record.cancelledAt) {
+      record.cancelledAt = now();
       await save(store, record).catch(() => {});
     }
     return res.status(200).json(describe(await follow(record, deps), now()));

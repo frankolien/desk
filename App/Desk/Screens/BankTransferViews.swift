@@ -88,7 +88,7 @@ private struct BankPayStep: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
             .confirmationDialog("Cancel this transfer?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Cancel transfer", role: .destructive) { bank.finish() }
+                Button("Cancel transfer", role: .destructive) { bank.cancel() }
                 Button("Keep it", role: .cancel) {}
             } message: {
                 Text("Don't send money to this account afterwards: it closes and a later payment may not arrive.")
