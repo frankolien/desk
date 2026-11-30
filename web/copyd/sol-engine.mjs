@@ -11,6 +11,12 @@ import { SC } from "../api/_sol-copy.mjs";
 import { planPerps, planToken } from "./sol-copy.mjs";
 
 const LOG_LIMIT = 400;
+
+/// Whether the leader sold (nearly) all of the token bought at `index`, later in the same read.
+export function soldOutLater(events, index) {
+  const { mint } = events[index];
+  return events.slice(index + 1).some((e) => e.mint === mint && e.kind === "sell" && e.before > 0 && e.amount / e.before >= 0.95);
+}
 const parse = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 const positionKey = (p) => `${p.market}-${p.side}`;
 
@@ -100,7 +106,12 @@ export function createSolEngine({ store, reads, now = Date.now, logger = console
       const held = parse(await store.get(SC.held(copier.owner))) ?? {};
       let today = await todayOf(copier.owner);
       const rows = [];
-      for (const event of read.events) {
+      for (const [i, event] of read.events.entries()) {
+        // Bought and sold out again before Desk saw the buy: copying both would only pay the spread twice.
+        if (event.kind === "buy" && !(held[event.mint] > 0) && soldOutLater(read.events, i)) {
+          rows.push({ leader, kind: "skip", what: event.mint, status: "skipped", reason: "They sold it again before Desk saw the buy." });
+          continue;
+        }
         const plan = planToken({ event, held: held[event.mint] ?? 0, rules: copier.rules, caps: copier.caps, today });
         if (plan.skipped) { rows.push({ leader, kind: "skip", what: event.mint, status: "skipped", reason: plan.skipped }); continue; }
         const { move } = plan;
@@ -153,21 +164,33 @@ export function createSolEngine({ store, reads, now = Date.now, logger = console
 }
 
 /// The engine's reads in production: Jupiter's keyless perps API and Solana RPC.
-export function solReads({ rpc, openPositions, solanaMovement, limit = 25 }) {
+///
+/// Token trades are read oldest first and `last` is the newest one actually read, so a round
+/// that is cut short (a rate limit, say) keeps what it got and the next round carries on from
+/// there. A transaction the node still can't find a few minutes after it landed is passed over.
+export function solReads({ rpc, openPositions, solanaMovement, limit = 25, now = Date.now, giveUpMs = 5 * 60_000 }) {
   return {
     perps: (leader) => openPositions({ owner: leader }).catch(() => null),
     async tokenEvents(leader, since) {
       let signatures;
       try { signatures = await rpc("getSignaturesForAddress", [leader, { limit, ...(since ? { until: since } : {}) }]); } catch { return null; }
       if (!Array.isArray(signatures)) return null;
-      const last = signatures[0]?.signature ?? since ?? null;
-      if (!since) return { events: [], last };
+      if (!since) return { events: [], last: signatures[0]?.signature ?? null };
       const events = [];
+      let last = since;
       for (const entry of [...signatures].reverse()) {
-        if (entry.err) continue;
+        if (entry.err) { last = entry.signature; continue; }
         let tx;
-        try { tx = await rpc("getTransaction", [entry.signature, { maxSupportedTransactionVersion: 0, encoding: "jsonParsed", commitment: "confirmed" }]); } catch { return null; }
-        const movement = tx ? solanaMovement(leader, entry.signature, tx) : null;
+        // null: the node doesn't have it. undefined: the node couldn't be asked (rate limit, timeout).
+        try { tx = await rpc("getTransaction", [entry.signature, { maxSupportedTransactionVersion: 0, encoding: "jsonParsed", commitment: "confirmed" }]); }
+        catch (error) { tx = /not found|-32020|-32009/i.test(String(error?.message)) ? null : undefined; }
+        if (!tx) {
+          const old = entry.blockTime && now() - entry.blockTime * 1000 > giveUpMs;
+          if (tx === null && old) { last = entry.signature; continue; }
+          break;
+        }
+        last = entry.signature;
+        const movement = solanaMovement(leader, entry.signature, tx);
         if (!movement) continue;
         for (const leg of movement.out) {
           const before = Number(leg.raw + leg.after);
