@@ -617,7 +617,7 @@ struct CopyActivityScreen: View {
         }
         .navigationDestination(isPresented: $showsSpot) { SpotCopyActivityScreen(model: model) }
         .sheet(isPresented: $showsSolana) {
-            SolanaCopyWalletSheet(names: Dictionary(uniqueKeysWithValues: solana.leaders.keys.map { ($0, Optional(solanaName($0))) }))
+            SolanaCopyWalletSheet(names: Dictionary(uniqueKeysWithValues: solana.leaders.keys.map { ($0, Optional(solanaName($0))) }), model: model)
         }
         .task(id: model.address?.checksummed) {
             spot.bind(address: model.address?.checksummed)
@@ -626,6 +626,11 @@ struct CopyActivityScreen: View {
         }
         #if DEBUG
         .task { if ProcessInfo.processInfo.arguments.contains("-copy-board") { boarding = copier.traders.first } }
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-solana-copy-wallet") else { return }
+            try? await Task.sleep(for: .seconds(1))
+            showsSolana = true
+        }
         #endif
         .sheet(item: $editing) { trader in
             AutoCopySheet(address: trader.address, name: directory.name(for: trader.address), copier: copier)

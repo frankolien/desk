@@ -55,7 +55,7 @@ struct SolanaCopyEntry: View {
             #endif
         }
         .sheet(isPresented: $showsTurnOn) { SolanaCopyTurnOnSheet(leader: leader, name: name, model: model) }
-        .sheet(isPresented: $showsWallet) { SolanaCopyWalletSheet(names: [leader: name]) }
+        .sheet(isPresented: $showsWallet) { SolanaCopyWalletSheet(names: [leader: name], model: model) }
     }
 
     private func row(symbol: String, title: String, detail: String, tint: Color) -> some View {
@@ -187,9 +187,13 @@ struct SolanaCopyTurnOnSheet: View {
 /// switches (pause, stop following, turn off).
 struct SolanaCopyWalletSheet: View {
     var names: [String: String?] = [:]
+    /// Going live needs a Face ID; without the app model the sheet only steers.
+    var model: AppModel?
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var confirmsOff = false
+    @State private var budget = 20
+    @State private var progress: String?
 
     private var copier: SolanaCopier { .shared }
 
@@ -201,11 +205,22 @@ struct SolanaCopyWalletSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(snapshot.copier.rules.mode == "live" ? "Live" : "Shadow run")
                                 .font(.system(size: 24, weight: .bold, design: .rounded))
+                            if let balance = snapshot.balance, snapshot.copier.budget > 0 || balance.usdc > 0 {
+                                Text(String(format: "%.2f AUSD in the copy wallet", balance.usdc))
+                                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            }
                             Text(snapshot.copier.rules.mode == "live"
-                                 ? "Copies are traded with the copy wallet's money."
-                                 : "Desk logs what it would copy. No money is in the copy wallet and nothing is traded.")
+                                 ? "Copies are traded with the copy wallet's money, within your limits."
+                                 : snapshot.copier.budget > 0
+                                    ? "Desk logs what it would copy. Nothing is traded until you go live."
+                                    : "Desk logs what it would copy. No money is in the copy wallet and nothing is traded.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                            if let withdraw = snapshot.copier.withdraw, withdraw.doneAt == nil {
+                                Label(withdraw.lastError.map { "Paying back didn't work yet: \($0)" } ?? "Paying back to your balance…", systemImage: "arrow.uturn.backward.circle")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(withdraw.lastError == nil ? Color.secondary : DeskColor.fall.color)
+                            }
                             if snapshot.copier.paused {
                                 Label(snapshot.copier.pausedBy == "desk" ? "Paused by Desk" : "Paused", systemImage: "pause.circle.fill")
                                     .font(.subheadline.weight(.semibold))
@@ -233,8 +248,22 @@ struct SolanaCopyWalletSheet: View {
                         }
                     }
 
+                    if snapshot.copier.rules.mode != "live", model != nil {
+                        Section {
+                            Stepper("Budget: \(budget) AUSD", value: $budget, in: 10...max(10, 100 - Int(snapshot.copier.budget)), step: 5)
+                            if let progress {
+                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress) }
+                            } else {
+                                Button(snapshot.copier.budget > 0 ? "Go live" : "Go live with \(budget) AUSD") { goLive(adding: snapshot.copier.budget > 0 ? 0 : budget) }
+                                    .fontWeight(.semibold)
+                            }
+                        } header: { Text("Copy for real") } footer: {
+                            Text("Your budget moves into the copy wallet. Desk's server holds its key so it can copy while your phone is off; it can only ever pay back to you, and Withdraw brings it all back.")
+                        }
+                    }
+
                     if !snapshot.open.isEmpty {
-                        Section("Copies on paper") {
+                        Section(snapshot.copier.rules.mode == "live" ? "Open copies" : "Copies on paper") {
                             ForEach(snapshot.open) { copy in
                                 LabeledContent("\(copy.side == "long" ? "Long" : "Short") \(copy.market)") {
                                     Text(String(format: "%.0f AUSD at %.0fx", copy.collateral, copy.collateral > 0 ? copy.size / copy.collateral : 0))
@@ -252,15 +281,22 @@ struct SolanaCopyWalletSheet: View {
                                     Spacer()
                                     Text(row.date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                                 }
-                                Text(row.status == "skipped" ? (row.reason ?? "Skipped") : "Would copy" + (row.leader.map { " · " + ((names[$0] ?? nil) ?? IdentityDirectory.shared.displayName(for: $0)) } ?? ""))
+                                Text(Self.outcome(row) + (row.leader.map { " · " + ((names[$0] ?? nil) ?? IdentityDirectory.shared.displayName(for: $0)) } ?? ""))
                                     .font(.caption)
-                                    .foregroundStyle(row.status == "skipped" ? DeskColor.action.color : .secondary)
+                                    .foregroundStyle(row.status == "failed" ? DeskColor.fall.color : row.status == "skipped" ? DeskColor.action.color : row.status == "copied" ? DeskColor.rise.color : .secondary)
                             }
                         }
                     }
 
                     Section {
                         Button(snapshot.copier.paused ? "Resume" : "Pause") { run { try await copier.setPaused(!snapshot.copier.paused) } }
+                        if snapshot.copier.rules.mode == "live" {
+                            Button("Back to shadow") { run { try await copier.goShadow() } }
+                        }
+                        if snapshot.copier.budget > 0 || (snapshot.balance?.usdc ?? 0) > 0 {
+                            Button("Withdraw everything") { run { try await copier.withdraw() } }
+                                .disabled(snapshot.copier.withdraw.map { $0.doneAt == nil } ?? false)
+                        }
                         Button("Turn off Auto-Copy", role: .destructive) { confirmsOff = true }
                     } footer: {
                         if let problem { Text(problem).foregroundStyle(DeskColor.fall.color) }
@@ -276,7 +312,7 @@ struct SolanaCopyWalletSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Turn off Auto-Copy?", isPresented: $confirmsOff, titleVisibility: .visible) {
                 Button("Turn off", role: .destructive) { run { try await copier.disable(); dismiss() } }
-            } message: { Text("Desk stops following everyone and retires the copy wallet's key.") }
+            } message: { Text("Desk stops following everyone, closes the copies, pays everything back to your balance, then retires the copy wallet's key.") }
         }
         .preferredColorScheme(.dark)
         .task {
@@ -292,6 +328,34 @@ struct SolanaCopyWalletSheet: View {
         Task { do { try await work() } catch { problem = error.localizedDescription } }
     }
 
+    /// `adding` AUSD into the copy wallet first, unless it already holds a budget.
+    private func goLive(adding: Int) {
+        guard let model, progress == nil else { return }
+        problem = nil
+        progress = model.isTradingSessionOpen ? "Working…" : "Confirm with Face ID"
+        Task {
+            do {
+                if adding > 0 { try await copier.goLive(model: model, amount: Double(adding)) { progress = $0 } }
+                else { try await copier.goLiveWithBudget() }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                if case PasskeyFailure.cancelledByUser = error { problem = nil } else { problem = error.localizedDescription }
+            }
+            progress = nil
+        }
+    }
+
+    static func outcome(_ row: SolanaCopier.LogRow) -> String {
+        switch row.status {
+        case "copied": return "Copied"
+        case "failed": return "Didn't go through" + (row.reason.map { ": \($0)" } ?? "")
+        case "skipped": return row.reason ?? "Skipped"
+        case "done": return row.usd.map { String(format: "Paid back %.2f AUSD", $0) } ?? "Done"
+        case "nothing to do": return "Nothing left to close"
+        default: return "Would copy"
+        }
+    }
+
     static func headline(_ row: SolanaCopier.LogRow) -> String {
         let what = row.what ?? ""
         let token = what.count > 20 ? TraderSnapshot.short(what) : what
@@ -302,6 +366,8 @@ struct SolanaCopyWalletSheet: View {
         case "close": return "Close \(what)"
         case "buy": return "Buy \(token)" + (row.usd.map { String(format: " · %.0f AUSD", $0) } ?? "")
         case "sell": return "Sell \(token)" + (row.fraction.map { String(format: " · %.0f%%", $0 * 100) } ?? "")
+        case "withdraw": return "Money back to you"
+        case "off": return "Turned off"
         default: return what.count > 20 ? token : what
         }
     }

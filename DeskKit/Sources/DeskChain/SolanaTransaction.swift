@@ -215,4 +215,6 @@ public enum SolanaPrograms {
     /// Buying and selling Solana tokens through Jupiter Ultra, by whichever of its routers
     /// (its own, DFlow's or its RFQ) quotes best. Memecoins move between Token and Token-2022.
     public static let tokenSwap: Set<String> = [computeBudget, associatedToken, tokenProgram, token2022, system, jupiterSwap, jupiterQuote, dflowRouter]
+    /// Funding a Solana Auto-Copy wallet: its USDC account made if missing, then USDC moved in.
+    public static let copyFunding: Set<String> = [associatedToken, tokenProgram]
 }

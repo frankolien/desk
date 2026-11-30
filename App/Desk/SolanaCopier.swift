@@ -85,6 +85,7 @@ enum SolanaCopyProtocol {
         let rules: Rules
         let paused: Bool
         let pausedBy: String?
+        let withdraw: Withdraw?
     }
     struct LogRow: Decodable, Identifiable {
         let at: Double
@@ -98,6 +99,7 @@ enum SolanaCopyProtocol {
         let fraction: Double?
         let status: String
         let reason: String?
+        let signature: String?
         var id: String { "\(at)-\(kind)-\(what ?? "")-\(leader ?? "")" }
         var date: Date { Date(timeIntervalSince1970: at / 1000) }
     }
@@ -110,10 +112,14 @@ enum SolanaCopyProtocol {
         var id: String { "\(leader)-\(market)-\(side)" }
     }
     struct Engine: Decodable { let heartbeat: Double? }
+    /// What the copy wallet holds, read from the chain by Desk's engine.
+    struct Balance: Decodable { let usdc: Double; let sol: Double; let at: Double }
+    struct Withdraw: Decodable { let requestedAt: Double?; let doneAt: Double?; let paid: Double?; let lastError: String? }
     struct Snapshot: Decodable {
         let copier: Copier
         let log: [LogRow]
         let open: [PaperCopy]
+        let balance: Balance?
         let engine: Engine
     }
 
@@ -146,6 +152,23 @@ enum SolanaCopyProtocol {
         // Shows the entry without the server's invitation, to look at it; nothing can be signed.
         if ProcessInfo.processInfo.arguments.contains("-solana-copy-preview") { invited = true; return }
         // Two copied traders on a shadow run, to look at the lists; nothing reaches the server.
+        // A live copy wallet with each kind of row, to look at the screen; nothing reaches the server.
+        if ProcessInfo.processInfo.arguments.contains("-solana-copy-demo-live") {
+            let now = Date().timeIntervalSince1970 * 1000
+            let demo = """
+            {"copier":{"owner":"demo","copyWallet":"demo","stage":"on","caps":{"maxPerPerp":20,"maxLeverage":10,"maxPerTokenBuy":5,"maxDailySpend":100,"maxDailyLoss":30},"perps":true,"tokens":true,"budget":20,"rules":{"mode":"live","perPerp":10,"leverage":5,"perBuy":5,"leaders":{"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M":{"perps":true,"tokens":true}}},"paused":false,"withdraw":null},
+            "log":[
+            {"at":\(now - 60_000),"mode":"live","leader":"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M","kind":"open","what":"Short ETH","margin":10,"leverage":5,"status":"copied","signature":"x"},
+            {"at":\(now - 600_000),"mode":"live","leader":"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M","kind":"skip","what":"9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D","status":"skipped","reason":"Can't sell back: selling it straight away would return too little."},
+            {"at":\(now - 3_600_000),"mode":"live","leader":"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M","kind":"close","what":"Long SOL","status":"copied","signature":"y"},
+            {"at":\(now - 4_000_000),"mode":"live","leader":"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M","kind":"add","what":"Long SOL","margin":5,"status":"failed","reason":"Solana didn't take this."}],
+            "open":[{"leader":"8eKNNp5orCVfNb3EtaEQS9e1M9WJP7QjBbctq5GeX55M","market":"ETH","side":"short","size":50,"collateral":10}],
+            "balance":{"usdc":9.62,"sol":0.0121,"at":\(now)},"engine":{"heartbeat":\(now - 12_000)}}
+            """
+            snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(demo.utf8))
+            invited = true; isOn = snapshot != nil
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("-solana-copy-demo") {
             let demo = #"{"copier":{"owner":"demo","copyWallet":"demo","stage":"on","caps":{"maxPerPerp":20,"maxLeverage":10,"maxPerTokenBuy":5,"maxDailySpend":100,"maxDailyLoss":30},"perps":true,"tokens":true,"budget":0,"rules":{"mode":"shadow","perPerp":20,"leverage":10,"perBuy":5,"leaders":{"GJRs4FwHtemZ5ZE9x3FNvJ8TMwitKTh21yxdRPqn7npE":{"perps":true,"tokens":true},"CyaE1VxvBrahnPWkqm5VsdCvyS2QmNht2UFrKJHga54o":{"perps":true,"tokens":false}}},"paused":false},"log":[],"open":[],"engine":{}}"#
             snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(demo.utf8))
@@ -210,6 +233,54 @@ enum SolanaCopyProtocol {
 
     func setPaused(_ paused: Bool) async throws {
         _ = try await signed(paused ? "sol-pause" : "sol-resume", json: [:])
+        await refresh()
+    }
+
+    /// Live copying, under one Face ID: the Solana side topped up from the wallet if it's short,
+    /// `amount` moved into the copy wallet by a transfer Desk built and this phone checks, then the
+    /// copy wallet switched to live. The server refuses anything past the beta's budget.
+    func goLive(model: AppModel, amount: Double, progress: @escaping @MainActor @Sendable (String) -> Void) async throws {
+        guard let wallet = model.address else { throw Failure.noOwner }
+        let inWallet = model.walletAUSD.value ?? .zero
+        let predictions = PredictionsAccount.shared
+        let perps = SolanaPerpsAccount.shared
+        try await model.withWalletAndSolana { walletKey, solana in
+            let owner = solana.address
+            await predictions.adopt(owner)
+            await perps.refresh()
+            let needed = { @Sendable @MainActor in amount + predictions.setUp - perps.usdc }
+            try await predictions.fund(short: max(0, await needed()), inWallet: inWallet, wallet: wallet, owner: owner,
+                                       walletKey: walletKey, solana: solana, progress: progress) {
+                await perps.refresh()
+                return await needed() <= 0.005
+            }
+            await progress("Moving \(Int(amount)) AUSD into the copy wallet…")
+            let asked = try await Self.post("sol-funding", json: ["owner": owner, "amount": amount])
+            guard let transaction = asked["transaction"] as? String else { throw Failure.server("Desk didn't return the transfer.") }
+            let signed = try PredictionsAccount.read(transaction).signed(by: solana, allowing: SolanaPrograms.copyFunding)
+            _ = try await Self.post("sol-fund", json: ["owner": owner, "amount": amount, "funding": signed.base64EncodedString()])
+        }
+        progress("Going live…")
+        _ = try await signed("sol-rules", json: ["mode": "live"])
+        await refresh()
+    }
+
+    /// Live with the budget already in the copy wallet: no money moves and no Face ID is needed.
+    func goLiveWithBudget() async throws {
+        _ = try await signed("sol-rules", json: ["mode": "live"])
+        await refresh()
+    }
+
+    /// Back to shadow: nothing new is traded; open copies and the money stay until withdrawn.
+    func goShadow() async throws {
+        _ = try await signed("sol-rules", json: ["mode": "shadow"])
+        await refresh()
+    }
+
+    /// Asks Desk's engine to close every copy, sell what it bought, and pay the copy wallet's
+    /// dollars back to this account's balance. It runs within a minute or so.
+    func withdraw() async throws {
+        _ = try await signed("sol-withdraw", json: ["closeAll": true])
         await refresh()
     }
 
