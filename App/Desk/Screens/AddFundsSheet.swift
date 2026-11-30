@@ -32,6 +32,7 @@ struct AddFundsSheet: View {
 
     private var wallet: Money { model.walletAUSD.value ?? .zero }
     private var mainnet: Bool { model.network.holdsRealFunds }
+    private var bank: BankDeposits { .shared }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -43,8 +44,9 @@ struct AddFundsSheet: View {
                                 tag: lastMethod == "crypto" ? "Last used" : nil)
                         }
                         NavigationLink(value: DepositNetwork.cash) {
-                            way("Cash", detail: "Apple Pay or a debit card", icon: DepositIcon(symbol: "banknote.fill", color: .green, bounce: appeared),
-                                tag: lastMethod == "cash" ? "Last used" : "Soon")
+                            way("Cash", detail: bank.isAvailable ? "Bank transfer in naira, Apple Pay or a card" : "Apple Pay or a debit card",
+                                icon: DepositIcon(symbol: "banknote.fill", color: .green, bounce: appeared),
+                                tag: lastMethod == "cash" ? "Last used" : bank.isAvailable ? nil : "Soon")
                         }
                     } else {
                         NavigationLink(value: DepositNetwork.monad) {
@@ -59,6 +61,29 @@ struct AddFundsSheet: View {
                     }
                 } header: {
                     Text("Add funds with")
+                }
+                if mainnet, !bank.moving.isEmpty {
+                    Section {
+                        ForEach(bank.moving) { transfer in
+                            Button {
+                                bank.show(transfer.id)
+                                path = [.cash]
+                            } label: {
+                                LabeledContent {
+                                    Text(transfer.phase == .waiting ? "Waiting for you" : "Arriving")
+                                } label: {
+                                    Label {
+                                        Text("\(Naira.text(transfer.naira)) from your bank")
+                                    } icon: {
+                                        if transfer.phase == .waiting { Image(systemName: "building.columns.fill") } else { ProgressView().controlSize(.small) }
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } header: {
+                        Text("On its way")
+                    }
                 }
                 if model.swappableMON != nil || (mainnet && (usdc?.raw ?? 0) > 0) {
                     Section {
@@ -108,7 +133,7 @@ struct AddFundsSheet: View {
                     CryptoDepositView(model: model, addresses: addresses, heights: $heights)
                         .onAppear { lastMethod = "crypto" }
                 case .cash:
-                    CashDepositView(heights: $heights)
+                    CashDepositView(model: model, heights: $heights, onClose: { dismiss() })
                         .onAppear { lastMethod = "cash" }
                 default:
                     DepositAddressView(model: model, network: network, addresses: addresses, heights: $heights)
@@ -145,11 +170,15 @@ struct AddFundsSheet: View {
                 .presentationDragIndicator(.visible)
         }
         .task { await loadUSDC() }
+        .task {
+            bank.bind(wallet: model.address?.checksummed)
+            await bank.load()
+        }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("-open-deposit") { path = [.choose] }
-            if arguments.contains("-open-cash") { path = [.cash] }
+            if arguments.contains("-open-cash") || arguments.contains("-open-bank") { path = [.cash] }
             if let index = arguments.firstIndex(of: "-open-deposit-network"), index + 1 < arguments.count,
                let network = DepositNetwork(rawValue: arguments[index + 1]) {
                 path = [.choose]
@@ -479,19 +508,28 @@ private struct DepositNetworkPicker: View {
     }
 }
 
-/// Cash: how much, quick amounts, and how to pay. Card and Apple Pay purchases are waiting on
-/// the onramp's Monad enablement (see crossmint-onramp), so the last step says so instead of
-/// taking money. A bank transfer is one more `Method` case, kept out of the list until it's real.
+/// Cash: how much, quick amounts, and how to pay. A bank transfer is typed in naira and ends in
+/// an account to pay from a banking app (see `BankDeposits`). Card and Apple Pay purchases are
+/// waiting on the onramp (see crossmint-onramp), so their last step says so instead of taking
+/// money.
 private struct CashDepositView: View {
+    let model: AppModel
     @Binding var heights: [String: CGFloat]
+    let onClose: () -> Void
     @State private var amount = ""
-    @State private var method: Method = .applePay
+    @State private var method: Method = .bank
+    @State private var working = false
+    @State private var problem: String?
+    @AppStorage("desk.deposit.cashMethod") private var savedMethod = Method.bank.rawValue
+
+    private var bank: BankDeposits { .shared }
+    private var isBank: Bool { method == .bank }
+    private var naira: Int { Int(amount) ?? 0 }
 
     enum Method: String, CaseIterable, Identifiable {
         case applePay, card, bank
         var id: String { rawValue }
-        /// What's offered. Add `.bank` here when bank transfers go live.
-        static let offered: [Method] = [.applePay, .card]
+        static let offered: [Method] = [.bank, .applePay, .card]
         var title: String {
             switch self {
             case .applePay: "Apple Pay"
@@ -509,30 +547,119 @@ private struct CashDepositView: View {
     }
 
     private static let quick = [50, 100, 500, 1_000]
+    private static let quickNaira = [5_000, 10_000, 20_000, 50_000]
 
     private func press(_ key: String) {
         Haptics.selection()
+        problem = nil
         if key == "\u{232B}" { if !amount.isEmpty { amount.removeLast() }; return }
-        if key == ".", amount.contains(".") { return }
+        // Banks take whole naira.
+        if key == ".", isBank || amount.contains(".") { return }
         if let dot = amount.firstIndex(of: "."), amount.distance(from: dot, to: amount.endIndex) > 2 { return }
         if amount.count >= 7 { return }
         amount = (amount == "0" && key != ".") ? key : amount + key
     }
     private var value: Double { Double(amount) ?? 0 }
 
+    private var shown: String {
+        guard isBank else { return "$\(amount.isEmpty ? "0" : amount)" }
+        return Naira.text(naira)
+    }
+
+    /// Why this naira amount can't be sent, if it can't.
+    private var limit: String? {
+        guard isBank, naira > 0 else { return nil }
+        if naira < bank.limits.min { return "The smallest bank transfer is \(Naira.text(bank.limits.min))." }
+        if naira > bank.limits.max { return "One transfer can be up to \(Naira.text(bank.limits.max)). Send more as a second one." }
+        return nil
+    }
+
+    private var summary: String {
+        guard isBank else { return value > 0 ? "You get about \(String(format: "%.2f", value)) AUSD, before fees" : "Arrives as AUSD in your balance" }
+        if let limit { return limit }
+        guard let rate = bank.rate, let get = bank.usdc(for: naira) else { return "Arrives as AUSD in your balance" }
+        return "You get about \(String(format: "%.2f", get)) AUSD · \(Naira.text(rate.rounded())) per dollar"
+    }
+
+    private func getBankDetails() {
+        guard !working else { return }
+        working = true
+        problem = nil
+        Task {
+            defer { working = false }
+            do {
+                // The money lands at the account's own Solana address: one Face ID to learn it, nothing signed.
+                let predictions = PredictionsAccount.shared
+                predictions.bind(wallet: model.address?.checksummed)
+                if predictions.owner == nil { try await predictions.turnOn(model: model) }
+                guard let owner = predictions.owner else { return }
+                bank.bind(wallet: model.address?.checksummed)
+                try await bank.open(naira: naira, owner: owner)
+                amount = ""
+            } catch let failure as BankAPI.Failure {
+                problem = failure.sentence
+            } catch {
+                problem = PredictionsAccount.sentence(for: error)
+            }
+        }
+    }
+
     var body: some View {
+        Group {
+            if isBank, let transfer = bank.current {
+                BankTransferPane(transfer: transfer, onClose: onClose)
+            } else {
+                entry
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+        // Its own height whatever the sheet offers, so a step that grows makes the sheet grow.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            heights[DepositNetwork.cash.rawValue] = ceil(height) + 70
+        }
+        .navigationTitle(isBank && bank.current != nil ? "Bank transfer" : "Add cash")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            bank.bind(wallet: model.address?.checksummed)
+            method = bank.current != nil ? .bank : Method(rawValue: savedMethod).flatMap { Method.offered.contains($0) ? $0 : nil } ?? .bank
+            #if DEBUG
+            // -bank-go taps Get bank details, -bank-sent then says it was paid: the whole walk, hands off.
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-open-bank") {
+                method = .bank
+                amount = arguments.firstIndex(of: "-bank-amount").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? "5000"
+            }
+            if arguments.contains("-bank-go") || arguments.contains("-bank-sent") {
+                try? await Task.sleep(for: .seconds(1.5))
+                getBankDetails()
+                try? await Task.sleep(for: .seconds(2))
+                if arguments.contains("-bank-sent"), let opened = bank.current { await bank.markSent(opened) }
+            }
+            #endif
+        }
+        .onChange(of: method) { _, picked in
+            savedMethod = picked.rawValue
+            amount = ""
+            problem = nil
+        }
+    }
+
+    private var entry: some View {
         VStack(spacing: 18) {
             VStack(spacing: 4) {
-                Text("$\(amount.isEmpty ? "0" : amount)")
+                Text(shown)
                     .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(amount.isEmpty ? Color.white.opacity(0.32) : .white)
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.18), value: amount)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                Text(value > 0 ? "You get about \(String(format: "%.2f", value)) AUSD, before fees" : "Arrives as AUSD in your balance")
+                Text(summary)
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(limit == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    .multilineTextAlignment(.center)
             }
             .padding(.top, 8)
 
@@ -556,12 +683,13 @@ private struct CashDepositView: View {
             .deskGlass(interactive: true, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             HStack(spacing: 8) {
-                ForEach(Self.quick, id: \.self) { quick in
+                ForEach(isBank ? Self.quickNaira : Self.quick, id: \.self) { quick in
                     Button {
                         Haptics.selection()
+                        problem = nil
                         amount = String(quick)
                     } label: {
-                        Text(quick >= 1_000 ? "$\(quick / 1_000)K" : "$\(quick)")
+                        Text("\(isBank ? "₦" : "$")\(quick >= 1_000 ? "\(quick / 1_000)K" : "\(quick)")")
                             .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
@@ -573,7 +701,7 @@ private struct CashDepositView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 4) {
                 ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "\u{232B}"], id: \.self) { key in
                     Button { press(key) } label: {
-                        Text(key)
+                        Text(key == "." && isBank ? "" : key)
                             .font(.system(size: 26, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
@@ -581,25 +709,41 @@ private struct CashDepositView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(DeskPressStyle())
+                    .disabled(key == "." && isBank)
                 }
             }
 
-            Button {} label: { Text("Card and Apple Pay open soon").frame(maxWidth: .infinity) }
+            if !isBank {
+                Button {} label: { Text("Card and Apple Pay open soon").frame(maxWidth: .infinity) }
+                    .deskGlassAction(height: 52)
+                    .disabled(true)
+                Text(bank.isAvailable ? "Until then, pay by bank transfer or add crypto." : "Until then, add crypto from any wallet or exchange.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if bank.hasLoaded, !bank.isAvailable {
+                Button {} label: { Text("Bank transfers open soon").frame(maxWidth: .infinity) }
+                    .deskGlassAction(height: 52)
+                    .disabled(true)
+                Text("Until then, add crypto from any wallet or exchange.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Button(action: getBankDetails) {
+                    HStack(spacing: 8) {
+                        if working { ProgressView().controlSize(.small) }
+                        Text(working ? "Getting bank details…" : "Get bank details")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
                 .deskGlassAction(height: 52)
-                .disabled(true)
-            Text("Until then, add crypto from any wallet or exchange.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-        .background {
-            GeometryReader { proxy in
-                Color.clear.onAppear { heights[DepositNetwork.cash.rawValue] = ceil(proxy.size.height) + 70 }
+                .disabled(working || naira < bank.limits.min || naira > bank.limits.max)
+                Text(problem ?? "Pay from your Nigerian bank app. It's in your balance in a few minutes.")
+                    .font(.footnote)
+                    .foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(DeskColor.fall.color))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .navigationTitle("Add cash")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

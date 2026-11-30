@@ -147,6 +147,13 @@ struct TradingShell: View {
         }
         .sheet(isPresented: $showsSetup) { AddFundsSheet(model: model) }
         .task { market.start() }
+        .task {
+            // A bank transfer lands on its own time: followed here so it shows up with Add funds closed.
+            BankDeposits.shared.onArrived = { transfer in
+                toast("\(Naira.text(transfer.naira)) from your bank arrived")
+            }
+            await BankDeposits.shared.keepFollowing(model: model)
+        }
         .task(id: IdentityDirectory.shared.identity(for: model.address?.checksummed ?? "")?.avatarURL) {
             let url = IdentityDirectory.shared.identity(for: model.address?.checksummed ?? "")?.avatarURL
             #if DEBUG
