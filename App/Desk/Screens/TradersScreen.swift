@@ -463,7 +463,7 @@ struct TradersFeed: View {
     /// A trader who isn't on Perpl (a Solana wallet) opens as a wallet profile.
     var onOpenWallet: (String) -> Void = { _ in }
     @State private var sort: LeaderSort = .openPnL
-    @State private var kind: TopTraderKind = .perps
+    @State private var kind: TopTraderKind = .all
     @State private var focus: BetFocus = .all
 
     private var trackedOnly: [TrackedWallet] {
@@ -584,7 +584,7 @@ struct TradersFeed: View {
                             }
                         }
                     }
-                case .memecoins:
+                case .memecoins, .all:
                     EmptyView()
                 }
             }
@@ -598,7 +598,10 @@ struct TradersFeed: View {
                 }
                 #endif
 
-            if kind == .predictions {
+            if kind == .all {
+                // The ranking that can't be read steps aside for the one that always can.
+                TopGlobalTraders(onOpen: onOpenWallet) { withAnimation(.snappy(duration: 0.2)) { if kind == .all { kind = .perps } } }
+            } else if kind == .predictions {
                 TopBetTraders(focus: focus, onOpen: onOpenWallet)
             } else if kind == .memecoins {
                 TopTokenTraders(onOpen: onOpenWallet)

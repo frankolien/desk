@@ -202,6 +202,30 @@ enum BoardAPI {
         return known.traders
     }
 
+    /// The week's best across every venue Desk can read a ranking from.
+    static func topTraders() async throws -> [GlobalTrader] {
+        struct Top: Decodable { let traders: [GlobalTrader] }
+        let top: Top = try await get([.init(name: "view", value: "top-traders")])
+        return top.traders
+    }
+
+    /// What a wallet has open and has closed, on tokens and perps, with its win rate.
+    static func traderRecord(address: String) async throws -> TraderLedger {
+        try await get([.init(name: "view", value: "trader-record"), .init(name: "address", value: address)])
+    }
+
+    /// One position: its fills and the price around them.
+    static func traderPosition(address: String, row: TraderPositionRow, range: String) async throws -> TraderPositionDetail {
+        var items: [URLQueryItem] = [.init(name: "view", value: "trader-position"), .init(name: "address", value: address),
+                                     .init(name: "kind", value: row.kind), .init(name: "chain", value: row.chain), .init(name: "asset", value: row.asset),
+                                     .init(name: "range", value: range)]
+        if let closed = row.closedAt {
+            if let opened = row.openedAt { items.append(.init(name: "at", value: String(Int(opened)))) }
+            else { items.append(.init(name: "closed", value: String(Int(closed)))) }
+        }
+        return try await get(items)
+    }
+
     /// One wallet's record on prediction markets, with its latest bets.
     static func trader(owner: String) async throws -> BetLeader {
         struct One: Decodable { let trader: BetLeader }

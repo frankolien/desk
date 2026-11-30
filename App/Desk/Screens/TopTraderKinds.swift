@@ -1,11 +1,11 @@
 import DeskUI
 import SwiftUI
 
-/// What the Top traders list is narrowed to. Each kind is ranked on its own measure (perps by
-/// profit, bets by profit taken this month, token wallets by profit taken), so the kinds are
-/// never mixed into one ranking.
+/// What the Top traders list is narrowed to. All is one ranking by the week's profit across
+/// every venue; each kind after it is ranked on its own measure (perps by profit, bets by
+/// profit taken this month, token wallets by profit taken).
 enum TopTraderKind: String, CaseIterable, Identifiable {
-    case perps = "Perps", predictions = "Predictions", memecoins = "Memecoins"
+    case all = "All", perps = "Perps", predictions = "Predictions", memecoins = "Memecoins"
     var id: String { rawValue }
 }
 
@@ -183,6 +183,67 @@ private struct EmptyLine: View {
             .foregroundStyle(DeskColor.nightMuted.color)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 18)
+    }
+}
+
+/// The week's best across every venue Desk can read a ranking from, each row saying where the
+/// profit was made. When the ranking can't be read the caller is told, and shows a kind instead.
+struct TopGlobalTraders: View {
+    let onOpen: (String) -> Void
+    let onUnavailable: () -> Void
+    @State private var traders: [GlobalTrader] = []
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+            } else if traders.isEmpty {
+                EmptyLine(text: "The global ranking couldn't be read right now.")
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(traders.enumerated()), id: \.element.id) { index, trader in
+                        Button { onOpen(trader.address) } label: {
+                            RankedRow(rank: index + 1, address: trader.address, name: name(trader), detail: Self.detail(trader),
+                                      money: trader.pnl, isFollowed: TrackedWallets.shared.isTracking(trader.address), isLast: index == traders.count - 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 6)
+            }
+            Text("The last 7 days on Hyperliquid, Jupiter's perps and predictions, known Solana traders, and token wallets on Ethereum, Base and BNB Chain. Perps count open positions; tokens and bets count profit taken. Past results don't predict future ones.")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(DeskColor.nightMuted.color.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 18)
+        }
+        .task {
+            for attempt in 0..<3 {
+                if let fresh = try? await BoardAPI.topTraders(), !fresh.isEmpty {
+                    withAnimation(.snappy) { traders = fresh; loaded = true }
+                    await IdentityDirectory.shared.resolve(fresh.map(\.address))
+                    return
+                }
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .seconds(2 * Double(attempt + 1)))
+            }
+            loaded = true
+            onUnavailable()
+        }
+    }
+
+    /// Their own name first: the one they chose, a name service's, then the venue's.
+    private func name(_ trader: GlobalTrader) -> String {
+        if let own = TrackedWallets.shared.wallet(for: trader.address)?.name, !own.isEmpty { return own }
+        if let known = IdentityDirectory.shared.name(for: trader.address) { return known }
+        return trader.name ?? IdentityDirectory.shared.displayName(for: trader.address)
+    }
+
+    /// Where the profit was made, and the venue's own note when the row has room for both.
+    static func detail(_ trader: GlobalTrader) -> String {
+        guard let note = trader.note, !note.isEmpty, trader.from.count + note.count <= 27 else { return trader.from }
+        return trader.from + " · " + note
     }
 }
 
