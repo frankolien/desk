@@ -22,6 +22,7 @@ struct TradingShell: View {
     @State private var showsSwap = false
     @State private var showsActivity = false
     @State private var fillConfirmation: String?
+    @State private var profilePhoto: UIImage?
 
     enum Destination: Hashable {
         case home, signals, perps, markets, search
@@ -47,7 +48,7 @@ struct TradingShell: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Home", systemImage: "house.fill", value: .perps) {
+            Tab("Home", image: TabGlyph.home.name(selected: tab == .perps), value: .perps) {
                 MarketScreen(
                     model: model, market: market, session: session, copier: copier,
                     onOrderFilled: orderFilled,
@@ -56,7 +57,7 @@ struct TradingShell: View {
                     onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } })
             }
 
-            Tab("Markets", systemImage: "chart.bar.xaxis", value: .markets) {
+            Tab("Markets", image: TabGlyph.markets.name(selected: tab == .markets), value: .markets) {
                 MarketsScreen(
                     model: model, market: market, session: session,
                     onOrderFilled: orderFilled,
@@ -64,13 +65,13 @@ struct TradingShell: View {
                     onProfile: { tab = .home })
             }
 
-            Tab("Signals", systemImage: "antenna.radiowaves.left.and.right", value: .signals) {
+            Tab("Signals", image: TabGlyph.signals.name(selected: tab == .signals), value: .signals) {
                 SignalsScreen(
                     model: model, market: market, session: session, copier: copier,
                     onOrderFilled: orderFilled, opensTop: $opensTopTraders)
             }
 
-            Tab("Profile", systemImage: "person.crop.circle.fill", value: .home) {
+            Tab(value: .home) {
                 NavigationStack {
                 HomeScreen(
                     model: model,
@@ -88,9 +89,11 @@ struct TradingShell: View {
                     onAccount: { showsAccount = true },
                     isActive: tab == .home)
                 }
+            } label: {
+                Label { Text("Profile") } icon: { profileIcon }
             }
 
-            Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
+            Tab("Search", image: TabGlyph.search.name(selected: tab == .search), value: .search, role: .search) {
                 MarketSearchScreen(
                     model: model, market: market, session: session,
                     onOrderFilled: orderFilled,
@@ -142,6 +145,13 @@ struct TradingShell: View {
         }
         .sheet(isPresented: $showsSetup) { AddFundsSheet(model: model) }
         .task { market.start() }
+        .task(id: IdentityDirectory.shared.identity(for: model.address?.checksummed ?? "")?.avatarURL) {
+            let url = IdentityDirectory.shared.identity(for: model.address?.checksummed ?? "")?.avatarURL
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-tab-persona") { return }
+            #endif
+            profilePhoto = if let url { await ImageStore.shared.image(for: url) } else { nil }
+        }
         .task {
             while !Task.isCancelled {
                 glances.publish(model: model, market: market)
@@ -229,6 +239,14 @@ struct TradingShell: View {
         }
         .animation(.snappy(duration: 0.28), value: fillConfirmation)
         .animation(.snappy(duration: 0.28), value: Connectivity.shared.isOnline)
+    }
+
+    private var profileIcon: Image {
+        let address = model.address?.checksummed ?? ""
+        if let face = ProfileTabFace.image(address: address, photo: profilePhoto, selected: tab == .home) {
+            return Image(uiImage: face)
+        }
+        return Image(TabGlyph.person.name(selected: tab == .home))
     }
 
     private func closeSheets() {
