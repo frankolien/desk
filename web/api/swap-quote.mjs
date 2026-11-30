@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { handleBank } from "./_bank.mjs";
 import { handleOnramp } from "./_onramp.mjs";
 import {
   ZEROX_CHAINS, chainName, isQuotable, nativeToken, rpcEndpoint,
@@ -343,8 +344,9 @@ async function copyQuote(req, res) {
 }
 
 export default async function handler(req, res) {
-  // Card and Apple Pay deposits share this function: funding, like the swap, with no thirteenth.
+  // Card, Apple Pay and bank deposits share this function: funding, like the swap, with no thirteenth.
   if (req.query.view === "onramp") return handleOnramp(req, res);
+  if (req.query.view === "bank") return handleBank(req, res);
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
   res.setHeader("Cache-Control", "private, no-store");
   if (req.query.view === "swap") return swap(req, res);
