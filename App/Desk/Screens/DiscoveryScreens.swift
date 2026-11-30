@@ -1040,10 +1040,10 @@ private struct SpotTransaction: Identifiable, Sendable {
 private struct SpotTokenDetailScreen: View {
     let token: TrendingSpotToken
     let model: AppModel
-    @StateObject private var feed: SpotLiveFeed
+    @State private var feed: SpotLiveFeed
     @Environment(\.dismiss) private var dismiss
     @State private var tab: SpotDetailTab = .transactions
-    @State private var range = "1H"
+    @State private var readout = ChartReadout()
     @State private var showsCap = false
     @State private var profile: TokenProfile?
     @Environment(\.openURL) private var openURL
@@ -1067,7 +1067,7 @@ private struct SpotTokenDetailScreen: View {
         self.token = token
         self.model = model
         self.opensBuy = opensBuy
-        _feed = StateObject(wrappedValue: SpotLiveFeed(
+        _feed = State(initialValue: SpotLiveFeed(
             symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract
         ))
     }
@@ -1078,8 +1078,8 @@ private struct SpotTokenDetailScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    chart
-                    ranges
+                    SpotChartSection(feed: feed, symbol: token.symbol, readout: readout, multiplier: showsCap ? supply : nil)
+                        .padding(.top, 14)
                     Divider().overlay(Color.white.opacity(0.12)).padding(.top, 10)
                     tabs
                     tabContent.padding(.top, 16)
@@ -1107,8 +1107,7 @@ private struct SpotTokenDetailScreen: View {
                 }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task { await feed.run(period: range) }
-        .onChange(of: range) { _, newValue in feed.changePeriod(newValue) }
+        .task { await feed.run() }
         .task(id: feed.holders.map(\.id)) { await IdentityDirectory.shared.resolve(feed.holders.map(\.wallet.address)) }
         .task(id: feed.transactions.map(\.wallet.address)) { await IdentityDirectory.shared.resolve(feed.transactions.map(\.wallet.address)) }
         .navigationDestination(item: $selectedWallet) { wallet in
@@ -1193,9 +1192,9 @@ private struct SpotTokenDetailScreen: View {
             }
 
             HStack(alignment: .center) {
-                AmountText(headline, size: 36)
-                    .minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
+                SpotScrubbedPrice(readout: readout, live: headline) { value in
+                    showsCap ? CoinRow.compact(value) : spotPrice(value)
+                }
                 Spacer()
                 if supply != nil {
                     Picker("Show", selection: $showsCap.animation(.snappy(duration: 0.2))) {
@@ -1207,14 +1206,7 @@ private struct SpotTokenDetailScreen: View {
                 }
             }
             HStack(spacing: 8) {
-                Text(changeText)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(feed.changePercent == nil ? Color.secondary : (feed.isUp ? DeskColor.rise.color : DeskColor.fall.color))
-                Text(range == "LIVE" ? "LIVE" : range)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                SpotScrubbedChange(readout: readout, change: feed.changePercent, range: feed.series.range)
                 Spacer()
                 Button { showsRisk = true } label: { RiskChip(level: risk.risk?.level ?? quickRisk) }
                     .buttonStyle(.plain)
@@ -1225,26 +1217,6 @@ private struct SpotTokenDetailScreen: View {
         .padding(.top, 8)
     }
 
-    private var chart: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CandlestickChart(candles: feed.candles.map { candle in
-                let chart = candle.chartCandle
-                guard showsCap, let supply else { return chart }
-                return ChartCandle(open: chart.open * supply, high: chart.high * supply, low: chart.low * supply,
-                                   close: chart.close * supply, volume: chart.volume, time: chart.time)
-            })
-                .frame(height: 286)
-                .accessibilityLabel("Live candlestick chart for \(token.symbol)")
-            if !feed.candles.isEmpty && feed.candles.count < 12 {
-                Text("Sparse market · only \(feed.candles.count) real candles in this range")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 20)
-            }
-        }
-        .padding(.top, 14)
-    }
-
     private var supply: Double? { feed.details?.supply }
 
     /// The price, or with MC picked the market cap at that price, as the inspo's toggle does.
@@ -1252,24 +1224,6 @@ private struct SpotTokenDetailScreen: View {
         guard let price = feed.latestPrice ?? token.price else { return "$—" }
         if showsCap, let supply { return CoinRow.compact(price * supply) }
         return spotPrice(price)
-    }
-
-    private var changeText: String {
-        guard let change = feed.changePercent else { return "—" }
-        return String(format: "%@ %.2f%%", change >= 0 ? "↑" : "↓", abs(change))
-    }
-
-    private var ranges: some View {
-        HStack(spacing: 0) {
-            ForEach(["LIVE", "1m", "5m", "15m", "1H", "4H"], id: \.self) { item in
-                Button { withAnimation(.easeOut(duration: 0.18)) { range = item } } label: {
-                    Text(item).font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(range == item ? .white : .secondary)
-                        .frame(maxWidth: .infinity).frame(height: 42)
-                        .background(range == item ? Color.white.opacity(0.12) : .clear, in: Capsule())
-                }.buttonStyle(.plain)
-            }
-        }.padding(.horizontal, 14)
     }
 
     private var tabs: some View {
@@ -1553,14 +1507,60 @@ private struct SpotTokenDetailScreen: View {
     }
 }
 
-@MainActor
-private final class SpotLiveFeed: ObservableObject {
-    struct Candle: Identifiable, Sendable {
+/// The stretches of history a spot token's chart shows, in the server's names for the bars.
+private enum SpotChart {
+    static let series = [
+        ChartSeries(id: "1m", range: "1H", bar: "1m", span: 60, load: 240),
+        ChartSeries(id: "15m", range: "1D", bar: "15m", span: 96, load: 288),
+        ChartSeries(id: "1H", range: "1W", bar: "1h", span: 168, load: 299),
+        ChartSeries(id: "4H", range: "1M", bar: "4h", span: 180, load: 299),
+        ChartSeries(id: "1D", range: "All", bar: "1d", span: 299, load: 299),
+    ]
+    static let more = [
+        ChartSeries(id: "1s", range: "Live", bar: "1s", span: 120, load: 240),
+        ChartSeries(id: "5m", range: "8H", bar: "5m", span: 96, load: 288),
+        ChartSeries(id: "30m", range: "3D", bar: "30m", span: 144, load: 288),
+        ChartSeries(id: "1W", range: "Max", bar: "1w", span: 299, load: 299),
+    ]
+    /// The same ranges from a server that sends eighty candles whatever it is asked for, so each
+    /// one uses a bar coarse enough to cover its range in eighty.
+    static let capped = [
+        ChartSeries(id: "1m", range: "1H", bar: "1m", span: 60, load: 80),
+        ChartSeries(id: "30m", range: "1D", bar: "30m", span: 48, load: 80),
+        ChartSeries(id: "4H", range: "1W", bar: "4h", span: 42, load: 80),
+        ChartSeries(id: "1D", range: "3M", bar: "1d", span: 80, load: 80),
+    ]
+    static let cappedMore = [
+        ChartSeries(id: "1s", range: "Live", bar: "1s", span: 80, load: 80),
+        ChartSeries(id: "5m", range: "5H", bar: "5m", span: 60, load: 80),
+        ChartSeries(id: "15m", range: "15H", bar: "15m", span: 60, load: 80),
+        ChartSeries(id: "1H", range: "3D", bar: "1h", span: 72, load: 80),
+    ]
+    /// Bars finer than a day, for a token too young for daily bars to draw its whole life.
+    static let finer = ["4H", "1H", "15m", "1m"]
+    @MainActor static var serverIsCapped = false
+
+    static var endpoint: String {
+        #if DEBUG
+        // `-chart-api-base http://localhost:8799` reads candles from a local copy of the endpoint.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-chart-api-base"), arguments.indices.contains(index + 1) {
+            return arguments[index + 1] + "/api/market-snapshot"
+        }
+        #endif
+        return "https://web-lovat-nine-49.vercel.app/api/market-snapshot"
+    }
+}
+
+@MainActor @Observable
+private final class SpotLiveFeed {
+    struct Candle: Identifiable, Sendable, Equatable {
         let timestamp: Int64
         let open: Double
         let high: Double
         let low: Double
         let close: Double
+        var volume: Double? = nil
         var id: Int64 { timestamp }
     }
 
@@ -1581,15 +1581,28 @@ private final class SpotLiveFeed: ObservableObject {
         var id: String { wallet.id }
     }
 
-    @Published private(set) var candles: [Candle] = []
-    @Published private(set) var transactions: [SpotTransaction] = []
-    @Published private(set) var latestPrice: Double?
-    @Published private(set) var errorText: String?
-    @Published private(set) var isLoading = true
-    @Published private(set) var observedAt: Date?
-    @Published private(set) var details: Details?
-    @Published private(set) var holders: [Holder] = []
-    @Published private(set) var detailsError: String?
+    private(set) var candles: [Candle] = []
+    private(set) var transactions: [SpotTransaction] = []
+    private(set) var latestPrice: Double?
+    private(set) var errorText: String?
+    private(set) var isLoading = true
+    private(set) var observedAt: Date?
+    private(set) var details: Details?
+    private(set) var holders: [Holder] = []
+    private(set) var detailsError: String?
+    /// The range on screen. Until the server says otherwise it is asked for the full ranges.
+    private(set) var series = SpotChart.serverIsCapped ? SpotChart.capped[1] : SpotChart.series[1]
+    private(set) var capped = SpotChart.serverIsCapped
+    /// The bar "All" settled on for this token, when daily bars were too few to draw its life.
+    private(set) var allBar: String?
+
+    var catalog: [ChartSeries] {
+        guard !capped else { return SpotChart.capped }
+        guard let allBar else { return SpotChart.series }
+        return SpotChart.series.map { $0.range == "All" ? ChartSeries(id: $0.id, range: "All", bar: allBar.lowercased(), span: $0.span, load: $0.load) : $0 }
+    }
+    var moreCatalog: [ChartSeries] { capped ? SpotChart.cappedMore : SpotChart.more }
+    var chartCandles: [ChartCandle] { candles.map(\.chartCandle) }
 
     private struct SnapshotPayload: Sendable {
         let candles: [Candle]
@@ -1604,7 +1617,10 @@ private final class SpotLiveFeed: ObservableObject {
     let symbol: String
     let chainIndex: String
     let contract: String
-    private var period = "1H"
+    /// Candles of the range on screen have been read at least once since it was chosen.
+    private var settled = false
+    /// The range the candles on screen belong to; behind `series` while a new range loads.
+    private var shownSeries: ChartSeries?
 
     init(symbol: String, chainIndex: String, contract: String) {
         self.symbol = symbol
@@ -1618,16 +1634,29 @@ private final class SpotLiveFeed: ObservableObject {
         return "LIVE"
     }
 
+    /// The move across the range on screen, not across however many candles happen to be loaded.
     var changePercent: Double? {
-        guard let first = candles.first?.open, let last = candles.last?.close, first != 0 else { return nil }
-        return ((last - first) / first) * 100
+        let within = candles.suffix(series.span)
+        guard shownSeries == series, within.count > 1, let first = within.first, let last = within.last else { return nil }
+        let open = first.open > 0 ? first.open : first.close
+        return open > 0 ? (last.close - open) / open * 100 : nil
     }
 
     var isUp: Bool { (changePercent ?? 0) >= 0 }
+    /// How many of the candles on screen make up their range.
+    var shownSpan: Int { (shownSeries ?? series).span }
 
-    func changePeriod(_ value: String) {
-        period = value == "LIVE" ? "1s" : value
+    func select(_ next: ChartSeries) {
+        guard next != series else { return }
+        series = next
+        settled = false
         isLoading = true
+        Task { await refresh() }
+    }
+
+    /// The range a small preview asks for by name, in whichever catalogue the server supports.
+    func select(range: String) {
+        if let match = (catalog + moreCatalog).first(where: { $0.range == range }) { select(match) }
     }
 
     func refreshNow() async {
@@ -1635,8 +1664,7 @@ private final class SpotLiveFeed: ObservableObject {
         await refresh()
     }
 
-    func run(period initialPeriod: String) async {
-        changePeriod(initialPeriod)
+    func run() async {
         await refreshDetails()
         var ticks = 0
         while !Task.isCancelled {
@@ -1669,35 +1697,57 @@ private final class SpotLiveFeed: ObservableObject {
         }
     }
 
+    /// The whole range the first time it is asked for, then only its newest candles: the price
+    /// stays live once a second without fetching three hundred candles a second.
     private func refresh() async {
-        var components = URLComponents(string: "https://web-lovat-nine-49.vercel.app/api/market-snapshot")!
+        let asked = series
+        let period = asked.range == "All" ? (allBar ?? asked.id) : asked.id
+        let whole = !settled
+        var components = URLComponents(string: SpotChart.endpoint)!
         components.queryItems = [
             URLQueryItem(name: "symbol", value: symbol),
             URLQueryItem(name: "chainIndex", value: chainIndex),
             URLQueryItem(name: "address", value: contract),
-            URLQueryItem(name: "period", value: period)
+            URLQueryItem(name: "period", value: period),
+            URLQueryItem(name: "candles", value: String(whole ? asked.load : 3))
         ]
         let url = components.url!
-        if candles.isEmpty, let cached = await ResponseCache.shared.cached(url, maxAge: 3_600) {
-            let currentSymbol = symbol
-            if let payload = try? await Task.detached(priority: .utility, operation: {
-                try Self.decodeSnapshot(cached, symbol: currentSymbol)
-            }).value {
-                candles = payload.candles
-                transactions = payload.transactions
-                latestPrice = candles.last?.close
-                isLoading = false
-            }
+        let currentSymbol = symbol
+        if whole, let cached = await ResponseCache.shared.cached(url, maxAge: 3_600),
+           let payload = try? await Task.detached(priority: .utility, operation: { try Self.decodeSnapshot(cached, symbol: currentSymbol) }).value,
+           asked == series, !settled, payload.candles.count > 1 {
+            shownSeries = asked
+            show(payload.candles, fresh: false)
+            if transactions.isEmpty { transactions = payload.transactions }
+            isLoading = false
         }
         do {
-            let (data, _) = try await ResponseCache.shared.data(from: url, maxStale: 3_600)
-            let currentSymbol = symbol
+            let (data, _) = try await ResponseCache.shared.data(from: url, maxStale: whole ? 3_600 : 30)
             let payload = try await Task.detached(priority: .utility) {
                 try Self.decodeSnapshot(data, symbol: currentSymbol)
             }.value
-            candles = payload.candles
+            guard asked == series else { return }
+            if whole {
+                // Eighty back when more were asked for: this server does not take a count yet.
+                if !capped, asked.load > 80, payload.candles.count == 80 {
+                    SpotChart.serverIsCapped = true
+                    capped = true
+                    series = SpotChart.capped.first { $0.range == asked.range } ?? SpotChart.capped[SpotChart.capped.count - 1]
+                    return await refresh()
+                }
+                // A token a few days old has a handful of daily bars: draw its life in finer ones.
+                let step = SpotChart.finer.firstIndex(of: period).map { $0 + 1 } ?? 0
+                if asked.range == "All", payload.candles.count < 24, step < SpotChart.finer.count {
+                    allBar = SpotChart.finer[step]
+                    return await refresh()
+                }
+                shownSeries = asked
+                show(payload.candles)
+                settled = true
+            } else {
+                show(Self.merged(candles, with: payload.candles))
+            }
             transactions = payload.transactions
-            latestPrice = candles.last?.close
             observedAt = Date()
             errorText = nil
             isLoading = false
@@ -1705,6 +1755,30 @@ private final class SpotLiveFeed: ObservableObject {
             isLoading = false
             errorText = "Live market data is reconnecting…"
         }
+    }
+
+    /// Published only when something changed, so a quiet second redraws nothing. Candles from the
+    /// phone's own copy draw the line but never move a price that is already live.
+    private func show(_ next: [Candle], fresh: Bool = true) {
+        if next != candles { candles = next }
+        guard fresh || latestPrice == nil else { return }
+        if latestPrice != next.last?.close { latestPrice = next.last?.close }
+    }
+
+    /// The newest candles folded into the series: the open one updated, a new one appended and
+    /// the oldest dropped to make room.
+    nonisolated private static func merged(_ series: [Candle], with newest: [Candle]) -> [Candle] {
+        guard let last = series.last else { return newest }
+        var next = series
+        for candle in newest where candle.timestamp >= last.timestamp {
+            if candle.timestamp == next[next.count - 1].timestamp {
+                next[next.count - 1] = candle
+            } else {
+                next.append(candle)
+                next.removeFirst()
+            }
+        }
+        return next
     }
 
     nonisolated private static func decodeSnapshot(_ data: Data, symbol: String) throws -> SnapshotPayload {
@@ -1748,7 +1822,8 @@ private final class SpotLiveFeed: ObservableObject {
     nonisolated private static func candle(_ row: [String]) -> Candle? {
         guard row.count >= 5, let timestamp = Int64(row[0]), let open = Double(row[1]),
               let high = Double(row[2]), let low = Double(row[3]), let close = Double(row[4]) else { return nil }
-        return Candle(timestamp: timestamp, open: open, high: high, low: low, close: close)
+        return Candle(timestamp: timestamp, open: open, high: high, low: low, close: close,
+                      volume: row.count > 5 ? Double(row[5]) : nil)
     }
 
     nonisolated private static func trade(_ row: [String: Any], symbol: String) -> SpotTransaction? {
@@ -4363,7 +4438,7 @@ private struct WalletProfileScreen: View {
 extension SpotLiveFeed.Candle {
     /// OKX stamps candles in milliseconds; the chart wants seconds.
     var chartCandle: ChartCandle {
-        ChartCandle(open: open, high: high, low: low, close: close, volume: nil,
+        ChartCandle(open: open, high: high, low: low, close: close, volume: volume,
                     time: timestamp > 100_000_000_000 ? Double(timestamp) / 1_000 : Double(timestamp))
     }
 }
@@ -4409,9 +4484,8 @@ private struct TokenPositionContent: View {
     let holding: SpotHolding
     let model: AppModel
     let onOpenPage: () -> Void
-    @StateObject private var feed: SpotLiveFeed
+    @State private var feed: SpotLiveFeed
     @State private var holdings = SpotHoldingsModel()
-    @State private var range = "1H"
     @State private var tradeSide: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -4420,7 +4494,7 @@ private struct TokenPositionContent: View {
         self.holding = holding
         self.model = model
         self.onOpenPage = onOpenPage
-        _feed = StateObject(wrappedValue: SpotLiveFeed(symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract))
+        _feed = State(initialValue: SpotLiveFeed(symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract))
     }
 
     private var current: SpotHolding {
@@ -4457,18 +4531,10 @@ private struct TokenPositionContent: View {
                 }
 
                 GlassSection("Since your entry") {
-                    VStack(spacing: 10) {
-                        CandlestickChart(
-                            candles: feed.candles.map(\.chartCandle),
-                            guides: entryPrice.map { [PriceGuide(label: "Entry", value: $0, text: PriceAxis.label($0), tint: .white.opacity(0.9))] } ?? [],
-                            marks: [ChartMark(time: current.purchase.boughtAt.timeIntervalSince1970, label: "Bought", tint: DeskColor.rise.color)])
-                            .frame(height: 220)
-                            .accessibilityLabel("Chart for \(token.symbol) with your entry")
-                        Picker("Range", selection: $range) {
-                            ForEach(["LIVE", "1m", "5m", "15m", "1H", "4H"], id: \.self) { Text($0) }
-                        }
-                        .pickerStyle(.segmented)
-                    }
+                    SpotChartSection(
+                        feed: feed, symbol: token.symbol, height: 220,
+                        guides: entryPrice.map { [PriceGuide(label: "Entry", value: $0, text: PriceAxis.label($0), tint: .white.opacity(0.9))] } ?? [],
+                        marks: [ChartMark.buy(time: current.purchase.boughtAt.timeIntervalSince1970, price: entryPrice, label: "Bought")])
                 }
 
                 GlassSection("Your position") {
@@ -4540,9 +4606,8 @@ private struct TokenPositionContent: View {
                 .padding(.bottom, 8)
             }
         }
-        .task { await feed.run(period: range) }
+        .task { await feed.run() }
         .task(id: model.address) { await holdings.run(for: model.address) }
-        .onChange(of: range) { _, newValue in feed.changePeriod(newValue) }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
@@ -4760,15 +4825,15 @@ private struct SpotTokenPreviewBody: View {
     let token: TrendingSpotToken
     let model: AppModel
     let onOpenFull: () -> Void
-    @StateObject private var feed: SpotLiveFeed
-    @State private var range = "1H"
+    @State private var feed: SpotLiveFeed
+    @State private var range = "1D"
     @State private var tradeSide: String?
 
     init(token: TrendingSpotToken, model: AppModel, onOpenFull: @escaping () -> Void) {
         self.token = token
         self.model = model
         self.onOpenFull = onOpenFull
-        _feed = StateObject(wrappedValue: SpotLiveFeed(symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract))
+        _feed = State(initialValue: SpotLiveFeed(symbol: token.symbol, chainIndex: token.chainIndex, contract: token.contract))
     }
 
     private var tone: Color { feed.changePercent == nil ? DeskColor.nightMuted.color : feed.isUp ? DeskColor.rise.color : DeskColor.fall.color }
@@ -4791,9 +4856,8 @@ private struct SpotTokenPreviewBody: View {
                         .foregroundStyle(tone)
                 }
             }
-            ZStack(alignment: .topTrailing) {
-                PreviewLine(values: feed.candles.map(\.close), tone: tone)
-                    .frame(height: 96)
+            // The range switch has its own row: over the chart, the line ran through it.
+            VStack(alignment: .trailing, spacing: 8) {
                 Picker("Range", selection: $range) {
                     Text("1H").tag("1H")
                     Text("1D").tag("1D")
@@ -4801,6 +4865,9 @@ private struct SpotTokenPreviewBody: View {
                 .pickerStyle(.segmented)
                 .frame(width: 92)
                 .controlSize(.mini)
+                PreviewLine(values: feed.candles.suffix(feed.shownSpan).map(\.close), tone: tone)
+                    .frame(height: 96)
+                    .opacity(feed.isLoading && !feed.candles.isEmpty ? 0.45 : 1)
             }
             HStack(spacing: 8) {
                 PreviewStat(value: feed.details?.marketCap ?? SpotLiveFeed.compactUSD(token.marketCap), label: "Market cap")
@@ -4821,12 +4888,101 @@ private struct SpotTokenPreviewBody: View {
                 .frame(maxWidth: .infinity)
         }
         .foregroundStyle(DeskColor.nightText.color)
-        .task { await feed.run(period: range) }
-        .onChange(of: range) { _, value in feed.changePeriod(value) }
+        .task { await feed.run() }
+        .onChange(of: range) { _, value in feed.select(range: value) }
         .sheet(isPresented: Binding(get: { tradeSide != nil }, set: { if !$0 { tradeSide = nil } })) {
             SpotTradeTicket(token: token, side: tradeSide ?? "Buy", model: model)
                 .fittedSheet()
                 .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+/// A spot token's chart and the row under it. Its own view: the page around it follows trades a
+/// second apart, and none of that redraws the chart unless a candle changed.
+private struct SpotChartSection: View {
+    let feed: SpotLiveFeed
+    let symbol: String
+    var height: CGFloat = 286
+    var readout: ChartReadout? = nil
+    /// Supply, when the page shows market cap instead of price.
+    var multiplier: Double? = nil
+    var guides: [PriceGuide] = []
+    var marks: [ChartMark] = []
+    @ChartModeChoice(default: .line) private var mode
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PriceChart(candles: candles, mode: mode, span: feed.series.span, guides: guides, marks: shownMarks,
+                       loading: feed.isLoading, emptyText: feed.errorText ?? "No trades in this range yet", readout: readout)
+                .frame(height: height)
+                .accessibilityLabel("Chart for \(symbol)")
+            ChartRail(series: feed.catalog, more: feed.moreCatalog, selection: feed.series.id, mode: $mode) { feed.select($0) }
+                .padding(.horizontal, 14)
+        }
+        #if DEBUG
+        .task(id: feed.capped) {
+            try? await Task.sleep(for: .seconds(1))
+            if let asked = ChartSeries.rehearsed(in: feed.catalog + feed.moreCatalog) { feed.select(asked) }
+        }
+        #endif
+    }
+
+    private var shownMarks: [ChartMark] {
+        #if DEBUG
+        // `-chart-demo-marks`: a buy and a sell on whatever is loaded, to check how markers draw.
+        let loaded = feed.chartCandles.suffix(feed.shownSpan)
+        if ProcessInfo.processInfo.arguments.contains("-chart-demo-marks"), loaded.count > 20 {
+            let bought = loaded[loaded.startIndex + loaded.count * 3 / 10], sold = loaded[loaded.startIndex + loaded.count * 7 / 10]
+            let scale = multiplier ?? 1
+            return [.buy(time: bought.time ?? 0, price: bought.close * scale, label: "Bought $52,402.98"),
+                    .sell(time: sold.time ?? 0, price: sold.close * scale, label: "Sold $107,984.85")]
+        }
+        #endif
+        return marks
+    }
+
+    private var candles: [ChartCandle] {
+        guard let multiplier else { return feed.chartCandles }
+        return feed.chartCandles.map {
+            ChartCandle(open: $0.open * multiplier, high: $0.high * multiplier, low: $0.low * multiplier,
+                        close: $0.close * multiplier, volume: $0.volume, time: $0.time)
+        }
+    }
+}
+
+/// The page's big price, which reads the chart while a finger is on it.
+private struct SpotScrubbedPrice: View {
+    let readout: ChartReadout
+    let live: String
+    let format: (Double) -> String
+
+    var body: some View {
+        AmountText(readout.reading.map { format($0.price) } ?? live, size: 36)
+            .minimumScaleFactor(0.7)
+            .contentTransition(.numericText())
+    }
+}
+
+/// The move across the range on screen and the range's name; under a finger, the move to that
+/// point and when it was.
+private struct SpotScrubbedChange: View {
+    let readout: ChartReadout
+    let change: Double?
+    let range: String
+
+    var body: some View {
+        let reading = readout.reading
+        let shown = reading == nil ? change : reading?.change
+        HStack(spacing: 8) {
+            Text(shown.map { String(format: "%@ %.2f%%", $0 >= 0 ? "↑" : "↓", abs($0)) } ?? "—")
+                .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(shown == nil ? Color.secondary : ((shown ?? 0) >= 0 ? DeskColor.rise.color : DeskColor.fall.color))
+            Text(reading?.stamp ?? range)
+                .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
         }
     }
 }

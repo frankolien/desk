@@ -16,7 +16,9 @@ const TOKENS = {
   SOL: { chainIndex: "501", address: "So11111111111111111111111111111111111111112", instrument: "SOL-USDT" },
   PUMP: { chainIndex: "501", address: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", instrument: "PUMP-USDT" },
 };
-const PERIODS = new Set(["1s", "1m", "3m", "5m", "15m", "30m", "1H", "4H", "1D"]);
+const PERIODS = new Set(["1s", "1m", "3m", "5m", "15m", "30m", "1H", "4H", "1D", "1W"]);
+// OKX gives at most 299 candles a request; 80 is what every caller got before it could ask.
+export const candleCount = (asked) => Math.min(299, Math.max(2, Number.parseInt(String(asked ?? "80"), 10) || 80));
 
 async function signedGet(path, params) {
   const query = new URLSearchParams(params).toString();
@@ -38,8 +40,8 @@ async function signedGet(path, params) {
   return body.data;
 }
 
-async function exchangeCandles(instrument, bar) {
-  const query = new URLSearchParams({ instId: instrument, bar, limit: "80" });
+async function exchangeCandles(instrument, bar, count) {
+  const query = new URLSearchParams({ instId: instrument, bar, limit: String(count) });
   const response = await fetch(`https://www.okx.com/api/v5/market/candles?${query}`);
   if (!response.ok) throw new Error(`OKX exchange HTTP ${response.status}`);
   const body = await response.json();
@@ -49,8 +51,8 @@ async function exchangeCandles(instrument, bar) {
   return body.data;
 }
 
-async function dexCandles(identity, bar) {
-  return signedGet("/api/v6/dex/market/candles", { ...identity, bar, limit: "80" });
+async function dexCandles(identity, bar, count) {
+  return signedGet("/api/v6/dex/market/candles", { ...identity, bar, limit: String(count) });
 }
 
 export default async function handler(req, res) {
@@ -80,12 +82,13 @@ export default async function handler(req, res) {
   const validAddress = /^0x[a-fA-F0-9]{40}$/.test(address) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
   if (!PERIODS.has(bar) || !validChain || !validAddress) return res.status(400).json({ error: "Unsupported market" });
   const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? "60"), 10) || 60));
+  const count = candleCount(req.query.candles);
   try {
     const common = { chainIndex, tokenContractAddress: address };
     const [candles, trades] = await Promise.all([
       known && known.chainIndex === chainIndex && known.address.toLowerCase() === address.toLowerCase()
-        ? exchangeCandles(known.instrument, bar)
-        : dexCandles(common, bar),
+        ? exchangeCandles(known.instrument, bar, count)
+        : dexCandles(common, bar, count),
       signedGet("/api/v6/dex/market/trades", { ...common, limit: String(limit) }),
     ]);
     res.setHeader("Cache-Control", "public, s-maxage=1, stale-while-revalidate=2");
