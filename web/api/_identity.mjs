@@ -250,6 +250,47 @@ export async function lookupName(query, { fetchImpl = fetch, ensAddress = null, 
   return null;
 }
 
+const ENDINGS = [".eth", ".sol", ".nad"];
+
+/// Every wallet a Farcaster user has verified: one handle can stand for several.
+async function farcasterWallets(handle, fetchImpl, neynarKey) {
+  if (!neynarKey || !/^[a-z0-9_.-]{1,32}$/.test(handle)) return [];
+  try {
+    const response = await fetchImpl(`https://api.neynar.com/v2/farcaster/user/by_username?username=${encodeURIComponent(handle)}`, { headers: { "x-api-key": neynarKey } });
+    const user = response.ok ? (await response.json())?.user : null;
+    if (!user) return [];
+    const name = String(user.display_name ?? "").trim() || `@${user.username ?? handle}`;
+    const evm = (user.verified_addresses?.eth_addresses ?? []).filter((a) => /^0x[a-fA-F0-9]{40}$/.test(String(a))).map((a) => ({ address: String(a).toLowerCase(), source: "farcaster", chain: "evm", name }));
+    const solana = (user.verified_addresses?.sol_addresses ?? []).filter((a) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(a))).map((a) => ({ address: String(a), source: "farcaster", chain: "solana", name }));
+    // The custody address signs for the account and rarely holds anything: only when there is nothing else.
+    if (!evm.length && !solana.length && /^0x[a-fA-F0-9]{40}$/.test(String(user.custody_address ?? ""))) return [{ address: String(user.custody_address).toLowerCase(), source: "farcaster", chain: "evm", name }];
+    return [...evm, ...solana];
+  } catch { return []; }
+}
+
+/// Every wallet a typed name might mean. A name with its ending ("vitalik.eth") or an address
+/// is one wallet. A name without one ("baycboshi", "endowment.ensdao") is tried as a Desk tag,
+/// with each ending, and as a Farcaster handle, and every answer is kept: two services can
+/// hold the same name for different people, and the person searching is the one to choose.
+export async function lookupCandidates(query, { fetchImpl = fetch, ensAddress = null, neynarKey = process.env.NEYNAR_API_KEY, store = null } = {}) {
+  const text = String(query ?? "").trim(), lower = text.toLowerCase();
+  const deps = { fetchImpl, ensAddress, store, neynarKey: null };
+  const candidate = (found, name) => found && { address: found.address, source: found.source, chain: found.chain ?? "evm", name: found.name ?? name ?? null };
+  if (/^0x[a-fA-F0-9]{40}$/.test(text) || /\.(eth|sol|sns|solana|nad|desk)$/.test(lower)) {
+    const found = await lookupName(text, deps);
+    return found ? [candidate(found, found.source === "address" ? null : lower)] : [];
+  }
+  const bare = lower.replace(/^@/, "");
+  const quiet = (work) => work.catch(() => null);
+  const [tag, endings, casts] = await Promise.all([
+    quiet(lookupName(text, deps)).then((found) => (found?.source === "desk" ? candidate(found) : null)),
+    Promise.all(ENDINGS.map((ending) => (/^[a-z0-9-]+(\.[a-z0-9-]+)?$/.test(bare) ? quiet(lookupName(bare + ending, deps)).then((found) => candidate(found, bare + ending)) : null))),
+    farcasterWallets(bare, fetchImpl, neynarKey),
+  ]);
+  const seen = new Set();
+  return [tag, ...endings, ...casts].filter(Boolean).filter((c) => (seen.has(c.address) ? false : seen.add(c.address)));
+}
+
 export function ensAddressReader(rpcURL = process.env.ETHEREUM_RPC || "https://ethereum-rpc.publicnode.com") {
   const client = createPublicClient({ chain: mainnet, transport: http(rpcURL, { timeout: 8_000 }) });
   return (name) => client.getEnsAddress({ name });

@@ -44,12 +44,35 @@ struct Identity: Codable, Hashable, Sendable {
     var xURL: URL? { x.flatMap { URL(string: "https://x.com/\($0)") } }
 }
 
+/// One of the wallets a typed name might mean: which service knows it by that name, and what
+/// it holds, so two wallets with one name can be told apart.
+struct NameCandidate: Decodable, Hashable, Sendable {
+    let address: String
+    let source: String
+    let chain: String
+    let name: String?
+    let portfolio: Double?
+
+    var service: String {
+        switch source {
+        case "ens": "ENS"
+        case "sns": "Solana Name Service"
+        case "nad": "Nad Name Service"
+        case "farcaster": "Farcaster"
+        case "desk": "Desk"
+        default: chain == "solana" ? "Solana wallet" : "Wallet"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class IdentityDirectory {
     enum NameResult {
         case wallet(address: String, identity: Identity?)
         case solana(name: String, address: String)
+        /// More than one wallet answers to the name: the person searching picks.
+        case several([NameCandidate])
         case notFound
         case unavailable
     }
@@ -61,6 +84,13 @@ final class IdentityDirectory {
     private var pinned: Set<String> = []
 
     private static let endpoint = "https://web-lovat-nine-49.vercel.app/api/traders"
+    private static var lookupEndpoint: String {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-api-base"), index + 1 < arguments.count { return arguments[index + 1] + "/api/traders" }
+        #endif
+        return endpoint
+    }
     private static let maxAge: TimeInterval = 86_400
     private static let batch = 50
 
@@ -150,6 +180,7 @@ final class IdentityDirectory {
         let identity: Identity?
         let name: String?
         let chain: String?
+        let candidates: [NameCandidate]?
     }
 
     func lookup(_ query: String) async -> NameResult {
@@ -160,7 +191,7 @@ final class IdentityDirectory {
         if TrackedWallets.isEVM(trimmed) {
             return .wallet(address: trimmed.lowercased(), identity: identity(for: trimmed))
         }
-        var components = URLComponents(string: Self.endpoint)!
+        var components = URLComponents(string: Self.lookupEndpoint)!
         components.queryItems = [URLQueryItem(name: "view", value: "lookup"), URLQueryItem(name: "q", value: trimmed)]
         guard let url = components.url,
               let (data, response) = try? await URLSession.shared.data(from: url),
@@ -169,6 +200,7 @@ final class IdentityDirectory {
         guard status == 200,
               let body = try? JSONDecoder().decode(LookupResponse.self, from: data),
               let address = body.address else { return .unavailable }
+        if let many = body.candidates, many.count > 1 { return .several(many) }
         if body.chain == "solana" { return .solana(name: body.name ?? trimmed, address: address) }
         if let identity = body.identity {
             identities[address.lowercased()] = identity

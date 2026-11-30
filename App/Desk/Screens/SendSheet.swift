@@ -40,7 +40,7 @@ struct SendSheet: View {
         var isBusy: Bool { switch self { case .signing, .submitting, .queued, .sending: true; default: false } }
     }
 
-    enum Lookup: Equatable { case idle, looking, missing, unavailable }
+    enum Lookup: Equatable { case idle, looking, missing, several, unavailable }
 
     private var editable: Bool { recipient == nil }
     private var typedText: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -82,6 +82,8 @@ struct SendSheet: View {
         if typedIsName && to == nil {
             switch lookup {
             case .missing: return "No Desk tag or name answers to \(typedText)."
+            // Money goes to one wallet: a name that several answer to is never guessed at.
+            case .several: return "More than one wallet answers to \(typedText). Use the full name, like name.eth, or paste the address."
             case .unavailable: return "Names can't be looked up right now. Paste the address instead."
             default: return nil
             }
@@ -138,6 +140,7 @@ struct SendSheet: View {
                 found = (typedText, address, identity)
                 lookup = .idle
             case .solana, .notFound: lookup = .missing
+            case .several: lookup = .several
             case .unavailable: lookup = .unavailable
             }
         }

@@ -2,7 +2,8 @@ import { lastGood } from "./_swr.mjs";
 import { createPublicClient, erc20Abi, http } from "viem";
 
 import { describe, shardKey, shardOf, statistics, tradesKey } from "./_history.mjs";
-import { MAX_ADDRESSES, NameLookupUnavailable, ensAddressReader, ensReader, lookupName, resolveIdentities } from "./_identity.mjs";
+import { MAX_ADDRESSES, NameLookupUnavailable, ensAddressReader, ensReader, lookupCandidates, resolveIdentities } from "./_identity.mjs";
+import { describeWallet, walletBalances } from "./_wallet.mjs";
 import { EXCHANGE_VIEWS } from "./_perpl-abi.mjs";
 import { DEFAULT_WINDOW, WINDOWS, cachedSignals } from "./_signals.mjs";
 import { redisStore } from "./_store.mjs";
@@ -244,7 +245,17 @@ async function styleSummary({ store, fetchImpl, account, stats, apiKey = process
   }
 }
 
-export function createHandler({ chain = chainReader(), fetchImpl = fetch, store = redisStore(), ens = ensReader(), ensAddress = ensAddressReader() } = {}) {
+/// What a wallet holds, in dollars, on the chains most wallets use: one read, enough to tell
+/// a wallet with nothing in it from the one a person meant.
+export async function walletValue(address, chain, { balances = walletBalances, timeoutMs = 5_000 } = {}) {
+  const rows = await Promise.race([
+    balances(address, chain === "solana" ? ["501"] : ["1", "8453", "56", "42161", "143"]),
+    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+  return rows ? describeWallet(rows).portfolio : null;
+}
+
+export function createHandler({ chain = chainReader(), fetchImpl = fetch, store = redisStore(), ens = ensReader(), ensAddress = ensAddressReader(), portfolio = walletValue } = {}) {
   return async function handler(req, res) {
     const view = String(req.query.view || "top");
 
@@ -334,27 +345,36 @@ export function createHandler({ chain = chainReader(), fetchImpl = fetch, store 
       if (!query) return res.status(400).json({ error: "A name or address is required." });
       let found;
       try {
-        found = await lookupName(query, { fetchImpl, ensAddress, store });
+        found = await lookupCandidates(query, { fetchImpl, ensAddress, store });
       } catch (error) {
         if (!(error instanceof NameLookupUnavailable)) throw error;
         return res.status(503).json({ error: error.message });
       }
-      if (!found) {
+      if (!found.length) {
         res.setHeader("Cache-Control", "public, s-maxage=60");
         return res.status(404).json({ error: "No wallet answers to that name." });
       }
-      if (found.chain === "solana") {
+      // Several wallets can answer to one name: what each holds tells them apart.
+      const candidates = found.length > 1
+        ? (await Promise.all(found.slice(0, 6).map(async (c) => ({ ...c, portfolio: await portfolio(c.address, c.chain).catch(() => null) }))))
+            .sort((a, b) => (b.portfolio ?? -1) - (a.portfolio ?? -1))
+        : found;
+      // The one address older apps read stays the one they always got: the Desk tag, else the
+      // handle's first verified wallet. A send must not start landing somewhere new.
+      const first = found.find((c) => c.source === "desk") ?? found.find((c) => c.source === "farcaster" && c.chain === "evm") ?? found[0];
+      const many = candidates.length > 1 ? { candidates } : {};
+      if (first.chain === "solana") {
         res.setHeader("Cache-Control", "public, s-maxage=60");
-        return res.status(200).json({ query, address: found.address, name: found.name, via: "sns", chain: "solana" });
+        return res.status(200).json({ query, address: first.address, name: first.name, via: first.source === "farcaster" ? "farcaster" : "sns", chain: "solana", ...many });
       }
-      const identities = await resolveIdentities([found.address], { fetchImpl, chain, store, ens });
-      const identity = identities[found.address] ?? null;
-      if (identity && found.source !== "address" && found.source !== "farcaster" && found.source !== "desk") {
-        identity.name = query.replace(/^@/, "");
-        identity.source = found.source;
+      const identities = await resolveIdentities([first.address], { fetchImpl, chain, store, ens });
+      const identity = identities[first.address] ?? null;
+      if (identity && first.source !== "address" && first.source !== "farcaster" && first.source !== "desk") {
+        identity.name = first.name ?? query.replace(/^@/, "");
+        identity.source = first.source;
       }
       res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=3600");
-      return res.status(200).json({ query, address: found.address, via: found.source, identity });
+      return res.status(200).json({ query, address: first.address, via: first.source, identity, ...many });
     }
 
     if (view === "identity") {

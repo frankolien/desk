@@ -151,6 +151,8 @@ struct MarketSearchScreen: View {
     @State private var buysOnOpen = false
     @State private var selectedPerson: SpotWallet?
     @State private var person: (address: String, identity: Identity?)?
+    /// Every wallet the typed name might mean, when more than one answers to it.
+    @State private var candidates: [NameCandidate] = []
     @State private var isLookingUpName = false
     @State private var nameWasNotFound = false
     @State private var nameLookupUnavailable = false
@@ -196,7 +198,7 @@ struct MarketSearchScreen: View {
 
     private var peopleRows: [(address: String, identity: Identity?)] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        var rows: [(address: String, identity: Identity?)] = []
+        var rows: [(address: String, identity: Identity?)] = candidates.map { ($0.address, IdentityDirectory.shared.identity(for: $0.address)) }
         if let person { rows.append(person) }
         for match in IdentityDirectory.shared.matches(query) where !rows.contains(where: { $0.address.lowercased() == match.address.lowercased() }) {
             rows.append((match.address, match))
@@ -268,6 +270,13 @@ struct MarketSearchScreen: View {
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                             .foregroundStyle(DeskColor.nightText.color)
                             .padding(.top, 26)
+                        if candidates.count > 1 {
+                            Text("\(candidates.count) wallets answer to “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”." + (candidates.contains { $0.portfolio != nil } ? " What each holds is beside it." : ""))
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(DeskColor.nightMuted.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 4)
+                        }
                         VStack(spacing: 10) {
                             ForEach(people, id: \.address) { entry in
                                 Button { selectedPerson = SpotWallet(address: entry.address, emoji: "◉", portfolio: "—") } label: {
@@ -282,16 +291,22 @@ struct MarketSearchScreen: View {
                                             TraderAvatar(address: entry.address, size: 42)
                                         }
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(entry.identity?.name ?? IdentityDirectory.shared.displayName(for: entry.address))
+                                            let candidate = candidates.first { $0.address == entry.address }
+                                            Text(candidate?.name ?? entry.identity?.name ?? IdentityDirectory.shared.displayName(for: entry.address))
                                                 .font(.system(size: 16, weight: .bold, design: .rounded))
                                                 .foregroundStyle(DeskColor.nightText.color)
                                                 .lineLimit(1)
-                                            Text("\(entry.identity?.sourceLabel ?? (TrackedWallets.isSolana(entry.address) ? "Solana wallet" : "Wallet")) · \(TraderSnapshot.short(entry.address))")
+                                            Text("\(candidate?.service ?? entry.identity?.sourceLabel ?? (TrackedWallets.isSolana(entry.address) ? "Solana wallet" : "Wallet")) · \(TraderSnapshot.short(entry.address))")
                                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(DeskColor.nightMuted.color)
                                                 .lineLimit(1)
                                         }
                                         Spacer(minLength: 8)
+                                        if let held = candidates.first(where: { $0.address == entry.address })?.portfolio {
+                                            Text(SpotLiveFeed.compactUSD(max(held, 0.01)))
+                                                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                                                .foregroundStyle(DeskColor.nightText.color)
+                                        }
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 12, weight: .bold))
                                             .foregroundStyle(DeskColor.nightMuted.color)
@@ -488,6 +503,7 @@ struct MarketSearchScreen: View {
             .task(id: query) { if Showcase.spotTrading { await discovery.search(query) } }
             .task(id: query) {
                 person = nil
+                candidates = []
                 nameWasNotFound = false
                 nameLookupUnavailable = false
                 isLookingUpName = false
@@ -503,9 +519,19 @@ struct MarketSearchScreen: View {
                 case .solana(let name, let address):
                     let identity = name == address ? nil : IdentityDirectory.shared.rememberSolana(name: name, address: address)
                     person = (address, identity)
+                case .several(let found): candidates = found
                 case .notFound: nameWasNotFound = true
                 case .unavailable: nameLookupUnavailable = true
                 }
+                #if DEBUG
+                // The layout for a name two wallets answer to, with made-up holdings.
+                if ProcessInfo.processInfo.arguments.contains("-search-candidates-demo") {
+                    nameWasNotFound = false; nameLookupUnavailable = false; person = nil
+                    candidates = [NameCandidate(address: "0xcc58a25b0d1ba8ff3ad1cd9ed4c5dd4c4bd27f59", source: "farcaster", chain: "evm", name: "Tommy B", portfolio: 199_340),
+                                  NameCandidate(address: "0x0e90f1a3b3a8a7c1a4a4b3a0d9f6c7e8d9c00a51", source: "ens", chain: "evm", name: "brussa.eth", portfolio: 0.28),
+                                  NameCandidate(address: "5PWMTAimR3Gp8jf6zhVaXugA5YrWfZfsCTPqr539uVec", source: "sns", chain: "solana", name: "brussa.sol", portfolio: nil)]
+                }
+                #endif
                 #if DEBUG
                 if let person, ProcessInfo.processInfo.arguments.contains("-open-person") {
                     try? await Task.sleep(for: .seconds(2))

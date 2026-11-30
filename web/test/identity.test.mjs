@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { describeIdentity, lookupName, pickFarcasterUser, resolveIdentities } from "../api/_identity.mjs";
+import { describeIdentity, lookupCandidates, lookupName, pickFarcasterUser, resolveIdentities } from "../api/_identity.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { createHandler } from "../api/traders.mjs";
 
@@ -224,4 +224,54 @@ test("a Desk tag resolves before any other name service, in any of its spellings
   }
   assert.equal(await lookupName("nobody.desk", { fetchImpl, store, neynarKey: null }), null);
   assert.equal(await lookupName("nobody", { fetchImpl, store, neynarKey: null }), null);
+});
+
+test("a name typed without its ending is tried with each, and as a handle, and every answer is kept", async () => {
+  const OTHER = "0x0e90000000000000000000000000000000000a51", THIRD = "0xcc58000000000000000000000000000000007f59";
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (String(url).includes("/resolve/baycboshi.sol")) return json({ s: "ok", result: SOLANA });
+    if (String(url).includes("/resolve/")) return json({ s: "error" });
+    if (String(url).includes("by_username?username=defiwhale")) return json({ user: { username: "defiwhale", display_name: "DeFiWhale", custody_address: PLAIN, verified_addresses: { eth_addresses: [OTHER, THIRD], sol_addresses: [SOLANA] } } });
+    if (String(url).includes("by_username")) return json({}, false);
+    return json({ success: false });
+  };
+  const ensAddress = async (name) => (name === "endowment.ensdao.eth" ? VITALIK : null);
+
+  assert.deepEqual(await lookupCandidates("endowment.ensdao", { fetchImpl, ensAddress, neynarKey: "k" }), [{ address: VITALIK.toLowerCase(), source: "ens", chain: "evm", name: "endowment.ensdao.eth" }]);
+  assert.deepEqual(await lookupCandidates("baycboshi", { fetchImpl, ensAddress, neynarKey: "k" }), [{ address: SOLANA, source: "sns", chain: "solana", name: "baycboshi.sol" }]);
+  // One Farcaster user, three verified wallets: all three, and not the address that only signs.
+  assert.deepEqual((await lookupCandidates("@DefiWhale", { fetchImpl, ensAddress, neynarKey: "k" })).map((c) => [c.address, c.source, c.chain, c.name]),
+    [[OTHER, "farcaster", "evm", "DeFiWhale"], [THIRD, "farcaster", "evm", "DeFiWhale"], [SOLANA, "farcaster", "solana", "DeFiWhale"]]);
+  assert.deepEqual(await lookupCandidates("nobodyatall", { fetchImpl, ensAddress, neynarKey: "k" }), []);
+  // A name with its ending, or an address, is asked once and of nobody else.
+  asked.length = 0;
+  assert.deepEqual(await lookupCandidates("endowment.ensdao.eth", { fetchImpl, ensAddress, neynarKey: "k" }), [{ address: VITALIK.toLowerCase(), source: "ens", chain: "evm", name: "endowment.ensdao.eth" }]);
+  assert.deepEqual(await lookupCandidates(PLAIN, { fetchImpl, ensAddress, neynarKey: "k" }), [{ address: PLAIN.toLowerCase(), source: "address", chain: "evm", name: null }]);
+  assert.deepEqual(asked, []);
+});
+
+test("a name that several wallets answer to comes back as all of them, the fullest first", async () => {
+  const OTHER = "0x0e90000000000000000000000000000000000a51";
+  const fetchImpl = async (url) => {
+    if (String(url).includes("by_username?username=brussa")) return json({ user: { username: "brussa", display_name: "Tommy B", verified_addresses: { eth_addresses: [OTHER, PLAIN] } } });
+    if (String(url).includes("/resolve/")) return json({ s: "error" });
+    return json({ success: false });
+  };
+  const worth = { [OTHER]: 0.28, [PLAIN.toLowerCase()]: 199_340 };
+  const previous = process.env.NEYNAR_API_KEY;
+  process.env.NEYNAR_API_KEY = "k";
+  try {
+    const handler = createHandler({ chain: null, fetchImpl, store: null, ens: null, ensAddress: async () => null, portfolio: async (address) => worth[address] ?? null });
+    const response = { status(code) { this.code = code; return this; }, json(body) { return { status: this.code, body }; }, setHeader() {} };
+    const result = await handler({ method: "GET", query: { view: "lookup", q: "brussa" } }, response);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.candidates.map((c) => [c.address, c.portfolio, c.source, c.name]), [[PLAIN.toLowerCase(), 199_340, "farcaster", "Tommy B"], [OTHER, 0.28, "farcaster", "Tommy B"]]);
+    assert.equal(result.body.address, OTHER, "an older app, which reads one address, gets the wallet it always got");
+    const none = await handler({ method: "GET", query: { view: "lookup", q: "nobodyatall" } }, response);
+    assert.equal(none.status, 404);
+  } finally {
+    if (previous === undefined) delete process.env.NEYNAR_API_KEY; else process.env.NEYNAR_API_KEY = previous;
+  }
 });
