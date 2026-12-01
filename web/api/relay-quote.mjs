@@ -384,7 +384,7 @@ export function createHandler(fetchImpl = fetch, store = redisStore()) {
     // Deposit from any chain (api/_deposit.mjs): the wallet's address, then what arrived there.
     if (req.query?.view === "deposit" || req.query?.view === "deposit-activity") {
       if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
-      const ask = { store, fetchImpl, wallet: String(req.query.wallet ?? ""), family: String(req.query.family ?? "evm") };
+      const ask = { store, fetchImpl, wallet: String(req.query.wallet ?? ""), family: String(req.query.family ?? "evm"), to: req.query.to ? String(req.query.to) : null };
       const out = req.query.view === "deposit" ? await depositAddress(ask) : await depositActivity(ask);
       return res.status(out.status).json(out.body);
     }

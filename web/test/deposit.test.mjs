@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AUSD, MONAD, depositActivity, depositAddress, quoteBody, summarizeDeposit } from "../api/_deposit.mjs";
+import { AUSD, MONAD, SOLANA, SOLANA_USDC, depositActivity, depositAddress, quoteBody, summarizeDeposit } from "../api/_deposit.mjs";
 import { createHandler } from "../api/relay-quote.mjs";
 import { memoryStore } from "../api/_store.mjs";
 
@@ -61,6 +61,62 @@ test("an address that would deliver anywhere else is refused, not kept", async (
   assert.equal(await store.get(`deposit1:evm:${WALLET.toLowerCase()}`), null);
   assert.equal((await depositAddress({ store, wallet: "nope", family: "evm" })).status, 400);
   assert.equal((await depositAddress({ store, wallet: WALLET, family: "bitcoin" })).status, 400);
+});
+
+const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
+
+test("given the account's Solana address, money lands there as USDC", async () => {
+  const evm = quoteBody("evm", WALLET, OWNER);
+  assert.deepEqual([evm.destinationChainId, evm.destinationCurrency, evm.recipient, evm.refundTo], [SOLANA, SOLANA_USDC, OWNER, WALLET]);
+  assert.equal(evm.topupGas, undefined, "no MON top-up when nothing lands on Monad");
+  const sol = quoteBody("solana", WALLET, OWNER);
+  assert.equal(sol.originCurrency, "11111111111111111111111111111111", "SOL is what the Solana address converts");
+  assert.equal(sol.recipient, OWNER);
+
+  const store = memoryStore();
+  const out = await depositAddress({ store, wallet: WALLET, family: "evm", to: OWNER,
+    fetchImpl: relayQuote(EVM_DEPOSIT, { chainId: SOLANA, currency: SOLANA_USDC, recipient: OWNER }) });
+  assert.equal(out.status, 200);
+  assert.deepEqual([out.body.address, out.body.to, out.body.lands], [EVM_DEPOSIT, OWNER, "solana"]);
+  const again = await depositAddress({ store, wallet: WALLET, family: "evm", to: OWNER, fetchImpl: async () => { throw new Error("kept"); } });
+  assert.equal(again.body.address, EVM_DEPOSIT);
+
+  // One that would pay someone else's Solana address, or land as AUSD, is refused.
+  const wrong = await depositAddress({ store: memoryStore(), wallet: WALLET, family: "evm", to: OWNER,
+    fetchImpl: relayQuote(EVM_DEPOSIT, { chainId: SOLANA, currency: SOLANA_USDC, recipient: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU" }) });
+  assert.notEqual(wrong.body.to, OWNER);
+  assert.equal((await depositAddress({ store, wallet: WALLET, family: "evm", to: "0xnot-solana" })).status, 400);
+});
+
+test("when Relay won't land it on Solana, the Monad address is used instead", async () => {
+  const store = memoryStore();
+  let asked = 0;
+  const fetchImpl = async (url, init) => {
+    asked++;
+    const body = JSON.parse(init.body);
+    if (body.destinationChainId === SOLANA) return new Response(JSON.stringify({ message: "This request is missing an api key" }), { status: 401 });
+    return relayQuote(SOL_DEPOSIT)(url, init);
+  };
+  const out = await depositAddress({ store, wallet: WALLET, family: "solana", to: OWNER, fetchImpl });
+  assert.deepEqual([out.status, out.body.address, out.body.lands], [200, SOL_DEPOSIT, "monad"]);
+  assert.equal(asked, 2);
+});
+
+test("activity covers both the Solana-landing address and the older Monad one", async () => {
+  const store = memoryStore();
+  await depositAddress({ store, wallet: WALLET, family: "evm", fetchImpl: relayQuote(EVM_DEPOSIT) });
+  const NEW = "0xa7a5850534b841bd9a6a78fccefd31bf14d0aca8";
+  await depositAddress({ store, wallet: WALLET, family: "evm", to: OWNER, fetchImpl: relayQuote(NEW, { chainId: SOLANA, currency: SOLANA_USDC, recipient: OWNER }) });
+  const seen = [];
+  const fetchImpl = async (url) => {
+    const address = new URL(url).searchParams.get("depositAddress");
+    seen.push(address);
+    const at = address === NEW ? "2026-12-01T10:00:00.000Z" : "2026-11-15T10:00:00.000Z";
+    return new Response(JSON.stringify({ requests: [{ ...REQUEST, id: address, createdAt: at }] }));
+  };
+  const out = await depositActivity({ store, fetchImpl, wallet: WALLET, family: "evm", to: OWNER, apiKey: "k" });
+  assert.deepEqual(seen.sort(), [EVM_DEPOSIT, NEW].sort());
+  assert.deepEqual(out.body.deposits.map((d) => d.id), [NEW, EVM_DEPOSIT], "newest first");
 });
 
 const REQUEST = {
