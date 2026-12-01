@@ -147,6 +147,8 @@ struct MarketSearchScreen: View {
     @State private var query = ""
     @State private var showsMarket = false
     @State private var openedMarket = ""
+    @State private var openJupiterPerp: PerpListing?
+    @State private var openPhoenixPerp: PhoenixMarket?
     @State private var selectedSpot: TrendingSpotToken?
     @State private var buysOnOpen = false
     @State private var selectedPerson: SpotWallet?
@@ -407,14 +409,30 @@ struct MarketSearchScreen: View {
                         Text("All perpetual markets")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                         Spacer()
-                        Text("\(market.allMarkets.count) live")
+                        Text("\(PerpsAll.shared.listings.isEmpty ? market.allMarkets.count : PerpsAll.shared.listings.count) live")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(DeskColor.nightMuted.color)
                     }
                     .foregroundStyle(DeskColor.nightText.color)
                     .padding(.top, 30)
 
-                    if market.allMarkets.isEmpty {
+                    if !PerpsAll.shared.listings.isEmpty {
+                        let found = PerpsAll.shared.listings.filter { $0.matches(query) }
+                        if found.isEmpty {
+                            Text("No market matches “\(query)”.")
+                                .font(DeskType.caption)
+                                .foregroundStyle(DeskColor.nightMuted.color)
+                                .padding(.top, 28)
+                        } else {
+                            LazyVStack(spacing: 0) {
+                                ForEach(query.isEmpty ? Array(found.prefix(30)) : found) { listing in
+                                    Button { open(listing) } label: { PerpListingRow(listing: listing) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.top, 12)
+                        }
+                    } else if market.allMarkets.isEmpty {
                         SkeletonList(rows: 4, avatarSize: 40, spacing: 20)
                             .padding(.top, 24)
                     } else if results.isEmpty {
@@ -436,8 +454,10 @@ struct MarketSearchScreen: View {
                         .padding(.top, 20)
                     }
 
-                    Text("Perpl \(model.network.shortName.lowercased()) lists these \(market.allMarkets.count) perpetual markets."
-                         + (Showcase.spotTrading ? " Discovery tokens from other networks are separate from tradeable Perpl contracts." : ""))
+                    Text(PerpsAll.shared.listings.isEmpty
+                         ? "Perpl \(model.network.shortName.lowercased()) lists these \(market.allMarkets.count) perpetual markets."
+                            + (Showcase.spotTrading ? " Discovery tokens from other networks are separate from tradeable Perpl contracts." : "")
+                         : "Each market trades where it's busiest; the badge on its coin shows where.")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(DeskColor.nightMuted.color.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)
@@ -465,10 +485,19 @@ struct MarketSearchScreen: View {
                 }
                 .navigationTransition(.zoom(sourceID: openedMarket, in: navigationSpace))
             }
+            .fullScreenCover(item: $openJupiterPerp) { listing in
+                NavigationStack { SolanaPerpDetailScreen(app: model, symbol: listing.venueSymbol) }
+            }
+            .fullScreenCover(item: $openPhoenixPerp) { picked in
+                NavigationStack { PhoenixPerpScreen(app: model, symbol: picked.symbol) }
+            }
+            .task { await PerpsAll.shared.load() }
             // A cover outlives a change of tab, so a fill or a tapped alert that moves on closes it.
             .onChange(of: isActive) { _, active in
                 guard !active else { return }
                 showsMarket = false
+                openJupiterPerp = nil
+                openPhoenixPerp = nil
                 selectedSpot = nil
                 selectedPerson = nil
             }
@@ -589,6 +618,19 @@ struct MarketSearchScreen: View {
         Task {
             await session.selectMarket(entry)
             showsMarket = true
+        }
+    }
+
+    private func open(_ listing: PerpListing) {
+        switch listing.venue {
+        case .jupiter: openJupiterPerp = listing
+        case .phoenix:
+            Task {
+                if PhoenixPerps.shared.market(listing.venueSymbol) == nil { await PhoenixPerps.shared.loadMarkets() }
+                openPhoenixPerp = PhoenixPerps.shared.market(listing.venueSymbol)
+            }
+        case .perpl:
+            if let entry = market.allMarkets.first(where: { $0.symbol.uppercased() == listing.venueSymbol.uppercased() }) { open(entry) }
         }
     }
 }

@@ -494,6 +494,8 @@ struct SolanaPerpPositionRow: View {
 /// three markets, each opening the trade sheet.
 struct SolanaPerpsShelf: View {
     let app: AppModel
+    /// False where the markets are listed elsewhere and only open positions belong here.
+    var showsMarkets = true
     @State private var ticket: Ticket?
     @State private var detail: String?
     @State private var working: String?
@@ -507,15 +509,17 @@ struct SolanaPerpsShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text("On Solana")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(DeskColor.nightText.color)
-                Text("via Jupiter")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(DeskColor.nightMuted.color)
+            if showsMarkets {
+                HStack(spacing: 6) {
+                    Text("On Solana")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightText.color)
+                    Text("via Jupiter")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                }
+                .padding(.bottom, 4)
             }
-            .padding(.bottom, 4)
             ForEach(account.positions) { position in
                 SolanaPerpPositionRow(position: position, cover: account.cover(for: position),
                                       progress: acting == position.id ? working : nil, locked: working != nil) { close(position) }
@@ -530,14 +534,16 @@ struct SolanaPerpsShelf: View {
                     .font(.footnote)
                     .foregroundStyle(DeskColor.fall.color)
             }
-            if account.markets.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).frame(height: 60)
-            }
-            ForEach(account.markets) { market in
-                Button { detail = market.symbol } label: {
-                    SolanaPerpMarketRow(market: market, maxLeverage: account.maxLeverage)
+            if showsMarkets {
+                if account.markets.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).frame(height: 60)
                 }
-                .buttonStyle(.plain)
+                ForEach(account.markets) { market in
+                    Button { detail = market.symbol } label: {
+                        SolanaPerpMarketRow(market: market, maxLeverage: account.maxLeverage)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .task(id: app.address?.checksummed) { await account.keepFresh(wallet: app.address?.checksummed) }

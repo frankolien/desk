@@ -56,6 +56,9 @@ struct MarketsScreen: View {
     @State private var boardPick: BoardScreen.Pick?
     @State private var showsMarket = false
     @State private var openPhoenix: PhoenixMarket?
+    @State private var openJupiter: String?
+    @State private var perpKind: PhoenixMarket.Kind?
+    @State private var showsAllPerps = false
 
     private var balance: Double { model.spendableDollars + SolanaPerpsAccount.shared.usdc }
 
@@ -86,6 +89,7 @@ struct MarketsScreen: View {
             }
             .navigationDestination(item: $openUpDown) { target in UpDownScreen(app: model, coin: target.coin) }
             .navigationDestination(item: $openPhoenix) { picked in PhoenixPerpScreen(app: model, symbol: picked.symbol) }
+            .navigationDestination(item: $openJupiter) { symbol in SolanaPerpDetailScreen(app: model, symbol: symbol) }
             .navigationDestination(isPresented: $showsMarket) {
                 PerpDetailScreen(model: model, market: market, session: session, onOrderFilled: { side, symbol in
                     showsMarket = false
@@ -116,6 +120,14 @@ struct MarketsScreen: View {
                let picked = Segment(rawValue: arguments[index + 1].capitalized) { segment = picked }
             if let index = arguments.firstIndex(of: "-markets-predict"), index + 1 < arguments.count,
                let picked = PredictPick(rawValue: arguments[index + 1].capitalized) { predictPick = picked }
+            if let index = arguments.firstIndex(of: "-perps-kind"), index + 1 < arguments.count {
+                perpKind = PhoenixMarket.Kind(rawValue: arguments[index + 1])
+            }
+            if let index = arguments.firstIndex(of: "-perps-open"), index + 1 < arguments.count {
+                segment = .perps
+                await PerpsAll.shared.load()
+                if let listing = PerpsAll.shared.listing(arguments[index + 1]) { open(listing) }
+            }
             if let index = arguments.firstIndex(of: "-phoenix-open"), index + 1 < arguments.count {
                 segment = .perps
                 await PhoenixPerps.shared.loadMarkets()
@@ -208,6 +220,146 @@ struct MarketsScreen: View {
     }
 
     @ViewBuilder private var perps: some View {
+        if PerpsAll.shared.listings.isEmpty && PerpsAll.shared.failed {
+            perVenue
+        } else {
+            onePerAsset
+        }
+    }
+
+    private var shownListings: [PerpListing] {
+        let all = PerpsAll.shared.listings.filter { perpKind == nil || $0.kind == perpKind }
+        switch perpSort {
+        case .volume: return all
+        case .gainers: return all.sorted { ($0.change ?? -.infinity) > ($1.change ?? -.infinity) }
+        case .losers: return all.sorted { ($0.change ?? .infinity) < ($1.change ?? .infinity) }
+        case .name: return all.sorted { $0.symbol < $1.symbol }
+        }
+    }
+
+    /// Every perp once, on the venue that trades it most. Open positions stay with the venue
+    /// they were opened on, whatever the list says now.
+    @ViewBuilder private var onePerAsset: some View {
+        SolanaPerpsShelf(app: model, showsMarkets: false)
+        ForEach(PhoenixPerps.shared.positions) { position in
+            if let picked = PhoenixPerps.shared.market(position.symbol) {
+                Button { openPhoenix = picked } label: { PhoenixPositionRow(position: position, market: picked) }
+                    .buttonStyle(.plain)
+            }
+        }
+        ForEach(model.openPositions, id: \.positionID) { position in
+            if let item = market.allMarkets.first(where: { $0.id == position.marketID }) {
+                Button { open(item) } label: { PerplPositionLine(position: position, symbol: item.symbol) }
+                    .buttonStyle(.plain)
+            }
+        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                perpChip("All", selected: perpKind == nil) { perpKind = nil }
+                ForEach(PhoenixMarket.Kind.allCases, id: \.self) { kind in
+                    perpChip(kind == .fx ? "FX" : kind == .stock ? "Stocks" : kind == .commodity ? "Commodities" : "Crypto", selected: perpKind == kind) { perpKind = kind }
+                }
+            }
+        }
+        .padding(.top, 4)
+        HStack {
+            Text(PerpsAll.shared.listings.isEmpty ? "" : "\(shownListings.count) markets")
+                .font(.system(size: 13, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundStyle(DeskColor.nightMuted.color)
+            Spacer()
+            Menu {
+                Picker("Sort", selection: $perpSort.animation(.snappy)) {
+                    ForEach(PerpSort.allCases) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(perpSort.rawValue)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold))
+                }
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(DeskColor.nightMuted.color)
+            }
+        }
+        if PerpsAll.shared.listings.isEmpty {
+            placeholders
+        } else {
+            let shown = shownListings
+            LazyVStack(spacing: 0) {
+                ForEach(showsAllPerps ? shown : Array(shown.prefix(25))) { listing in
+                    Button { open(listing) } label: { listingRow(listing) }
+                        .buttonStyle(.plain)
+                }
+            }
+            if shown.count > 25 {
+                Button { withAnimation(.snappy) { showsAllPerps.toggle() } } label: {
+                    Text(showsAllPerps ? "Show fewer" : "Show all \(shown.count)")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DeskColor.nightText.color)
+                .deskGlass(interactive: true, in: Capsule())
+            }
+        }
+    }
+
+    /// The venue's own row where its live data is in, so prices tick the way they do on its page.
+    @ViewBuilder private func listingRow(_ listing: PerpListing) -> some View {
+        switch listing.venue {
+        case .jupiter:
+            if let live = SolanaPerpsAccount.shared.markets.first(where: { $0.symbol == listing.venueSymbol }) {
+                SolanaPerpMarketRow(market: live, maxLeverage: SolanaPerpsAccount.shared.maxLeverage)
+            } else {
+                PerpListingRow(listing: listing)
+            }
+        case .phoenix:
+            if let live = PhoenixPerps.shared.market(listing.venueSymbol) { PhoenixMarketRow(market: live) } else { PerpListingRow(listing: listing) }
+        case .perpl:
+            if let live = market.allMarkets.first(where: { $0.symbol.uppercased() == listing.venueSymbol.uppercased() }) {
+                PerpMarketRow(market: live, model: market)
+            } else {
+                PerpListingRow(listing: listing)
+            }
+        }
+    }
+
+    private func open(_ listing: PerpListing) {
+        switch listing.venue {
+        case .jupiter: openJupiter = listing.venueSymbol
+        case .phoenix:
+            if let picked = PhoenixPerps.shared.market(listing.venueSymbol) {
+                openPhoenix = picked
+            } else {
+                Task {
+                    await PhoenixPerps.shared.loadMarkets()
+                    openPhoenix = PhoenixPerps.shared.market(listing.venueSymbol)
+                }
+            }
+        case .perpl:
+            if let item = market.allMarkets.first(where: { $0.symbol.uppercased() == listing.venueSymbol.uppercased() }) { open(item) }
+        }
+    }
+
+    private func perpChip(_ title: String, selected: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.selection()
+            withAnimation(.snappy(duration: 0.2)) { pick(); showsAllPerps = false }
+        } label: {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(selected ? DeskColor.nightText.color : DeskColor.nightMuted.color)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .deskGlass(interactive: true, tint: selected ? Color.white.opacity(0.14) : nil, in: Capsule())
+    }
+
+    /// Each venue's own list, as before: only while the combined list can't be read.
+    @ViewBuilder private var perVenue: some View {
         SolanaPerpsShelf(app: model)
         PhoenixPerpsSection { openPhoenix = $0 }
             .padding(.top, 6)
@@ -327,7 +479,18 @@ struct MarketsScreen: View {
     private func load(_ segment: Segment) async {
         switch segment {
         case .coins: await tokens.load(coinShelf)
-        case .perps: await SolanaPerpsAccount.shared.refresh(); await PhoenixPerps.shared.loadMarkets()
+        case .perps:
+            PredictionsAccount.shared.bind(wallet: model.address?.checksummed)
+            async let all: Void = PerpsAll.shared.load()
+            async let jupiter: Void = SolanaPerpsAccount.shared.refresh()
+            async let phoenix: Void = PhoenixPerps.shared.refresh()
+            _ = await (all, jupiter, phoenix)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                async let all: Void = PerpsAll.shared.load()
+                async let phoenix: Void = PhoenixPerps.shared.refresh()
+                _ = await (all, phoenix)
+            }
         case .predict:
             while !Task.isCancelled {
                 await loadPredict()
@@ -344,7 +507,11 @@ struct MarketsScreen: View {
     private func refresh() async {
         switch segment {
         case .coins: await tokens.load(coinShelf)
-        case .perps: await SolanaPerpsAccount.shared.refresh()
+        case .perps:
+            async let all: Void = PerpsAll.shared.load()
+            async let jupiter: Void = SolanaPerpsAccount.shared.refresh()
+            async let phoenix: Void = PhoenixPerps.shared.refresh()
+            _ = await (all, jupiter, phoenix)
         case .predict: await loadPredict()
         case .stocks: await stocks.load()
         }
