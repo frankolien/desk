@@ -712,6 +712,10 @@ final class DeskAppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UN
     /// the profile, the trader or the trade itself.
     static func handleTap(userInfo: [AnyHashable: Any], action: String) async {
         await Self.noteFiredTarget(userInfo)
+        if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "dm", let from = desk["from"] as? String {
+            await MainActor.run { MessagesOpenRequest.shared.peer = from }
+            return
+        }
         if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "holding", let token = desk["token"] as? String {
             TokenOpenRequest.shared.open(.init(chainIndex: desk["chainIndex"] as? String ?? "143", contract: token, symbol: desk["symbol"] as? String, opensBuy: false))
             return

@@ -4004,6 +4004,9 @@ private struct WalletProfileScreen: View {
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .socialNotice()
+        .sheet(isPresented: $messaging) {
+            ChatScreen(peer: wallet.address, model: model)
+        }
         .sheet(isPresented: $showsAutoCopy) {
             if let copier = CopyTrader.current {
                 AutoCopySheet(address: wallet.address, name: name, copier: copier)
