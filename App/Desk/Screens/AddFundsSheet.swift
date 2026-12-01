@@ -28,6 +28,8 @@ struct AddFundsSheet: View {
     }
 
     private var wallet: Money { model.walletAUSD.value ?? .zero }
+    /// Cash on hand for the title: the Solana balance new money lands in, plus any left on Monad.
+    private var cash: Money { wallet + (Money(raw: Int64((PredictionsAccount.shared.dollars * 1_000_000).rounded())) ?? .zero) }
     private var mainnet: Bool { model.network.holdsRealFunds }
     private var bank: BankDeposits { .shared }
 
@@ -96,7 +98,7 @@ struct AddFundsSheet: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
                         Text("Add money").font(.headline)
-                        Text("$\(wallet.display())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("$\(cash.display())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }

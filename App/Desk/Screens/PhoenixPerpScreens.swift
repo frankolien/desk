@@ -509,7 +509,7 @@ struct PhoenixPerpScreen: View {
 
 // MARK: - Ticket
 
-/// Long or short any Phoenix market, paid from the person's AUSD. Each trade is isolated: it
+/// Long or short any Phoenix market, paid from the person's dollars. Each trade is isolated: it
 /// has its own collateral and liquidation price, shown before anything is signed.
 struct PhoenixTicketSheet: View {
     let app: AppModel
