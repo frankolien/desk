@@ -43,6 +43,11 @@ struct MarketsScreen: View {
     var onProfile: () -> Void = {}
 
     @State private var segment: Segment = .coins
+    @AppStorage(MarketsDisplay.orderKey) private var segmentOrder = MarketsDisplay.defaultOrder
+    @AppStorage(MarketsDisplay.hiddenKey) private var hiddenSegments = ""
+    @State private var showsDisplay = false
+    /// Set once the tab has picked where to open, so a link from elsewhere isn't overridden.
+    @State private var placed = false
     @State private var coinShelf: TokenShelves.Kind = .trending
     @State private var tokens = TokenShelves()
     @State private var stocks = StocksModel()
@@ -101,6 +106,11 @@ struct MarketsScreen: View {
             .navigationDestination(item: $openEvent) { event in
                 BoardEventScreen(summary: event, app: model).toolbar(.hidden, for: .tabBar)
             }
+            .sheet(isPresented: $showsDisplay) {
+                MarketsDisplaySheet(order: $segmentOrder, hidden: $hiddenSegments)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .sheet(item: $roundPick) { pick in
                 BetTicketSheet(app: model, ticket: BetTicket(round: pick.round), first: pick.isUp)
                     .presentationDragIndicator(.visible)
@@ -112,9 +122,20 @@ struct MarketsScreen: View {
         }
         .task(id: coinShelf) { if segment == .coins { await tokens.load(coinShelf) } }
         .task(id: segment) { await load(segment) }
+        .onAppear {
+            let first = MarketsDisplay.order(segmentOrder).first { !MarketsDisplay.hidden(hiddenSegments).contains($0) }
+            if !placed, let first { segment = first }
+            placed = true
+            if MarketsDisplay.hidden(hiddenSegments).contains(segment), let first { segment = first }
+        }
+        .onChange(of: hiddenSegments) { _, hidden in
+            let first = MarketsDisplay.order(segmentOrder).first { !MarketsDisplay.hidden(hidden).contains($0) }
+            if MarketsDisplay.hidden(hidden).contains(segment), let first { segment = first }
+        }
         .onChange(of: MarketsSegmentRequest.shared.pending, initial: true) { _, asked in
             guard let asked else { return }
             MarketsSegmentRequest.shared.pending = nil
+            placed = true
             segment = asked
         }
         .task(id: predictPick) { if segment == .predict { await loadPredict() } }
@@ -125,6 +146,7 @@ struct MarketsScreen: View {
                let picked = Segment(rawValue: arguments[index + 1].capitalized) { segment = picked }
             if let index = arguments.firstIndex(of: "-markets-predict"), index + 1 < arguments.count,
                let picked = PredictPick(rawValue: arguments[index + 1].capitalized) { predictPick = picked }
+            if arguments.contains("-markets-display") { showsDisplay = true }
             if let index = arguments.firstIndex(of: "-perps-kind"), index + 1 < arguments.count {
                 perpKind = PhoenixMarket.Kind(rawValue: arguments[index + 1])
             }
@@ -149,10 +171,14 @@ struct MarketsScreen: View {
             Text("Markets")
                 .font(.system(size: 30, weight: .heavy, design: .rounded))
                 .foregroundStyle(DeskColor.nightText.color)
+                .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             Button(action: onFund) {
                 HStack(spacing: 6) {
                     Text(DisplayCurrency.shared.format(balance)).monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Image(systemName: "plus.circle.fill").foregroundStyle(DeskColor.action.color)
                 }
                 .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -164,6 +190,16 @@ struct MarketsScreen: View {
             .buttonStyle(.plain)
             .deskGlass(interactive: true, in: Capsule())
             .accessibilityLabel("Balance \(DisplayCurrency.shared.format(balance)). Add funds")
+            Button { showsDisplay = true } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(DeskColor.nightText.color)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .deskGlass(interactive: true, in: Circle())
+            .accessibilityLabel("Display settings")
             Button(action: onProfile) {
                 TraderAvatar(address: model.address?.checksummed ?? "", size: 36)
             }
@@ -173,9 +209,16 @@ struct MarketsScreen: View {
         .padding(.top, 10)
     }
 
+    /// The segments in the person's order, without the ones they switched off; one opened from
+    /// elsewhere is shown while it's the one on screen.
+    private var shownSegments: [Segment] {
+        let shown = MarketsDisplay.order(segmentOrder).filter { !MarketsDisplay.hidden(hiddenSegments).contains($0) }
+        return shown.contains(segment) ? shown : shown + [segment]
+    }
+
     private var picker: some View {
         HStack(spacing: 6) {
-            ForEach(Segment.allCases) { item in
+            ForEach(shownSegments) { item in
                 Button {
                     UISelectionFeedbackGenerator().selectionChanged()
                     withAnimation(.snappy(duration: 0.2)) { segment = item }
