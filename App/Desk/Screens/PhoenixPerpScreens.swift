@@ -60,6 +60,11 @@ struct PhoenixLogo: View {
 struct PhoenixMarketRow: View {
     let market: PhoenixMarket
 
+    private var subtitle: String {
+        if let volume = market.volume, volume > 0 { return "\(TraderFormat.compact(volume)) Vol" }
+        return market.name == market.symbol ? PhoenixFormat.kind(market.kind) : market.name
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             PhoenixLogo(market: market, size: 40)
@@ -74,15 +79,15 @@ struct PhoenixMarketRow: View {
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                Text(market.name == market.symbol ? PhoenixFormat.kind(market.kind) : market.name)
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(DeskColor.nightMuted.color)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(market.price.map(PhoenixFormat.price) ?? "—")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+                TickText(text: market.price.map(PhoenixFormat.price) ?? "—", value: market.price,
+                         font: .system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
                 if let change = market.change {
                     Text(String(format: "%+.2f%%", change))
                         .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -165,6 +170,7 @@ struct PhoenixPerpsSection: View {
             }
         }
         .task { await perps.loadMarkets() }
+        .task { await PhoenixLive.shared.watch() }
     }
 
     private func chip(_ title: String, selected: Bool, _ pick: @escaping () -> Void) -> some View {
@@ -306,6 +312,7 @@ struct PhoenixPerpScreen: View {
         .statusBarHidden(scrubbing)
         .task(id: chart.series) { await chart.run(symbol: symbol) }
         .task { await perps.keepFresh(wallet: app.address?.checksummed, every: 6) }
+        .task { await PhoenixLive.shared.watch() }
         .sheet(item: Binding(get: { ticket.map(SideChoice.init) }, set: { ticket = $0?.long })) { choice in
             PhoenixTicketSheet(app: app, symbol: symbol, long: choice.long)
         }

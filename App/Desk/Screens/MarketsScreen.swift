@@ -290,6 +290,8 @@ struct MarketsScreen: View {
                         .buttonStyle(.plain)
                 }
             }
+            .task { await PhoenixLive.shared.watch() }
+            .task { await SolanaPerpLive.shared.watch() }
             if shown.count > 25 {
                 Button { withAnimation(.snappy) { showsAllPerps.toggle() } } label: {
                     Text(showsAllPerps ? "Show fewer" : "Show all \(shown.count)")

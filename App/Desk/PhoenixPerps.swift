@@ -44,6 +44,82 @@ struct PhoenixMarket: Decodable, Identifiable, Equatable, Hashable {
     }
 }
 
+extension PhoenixMarket {
+    /// The same market at a newer price, change and volume.
+    func live(price: Double?, change: Double?, volume: Double?) -> PhoenixMarket {
+        PhoenixMarket(symbol: symbol, name: name, kind: kind, logo: logo, price: price ?? self.price, change: change ?? self.change,
+                      volume: volume ?? self.volume, openInterest: openInterest, funding: funding, maxLeverage: maxLeverage,
+                      maintenance: maintenance, baseDecimals: baseDecimals, takerFee: takerFee, builderFee: builderFee, afterHours: afterHours)
+    }
+}
+
+/// Phoenix's own market stream (wss://perp-api.phoenix.trade/v1/ws, `marketStatsV2`): every
+/// market's mark price, the day's change and volume, about once a second.
+@MainActor
+final class PhoenixLive {
+    static let shared = PhoenixLive()
+
+    struct Stat { let price: Double; let change: Double?; let volume: Double? }
+
+    private var socket: URLSessionWebSocketTask?
+    private var watchers = 0
+    private var generation = 0
+    private var lastPublished = Date.distantPast
+    /// The newest figures heard, laid back over each fresh read of the list from the server.
+    private(set) var latest: [String: Stat] = [:]
+
+    /// Streams while at least one caller is watching; returns when the caller's task is cancelled.
+    func watch() async {
+        watchers += 1
+        if watchers == 1 { connect() }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)) }
+        watchers -= 1
+        if watchers == 0 {
+            generation += 1
+            socket?.cancel(with: .goingAway, reason: nil)
+            socket = nil
+        }
+    }
+
+    private func connect() {
+        generation += 1
+        let mine = generation
+        guard let url = URL(string: "wss://perp-api.phoenix.trade/v1/ws") else { return }
+        let task = URLSession.shared.webSocketTask(with: url)
+        socket = task
+        task.resume()
+        task.send(.string(#"{"type":"subscribe","subscription":{"channel":"marketStatsV2"}}"#)) { _ in }
+        Task {
+            while mine == generation {
+                guard let message = try? await task.receive() else {
+                    try? await Task.sleep(for: .seconds(2))
+                    if mine == generation, watchers > 0 { connect() }
+                    return
+                }
+                guard case .string(let text) = message, let stats = Self.stats(text), !stats.isEmpty else { continue }
+                latest.merge(stats) { $1 }
+                // About once a second for every market; the list redraws at most twice a second.
+                guard Date.now.timeIntervalSince(lastPublished) >= 0.5 else { continue }
+                lastPublished = .now
+                PhoenixPerps.shared.apply(stats)
+            }
+        }
+    }
+
+    nonisolated private static func stats(_ text: String) -> [String: Stat]? {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["channel"] as? String == "marketStatsV2", let rows = object["stats"] as? [[String: Any]] else { return nil }
+        var out: [String: Stat] = [:]
+        for row in rows {
+            guard let symbol = row["symbol"] as? String, let mark = row["markPrice"] as? Double, mark > 0 else { continue }
+            let previous = row["prevDayMarkPrice"] as? Double
+            out[symbol] = Stat(price: mark, change: previous.flatMap { $0 > 0 ? (mark / $0 - 1) * 100 : nil }, volume: row["dayVolumeUsd"] as? Double)
+        }
+        return out
+    }
+}
+
 struct PhoenixQuote: Equatable {
     let quantity: Double
     let size: Double
@@ -174,6 +250,14 @@ final class PhoenixPerps {
     /// What is at Phoenix, in dollars: its idle deposit and each position's equity.
     var worth: Double { (account?.idle ?? 0) + positions.reduce(0) { $0 + max(0, $1.value ?? 0) } }
     func market(_ symbol: String) -> PhoenixMarket? { markets.first { $0.symbol == symbol } }
+
+    /// Newer prices from the stream, laid over the last read of the list.
+    func apply(_ stats: [String: PhoenixLive.Stat]) {
+        let updated = markets.map { market in
+            stats[market.symbol].map { market.live(price: $0.price, change: $0.change, volume: $0.volume) } ?? market
+        }
+        if updated != markets { markets = updated }
+    }
     func cover(for position: PhoenixPosition) -> SolanaPerpCover? {
         covers[Self.coverKey(position.symbol, position.isLong)].flatMap { $0.end > .now ? $0 : nil }
     }
@@ -184,6 +268,7 @@ final class PhoenixPerps {
         #endif
         if let fresh = try? await PhoenixAPI.markets() {
             markets = fresh.markets
+            if !PhoenixLive.shared.latest.isEmpty { apply(PhoenixLive.shared.latest) }
             minimum = fresh.minimum
             failed = false
         } else if markets.isEmpty {
