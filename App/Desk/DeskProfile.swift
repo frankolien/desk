@@ -46,7 +46,7 @@ struct DeskProfile: Sendable {
     /// `image` nil keeps the current picture; empty removes it. `tag` nil keeps the current tag;
     /// empty lets it go.
     static func save(
-        address: EthereumAddress, name: String, image: Data?, tag: String? = nil,
+        address: EthereumAddress, name: String, image: Data?, tag: String? = nil, bio: String? = nil,
         sign: @Sendable (Data) async throws -> EthereumSignature
     ) async throws -> Saved {
         let timestamp = Int64(Date.now.timeIntervalSince1970 * 1000)
@@ -59,6 +59,7 @@ struct DeskProfile: Sendable {
         ]
         if let image { payload["image"] = image.base64EncodedString() }
         if let tag { payload["tag"] = tag }
+        if let bio { payload["bio"] = bio }
         var request = URLRequest(url: endpoint, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

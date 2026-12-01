@@ -3737,6 +3737,8 @@ private struct WalletProfileScreen: View {
     @State private var record: TraderLedger?
     @State private var closedSort: ClosedSort = .top
     @State private var openedPosition: TraderPositionRow?
+    @State private var messaging = false
+    @State private var socialProblem: String?
 
     private enum Tab: String, CaseIterable { case positions = "Positions", closed = "Closed", activity = "Activity" }
     private enum ClosedSort: String, CaseIterable { case top = "Top trades", recent = "Most recent" }
@@ -3770,6 +3772,21 @@ private struct WalletProfileScreen: View {
     }
 
     private var identity: Identity? { IdentityDirectory.shared.identity(for: wallet.address) }
+    private var isSelf: Bool { wallet.address.caseInsensitiveCompare(model.address?.checksummed ?? "") == .orderedSame }
+    /// Their place on Desk's own graph, once read; nil for wallets that aren't Desk users.
+    private var deskGraph: SocialAPI.Graph? { SocialGraph.shared.graph(wallet.address).flatMap { $0.onDesk ? $0 : nil } }
+
+    private func followOnDesk(_ on: Bool) async {
+        socialProblem = nil
+        do {
+            try await SocialGraph.shared.setFollowing(wallet.address, on, model: model)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } catch PasskeyFailure.cancelledByUser {
+            return
+        } catch {
+            socialProblem = (error as? SocialAPI.Failure)?.sentence ?? (error as? PasskeyFailure)?.sentence ?? "That didn't go through. Try again."
+        }
+    }
     private var tracked: TrackedWallet? { TrackedWallets.shared.wallet(for: wallet.address) }
     private var isEVM: Bool { wallet.address.hasPrefix("0x") && wallet.address.count == 42 }
     private var isSolana: Bool { !wallet.address.hasPrefix("0x") && (32...44).contains(wallet.address.count) }
@@ -3884,7 +3901,15 @@ private struct WalletProfileScreen: View {
                             .buttonStyle(.plain)
                         }
                         Spacer(minLength: 8)
-                        if isEVM || isSolana {
+                        if let social = deskGraph, !isSelf {
+                            // A Desk user is followed on Desk itself, which also turns their alerts on.
+                            action(social.viewerFollows ? "Following" : "Follow", symbol: nil) {
+                                Task { await followOnDesk(!social.viewerFollows) }
+                            }
+                            if isEVM {
+                                action("Send", symbol: "paperplane.fill") { sending = true }
+                            }
+                        } else if isEVM || isSolana {
                             action(tracked == nil ? "Follow" : "Following", symbol: nil) {
                                 if tracked == nil {
                                     TrackedWallets.shared.track(wallet.address, name: identity?.name ?? "")
@@ -3913,6 +3938,17 @@ private struct WalletProfileScreen: View {
                             }
                         }
                     }.padding(.top, 20)
+
+                    if isEVM {
+                        SocialProfileBar(address: wallet.address, model: model) { messaging = true }
+                            .padding(.top, 12)
+                    }
+                    if let socialProblem {
+                        Label(socialProblem, systemImage: "exclamationmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DeskColor.fall.color)
+                            .padding(.top, 8)
+                    }
 
                     if let record, record.hasTrades {
                         TraderStatsStrip(stats: record.stats).padding(.top, 14)
@@ -3967,6 +4003,7 @@ private struct WalletProfileScreen: View {
         }
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .socialNotice()
         .sheet(isPresented: $showsAutoCopy) {
             if let copier = CopyTrader.current {
                 AutoCopySheet(address: wallet.address, name: name, copier: copier)

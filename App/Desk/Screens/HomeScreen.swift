@@ -60,6 +60,7 @@ struct HomeScreen: View {
     @State private var scrubbed: PortfolioChartPoint?
     @State private var equity: [EquityLog.Point] = []
     @State private var copiedTag = false
+    @State private var followLists: FollowListsScreen.Tab?
     @State private var showsPortfolioReplay = false
     @State private var expandedTrade: Int64?
 
@@ -144,8 +145,12 @@ struct HomeScreen: View {
 
     private var followingCount: Int {
         let traders = UserDefaults.standard.stringArray(forKey: TraderDirectory.storageKey) ?? []
-        return Set(traders.map { $0.lowercased() }).union(TrackedWallets.shared.list.map(\.id)).count
+        let tracked = Set(traders.map { $0.lowercased() }).union(TrackedWallets.shared.list.map(\.id)).count
+        // People followed on Desk who aren't also followed as traders.
+        return tracked + max(0, (ownGraph?.following ?? 0) - tracked)
     }
+
+    private var ownGraph: SocialAPI.Graph? { model.address.flatMap { SocialGraph.shared.graph($0.checksummed) } }
 
     private var sinceText: String {
         guard firstOpened > 0 else { return "" }
@@ -301,6 +306,15 @@ struct HomeScreen: View {
         }
         #endif
         .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
+        .task(id: model.address) {
+            if let me = model.address?.checksummed { await SocialGraph.shared.load(me, viewer: nil) }
+        }
+        .sheet(item: $followLists) { tab in
+            if let me = model.address?.checksummed {
+                FollowListsScreen(address: me, model: model, tab: tab, onTraders: onFollowing)
+            }
+        }
+        .socialNotice()
         .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
         .task(id: "\(PredictionsAccount.shared.owner ?? "")|\(PredictionsAccount.shared.bets.map(\.id).joined())") {
             await BetHistoryStore.shared.load(owner: PredictionsAccount.shared.owner)
@@ -450,7 +464,11 @@ struct HomeScreen: View {
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                 }
                 HStack(spacing: 12) {
-                    Button(action: onFollowing) {
+                    Button { followLists = .followers } label: {
+                        (Text("\(ownGraph?.followers ?? 0) ").bold() + Text(ownGraph?.followers == 1 ? "Follower" : "Followers"))
+                    }
+                    .buttonStyle(DeskPressStyle())
+                    Button { followLists = .following } label: {
                         (Text("\(followingCount) ").bold() + Text("Following"))
                     }
                     .buttonStyle(DeskPressStyle())

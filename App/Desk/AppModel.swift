@@ -299,14 +299,23 @@ final class AppModel {
         moneyKeys = (wallet, solana, ContinuousClock.now + Self.tradingSessionLength)
     }
 
-    func saveProfile(name: String, image: Data?, tag: String? = nil) async throws -> String? {
+    func saveProfile(name: String, image: Data?, tag: String? = nil, bio: String? = nil) async throws -> String? {
         guard let address else { return nil }
         let passkey = passkey
-        let saved = try await DeskProfile.save(address: address, name: name, image: image, tag: tag) { digest in
+        let saved = try await DeskProfile.save(address: address, name: name, image: image, tag: tag, bio: bio) { digest in
             try await passkey.withKeys { wallet, _ in try WalletSigner.sign(digest: digest, with: wallet) }
         }
         await IdentityDirectory.shared.refresh(address.checksummed)
         return saved.avatar
+    }
+
+    /// A personal-message signature from the wallet (one Face ID), as "0x" + 65 bytes of hex.
+    func signPersonalMessage(_ message: String) async throws -> String {
+        let passkey = passkey
+        let signature = try await passkey.withKeys { wallet, _ in
+            try WalletSigner.sign(digest: PersonalMessage.digest(message), with: wallet)
+        }
+        return "0x" + signature.serialized.map { String(format: "%02x", $0) }.joined()
     }
 
     /// True only when this device has never derived an address: iOS reports a dismissed sheet and

@@ -9,6 +9,8 @@ struct ProfileEditorSheet: View {
 
     @State private var name = ""
     @State private var tag = ""
+    @State private var bio = ""
+    @State private var startingBio = ""
     @State private var tagCheck: TagCheck = .idle
     @State private var picked: PhotosPickerItem?
     @State private var image: UIImage?
@@ -23,13 +25,15 @@ struct ProfileEditorSheet: View {
     private var current: Identity? { IdentityDirectory.shared.identity(for: address) }
     private var cleanTag: String { tag.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "@", with: "") }
     private var tagChanged: Bool { cleanTag != (current?.tag ?? "") }
+    private var cleanBio: String { bio.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var bioChanged: Bool { cleanBio != startingBio }
     private var tagBlocks: Bool {
         guard tagChanged, !cleanTag.isEmpty else { return false }
         switch tagCheck { case .free, .mine: return false; default: return true }
     }
     private var canSave: Bool {
         !isSaving && !tagBlocks
-            && (image != nil || removesPicture || !name.trimmingCharacters(in: .whitespaces).isEmpty || tagChanged)
+            && (image != nil || removesPicture || !name.trimmingCharacters(in: .whitespaces).isEmpty || tagChanged || bioChanged)
     }
 
     private var tagLine: (text: String, tint: Color)? {
@@ -132,6 +136,15 @@ struct ProfileEditorSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            TextField("Bio: what you trade, how you think", text: $bio, axis: .vertical)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(DeskColor.nightText.color)
+                .lineLimit(2...4)
+                .onChange(of: bio) { _, value in if value.count > 160 { bio = String(value.prefix(160)) } }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .deskGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
             if image != nil || (current?.avatar != nil && !removesPicture) {
                 Button(image != nil ? "Use the current picture instead" : "Remove picture") {
                     withAnimation(.snappy(duration: 0.2)) {
@@ -167,6 +180,9 @@ struct ProfileEditorSheet: View {
         .onAppear {
             name = current?.source == "desk" && current?.name != current?.handle ? (current?.name ?? "") : ""
             tag = current?.tag ?? ""
+            // Only a Desk bio is the person's own; one read from another service isn't theirs to edit here.
+            startingBio = current?.source == "desk" || current?.tag != nil ? (current?.bio ?? "") : ""
+            bio = startingBio
         }
         .task(id: cleanTag) {
             guard tagChanged, !cleanTag.isEmpty else { tagCheck = .idle; return }
@@ -217,7 +233,8 @@ struct ProfileEditorSheet: View {
         defer { isSaving = false }
         let picture: Data? = removesPicture ? Data() : image.flatMap(Self.jpeg)
         do {
-            try await model.saveProfile(name: name.trimmingCharacters(in: .whitespaces), image: picture, tag: tagChanged ? cleanTag : nil)
+            try await model.saveProfile(name: name.trimmingCharacters(in: .whitespaces), image: picture, tag: tagChanged ? cleanTag : nil,
+                                        bio: bioChanged ? cleanBio : nil)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             withAnimation(.snappy) { saved = true }
             try? await Task.sleep(for: .milliseconds(700))
