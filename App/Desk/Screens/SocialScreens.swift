@@ -222,19 +222,15 @@ struct SocialProfileBar: View {
                     Button { lists = .following } label: {
                         (Text("\(graph.following) ").bold() + Text("Following"))
                     }
-                    if graph.followsViewer, !isMine {
-                        Text("Follows you")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.white.opacity(0.1), in: Capsule())
-                    }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 8)
                     if !isMine {
                         Button {
                             if graph.mutual { onMessage() } else { show("You can only message people who follow you back.") }
                         } label: {
                             Label("Message", systemImage: "bubble.left.fill")
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 12).frame(height: 32)
                         }
                         .buttonStyle(.plain)
@@ -245,6 +241,11 @@ struct SocialProfileBar: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(DeskColor.nightText.color)
+                if graph.followsViewer, !isMine {
+                    Text(graph.mutual ? "You follow each other" : "Follows you")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightMuted.color)
+                }
             }
             if let note {
                 Label(note, systemImage: "info.circle")

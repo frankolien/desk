@@ -336,3 +336,52 @@ private struct Bubble: View {
         }
     }
 }
+
+/// Messages wired into the app's shell: the side menu's Messages row and follower count, and a
+/// new-message notification opening its conversation.
+struct SocialShellLinks: ViewModifier {
+    let model: AppModel
+    var closeOthers: () -> Void
+
+    private struct Peer: Identifiable { let id: String }
+    @State private var showsInbox = false
+    @State private var chat: Peer?
+    @State private var showsLists = false
+    private var listTab: FollowListsScreen.Tab {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-social-suggested") { return .suggested }
+        return arguments.contains("-social-following") ? .following : .followers
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                DeskMenuLinks.shared.messages = { showsInbox = true }
+                #if DEBUG
+                try? await Task.sleep(for: .seconds(3))
+                SocialDemo.openScreens()
+                if SocialDemo.isOn, ProcessInfo.processInfo.arguments.contains("-social-lists") { showsLists = true }
+                #endif
+            }
+            .task(id: model.address) {
+                guard let me = model.address?.checksummed else { return }
+                await SocialGraph.shared.load(me, viewer: nil)
+            }
+            .onChange(of: ownFollowers, initial: true) { _, count in DeskMenuLinks.shared.followers = count }
+            .onChange(of: MessagesOpenRequest.shared.peer, initial: true) { _, peer in
+                guard let peer else { return }
+                MessagesOpenRequest.shared.peer = nil
+                closeOthers()
+                chat = Peer(id: peer)
+            }
+            .sheet(isPresented: $showsInbox) { MessagesInbox(model: model) }
+            .sheet(isPresented: $showsLists) {
+                if let me = model.address?.checksummed { FollowListsScreen(address: me, model: model, tab: listTab) }
+            }
+            .sheet(item: $chat) { peer in ChatScreen(peer: peer.id, model: model) }
+    }
+
+    private var ownFollowers: Int? {
+        model.address.flatMap { SocialGraph.shared.graph($0.checksummed)?.followers }
+    }
+}
