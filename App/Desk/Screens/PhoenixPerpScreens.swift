@@ -623,7 +623,7 @@ struct PhoenixTicketSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
             Text(String(format: "$%.2f", balance)).monospacedDigit()
-            Button("Add funds", systemImage: "plus") { showsFunds = true }
+            Button("Add money", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
@@ -789,7 +789,7 @@ struct PhoenixTicketSheet: View {
             } else if quote == nil {
                 primary("That's too small for this market", disabled: true) {}
             } else if !affordable {
-                primary("Add funds") { showsFunds = true }
+                primary("Add money") { showsFunds = true }
             } else {
                 HoldToConfirm(title: "Hold to \(long ? "long" : "short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + cover" : "")",
                               tint: long ? DeskColor.rise : DeskColor.fall, duration: .milliseconds(600)) { open() }

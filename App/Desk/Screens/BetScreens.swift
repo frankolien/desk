@@ -171,7 +171,7 @@ struct BetTicketSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
             Text(String(format: "$%.2f", balance)).monospacedDigit()
-            Button("Add funds", systemImage: "plus") { showsFunds = true }
+            Button("Add money", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
@@ -313,7 +313,7 @@ struct BetTicketSheet: View {
             } else if stake < Self.minimum {
                 primary("The smallest bet is $\(Int(Self.minimum))", disabled: true) {}
             } else if !affordable {
-                primary("Add funds") { showsFunds = true }
+                primary("Add money") { showsFunds = true }
             } else if closing {
                 primary("This round is closing", disabled: true) {}
             } else {
@@ -622,7 +622,7 @@ struct PredictionsTopUpSheet: View {
                 }
             }
             .monospacedDigit()
-            .navigationTitle("Add funds")
+            .navigationTitle("Add money")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

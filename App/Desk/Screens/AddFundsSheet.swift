@@ -57,7 +57,7 @@ struct AddFundsSheet: View {
                         .disabled(model.isWorking)
                     }
                 } header: {
-                    Text("Add funds with")
+                    Text("Add money with")
                 }
                 if mainnet, !bank.moving.isEmpty {
                     Section {
@@ -90,12 +90,12 @@ struct AddFundsSheet: View {
                 }
             }
             .fitsSheet("root", into: $heights)
-            .navigationTitle("Add funds")
+            .navigationTitle("Add money")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text("Add funds").font(.headline)
+                        Text("Add money").font(.headline)
                         Text("$\(wallet.display())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }

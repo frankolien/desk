@@ -54,7 +54,7 @@ final class GestureTests: XCTestCase {
     }
 
     func testAddFundsDismissesFromItsMiddle() {
-        dismissesFromMiddle(["-stage", "market", "-open-funds"], text: "Add funds")
+        dismissesFromMiddle(["-stage", "market", "-open-funds"], text: "Add money")
     }
 
     func testTicketDismissesFromItsMiddle() {

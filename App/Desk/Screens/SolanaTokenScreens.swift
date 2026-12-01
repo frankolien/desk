@@ -158,7 +158,7 @@ struct SolanaTokenTicket: View {
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
             Text(String(format: "$%.2f", balance)).monospacedDigit()
-            Button("Add funds", systemImage: "plus") { showsFunds = true }
+            Button("Add money", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
@@ -263,7 +263,7 @@ struct SolanaTokenTicket: View {
                 } else if stake < Self.minimum {
                     primary("The smallest buy is $\(Int(Self.minimum))", disabled: true) {}
                 } else if !affordable {
-                    primary("Add funds") { showsFunds = true }
+                    primary("Add money") { showsFunds = true }
                 } else {
                     HoldToConfirm(title: "Hold to buy \(token.symbol) · $\(amount)", tint: DeskColor.rise, duration: .milliseconds(600)) { buy() }
                 }

@@ -603,7 +603,7 @@ struct HomeScreen: View {
                     Text("Available to trade")
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
-                    Text(hidesBalance ? "•••••" : "\(model.collateral.value?.display() ?? Unavailable.text) desk · \(model.walletAUSD.value?.display() ?? Unavailable.text) wallet")
+                    Text(hidesBalance ? "•••••" : "\(model.collateral.value?.dollars ?? Unavailable.text) desk · \(model.walletAUSD.value?.dollars ?? Unavailable.text) wallet")
                         .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(DeskColor.nightMuted.color)
                         .lineLimit(1)
@@ -615,7 +615,7 @@ struct HomeScreen: View {
             // funds and Withdraw (Receive stays inside Add funds, under Crypto).
             HStack(spacing: 10) {
                 Button(action: onFund) {
-                    Label("Add funds", systemImage: "plus").frame(maxWidth: .infinity)
+                    Label("Add money", systemImage: "plus").frame(maxWidth: .infinity)
                 }
                 .deskGlassAction(height: 48)
                 if funded {
