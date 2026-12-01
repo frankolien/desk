@@ -120,7 +120,7 @@ async function farcaster(addresses, fetchImpl, key) {
 
 export function describeIdentity(address, { desk = null, kol = null, nad = null, fun = null, ens = null, sns = null, cast = null, perpl = null } = {}) {
   const sources = [
-    desk && { source: "desk", name: desk.name ?? null, avatar: desk.avatar ?? null },
+    desk && { source: "desk", name: desk.name ?? null, avatar: desk.avatar ?? null, bio: desk.bio ?? null },
     kol && { source: "kol", name: kol.name, avatar: kol.avatar ?? null, x: kol.x ?? null },
     nad && { source: "nad", name: nad.name, avatar: nad.avatar ?? null },
     fun && { source: "nadfun", name: fun.name, avatar: fun.avatar ?? null, bio: fun.bio ?? null },
@@ -136,7 +136,8 @@ export function describeIdentity(address, { desk = null, kol = null, nad = null,
     source: named?.source ?? (desk?.tag ? "desk" : null),
     tag: desk?.tag ?? null,
     avatar: named?.avatar ?? first("avatar"),
-    bio: named?.bio ?? first("bio"),
+    // A Desk bio is the person's own words, so it leads whichever name is shown.
+    bio: desk?.bio ?? named?.bio ?? first("bio"),
     x: named?.x ?? first("x"),
     farcaster: cast?.username ?? null,
     perplAccount: perpl ?? null,
