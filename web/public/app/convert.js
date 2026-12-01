@@ -21,9 +21,9 @@ export async function openConvert({ onDone = () => {} } = {}) {
   const { monBalance, sendCall, explorerTx } = await import("./chain.js");
   const overlay = document.createElement("div");
   overlay.className = "overlay sheet-center";
-  overlay.innerHTML = `<div class="sheet sheet-sm" role="dialog" aria-label="Convert MON to AUSD" style="align-self:center">
+  overlay.innerHTML = `<div class="sheet sheet-sm" role="dialog" aria-label="Convert MON to dollars" style="align-self:center">
     <div class="tix" style="padding:18px;gap:12px">
-      <div class="row-between"><h2>Convert MON to AUSD</h2><button class="person-close" type="button" data-x aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
+      <div class="row-between"><h2>Convert MON to dollars</h2><button class="person-close" type="button" data-x aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
       <label class="tix-amount"><input data-mon inputmode="decimal" autocomplete="off" placeholder="0" aria-label="MON to convert"><span class="side"><b>MON</b><small data-have>Reading…</small></span></label>
       <div class="tix-quick"><button type="button" data-part="25">25%</button><button type="button" data-part="50">50%</button><button type="button" data-part="100">All of it</button></div>
       <div class="tix-rule"></div>
@@ -48,8 +48,8 @@ export async function openConvert({ onDone = () => {} } = {}) {
   function paint() {
     q("[data-have]").textContent = state.held == null ? "Reading…" : `${round(state.held)} held`;
     const quote = state.quote;
-    q("[data-get]").textContent = quote ? `${fmtUsd(Number(quote.receive.amount))} AUSD` : state.quoting ? "…" : "—";
-    q("[data-least]").textContent = quote ? `${fmtUsd(Number(quote.receive.minimum))} AUSD` : "—";
+    q("[data-get]").textContent = quote ? `${fmtUsd(Number(quote.receive.amount))}` : state.quoting ? "…" : "—";
+    q("[data-least]").textContent = quote ? `${fmtUsd(Number(quote.receive.minimum))}` : "—";
     q("[data-fee]").textContent = quote ? `${Number(quote.feeMON).toFixed(3)} MON` : "—";
     const button = q("[data-go]");
     const over = state.wei > state.spare;
@@ -60,7 +60,7 @@ export async function openConvert({ onDone = () => {} } = {}) {
       : over ? `Only ${round(state.spare)} MON can be converted`
       : !quote ? (state.quoting ? "Getting a price…" : "No price right now")
       : !isUnlocked() ? "Unlock to convert"
-      : `Convert ${round(state.wei)} MON to AUSD`;
+      : `Convert ${round(state.wei)} MON to dollars`;
   }
 
   function requote() {
@@ -98,8 +98,8 @@ export async function openConvert({ onDone = () => {} } = {}) {
       q("[data-progress]").textContent = "Sending…";
       const hash = await sendCall({ account: session().wallet.account, to: tx.to, data: tx.data, value: wei, onSent: () => { q("[data-progress]").textContent = "Waiting for it to settle…"; } });
       state.done = true;
-      q("[data-progress]").innerHTML = `Converted ${round(wei)} MON to about ${fmtUsd(Number(fresh.receive.amount))} AUSD. <a href="${explorerTx(hash)}" target="_blank" rel="noopener" style="text-decoration:underline">Receipt</a>`;
-      toast({ title: "Converted to AUSD", sub: `${round(wei)} MON`, amount: fmtUsd(Number(fresh.receive.amount)) });
+      q("[data-progress]").innerHTML = `Converted ${round(wei)} MON to about ${fmtUsd(Number(fresh.receive.amount))}. <a href="${explorerTx(hash)}" target="_blank" rel="noopener" style="text-decoration:underline">Receipt</a>`;
+      toast({ title: "Converted to dollars", sub: `${round(wei)} MON`, amount: fmtUsd(Number(fresh.receive.amount)) });
       refreshBalances();
     } catch (error) {
       q("[data-progress]").textContent = "";

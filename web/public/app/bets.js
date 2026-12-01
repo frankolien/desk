@@ -142,7 +142,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function topUpSolana({ current, owner, short, progress = () => {}, arrived }) {
   const amount = Math.max(Math.ceil((short * 1.01 + 0.05) * 100) / 100, 5);
   const amountRaw = String(Math.round(amount * 1_000_000));
-  progress(`Moving ${amount.toFixed(2)} AUSD across…`);
+  progress(`Moving ${amount.toFixed(2)} across…`);
   const response = await fetch(`/api/relay-quote?view=send&user=${current.address}&to=${owner}&chainId=${SOLANA_CHAIN}&amount=${amount.toFixed(2)}`);
   const prepared = await response.json().catch(() => ({}));
   if (!response.ok) throw new Refused(prepared.error ?? "The move couldn't be prepared.");
@@ -154,16 +154,16 @@ export async function topUpSolana({ current, owner, short, progress = () => {}, 
   for (let i = 0; i < 60 && !filled; i += 1) {
     await wait(1_500);
     const status = await fetch(`/api/relay-quote?view=send-status&id=${prepared.id}`).then((r) => r.json()).catch(() => null);
-    if (status?.status === "failed" || status?.status === "refunded") throw new Refused("The AUSD couldn't be moved, so nothing was traded. It's back in your wallet.");
+    if (status?.status === "failed" || status?.status === "refunded") throw new Refused("The money couldn't be moved, so nothing was traded. It's back in your wallet.");
     filled = status?.status === "filled";
   }
-  if (!filled) throw new Refused("Moving your AUSD is taking longer than usual. Nothing was traded; check your balance in a minute.");
+  if (!filled) throw new Refused("Moving your money is taking longer than usual. Nothing was traded; check your balance in a minute.");
   progress("Almost there…");
   for (let i = 0; i < 12; i += 1) {
     if (await arrived()) return;
     await wait(1_500);
   }
-  throw new Refused("Your AUSD is on its way but hasn't landed yet. Try again in a moment.");
+  throw new Refused("Your money is on its way but hasn't landed yet. Try again in a moment.");
 }
 
 // ---------- Solana transactions ----------

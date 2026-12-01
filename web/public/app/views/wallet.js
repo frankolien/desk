@@ -133,11 +133,11 @@ export default async function mount(el, params) {
   const desk = data.desk ?? null;
   const deskCells = desk && (desk.account || own) ? `<div class="wl-cells">
         <div class="cell stat"><span class="eyebrow">In trading</span><span class="num">${fmtUsd(desk.account ? desk.collateral : null)}</span>
-          <span class="sub">${desk.account ? `AUSD set aside for perps${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
-        <div class="cell stat"><span class="eyebrow">Wallet AUSD</span><span class="num">${fmtUsd(desk.walletAusd)}</span>
+          <span class="sub">${desk.account ? `Set aside for perps${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
+        <div class="cell stat"><span class="eyebrow">Wallet</span><span class="num">${fmtUsd(desk.walletAusd)}</span>
           ${own ? `<a class="sub" href="/app" data-link>${desk.account ? "Add funds or trade" : "Open your desk on Trade"}</a>` : `<span class="sub">Ready to deposit</span>`}</div>
         ${side > 0.004 ? `<div class="cell stat" style="grid-column:1 / -1"><span class="eyebrow">Ready for perps and bets</span><span class="num">${fmtUsd(side)}</span>
-          <span class="sub">Part of your AUSD balance, already in place so trades and bets go straight through</span></div>` : ""}
+          <span class="sub">Part of your balance, already in place so trades and bets go straight through</span></div>` : ""}
       </div>` : "";
   const tab0 = ["positions", "closed", "activity"].includes(params.query?.tab) ? params.query.tab : "positions";
   let window_ = WINDOWS.some(([k]) => k === params.query?.window) ? params.query.window : "7d";
@@ -274,12 +274,12 @@ export default async function mount(el, params) {
         const cost = lt && lt.averageCost != null && lt.holding ? lt.averageCost * lt.holding : 0;
         const under = !h.desk && lt && cost > 0 && lt.unrealized != null
           ? `<span class="num ${dirClass(lt.unrealized)}">${fmtPct(lt.unrealized / cost)}</span>`
-          : `<span class="muted">${fmtAmount(h.balance)} ${esc(h.symbol)}</span>`;
+          : `<span class="muted">${h.symbol === "AUSD" ? fmtUsd(h.balance) : `${fmtAmount(h.balance)} ${esc(h.symbol)}`}</span>`;
         const where = h.ready ? "Ready for perps and bets" : h.desk ? "Set aside for perps" : h.chain;
         // MON left in your own wallet isn't part of the AUSD balance until it is converted.
         const spare = own && connectedWallet()?.via === "passkey" && !h.desk && !h.contract && h.chainIndex === "143" && h.symbol === "MON" && (h.value ?? 0) >= 0.5;
         const inner = `${logo(tokenLogo(h.chainIndex, h.contract), h.symbol, 36)}
-          <div class="name"><b>${esc(h.symbol)}</b>${spare ? `<button class="wl-convert" type="button" data-convert>Convert to AUSD</button>` : `<span>${esc(where)}</span>`}</div>
+          <div class="name"><b>${h.symbol === "AUSD" ? "Dollars" : esc(h.symbol)}</b>${spare ? `<button class="wl-convert" type="button" data-convert>Add to balance</button>` : `<span>${esc(where)}</span>`}</div>
           <div class="right"><b class="num">${fmtUsd(h.value)}</b>${under}</div>`;
         if (h.desk || h.ready) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
         return h.contract ? `<a class="wl-row" href="/app/token/${esc(h.chainIndex)}/${esc(h.contract)}" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;

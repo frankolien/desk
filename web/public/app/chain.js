@@ -80,7 +80,7 @@ export async function openDesk({ account, exchange, token, depositRaw, report = 
     report("approve", "done"); report("create", "done");
   } else {
     const held = await ausdBalance(token, owner);
-    if (held < depositRaw) throw new Error("Your wallet does not hold that much AUSD.");
+    if (held < depositRaw) throw new Error("Your wallet does not hold that much.");
     if ((await allowance(token, owner, exchange)) >= depositRaw) report("approve", "done");
     else {
       report("approve", "sending");

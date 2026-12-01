@@ -422,7 +422,7 @@ export default async function mount(el, params) {
       </a>`;
     const watching = state.rows.filter((m) => state.watched.has(m.name));
     const rest = state.rows.filter((m) => !state.watched.has(m.name));
-    host.innerHTML = `<div class="card-head" style="padding:12px 14px"><h3>Perps</h3><span class="eyebrow">AUSD</span></div><div style="padding:6px">${
+    host.innerHTML = `<div class="card-head" style="padding:12px 14px"><h3>Perps</h3><span class="eyebrow">USD</span></div><div style="padding:6px">${
       watching.length ? `<div class="td-list-h">Watching</div>${watching.map(row).join("")}<div class="td-list-h">All perps</div>` : ""
     }${rest.map(row).join("")}</div>`;
   }
@@ -526,9 +526,9 @@ export default async function mount(el, params) {
         <button class="short" role="tab" aria-selected="${state.side === "short"}" data-side="short">Short</button>
       </div>
       <div class="td-amount">
-        <div class="in"><b>$</b><input id="td-amount" inputmode="decimal" placeholder="0" value="${state.margin || ""}" autocomplete="off" aria-label="Margin in AUSD"></div>
-        <span class="what" id="td-what">${cap(state.side)} ${esc(m.name)} in AUSD</span>
-        <span class="avail" id="td-avail">${free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} AUSD free to trade`}</span>
+        <div class="in"><b>$</b><input id="td-amount" inputmode="decimal" placeholder="0" value="${state.margin || ""}" autocomplete="off" aria-label="Margin in dollars"></div>
+        <span class="what" id="td-what">${cap(state.side)} ${esc(m.name)} in dollars</span>
+        <span class="avail" id="td-avail">${free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} free to trade`}</span>
       </div>
       <div>
         <div class="td-qa-head"><b>Quick amounts</b><button type="button" id="td-qaedit" aria-pressed="${edit}" title="${edit ? "Done" : "Edit the quick actions"}" aria-label="${edit ? "Done" : "Edit the quick actions"}">${edit ? `<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`}</button></div>
@@ -563,7 +563,7 @@ export default async function mount(el, params) {
         state.side = side.dataset.side;
         $$("[data-side]", ticket).forEach((b) => b.setAttribute("aria-selected", String(b === side)));
         $("#td-go", ticket).className = `btn btn-lg btn-block ${state.side === "long" ? "btn-rise" : "btn-fall"}`;
-        $("#td-what", ticket).textContent = `${cap(state.side)} ${m.name} in AUSD`;
+        $("#td-what", ticket).textContent = `${cap(state.side)} ${m.name} in dollars`;
         paintQuote(); return;
       }
       const quick = event.target.closest("[data-quick]");
@@ -645,7 +645,7 @@ export default async function mount(el, params) {
   function sentence() {
     const m = state.market;
     const q = quote(); if (!q) return "";
-    const parts = [`${cap(state.side)} ${m.name} ${state.leverage}×`, `${fmtAmount(state.margin, 2)} AUSD margin`, `~${fmtAmount(q.notional, 2)} AUSD size`];
+    const parts = [`${cap(state.side)} ${m.name} ${state.leverage}×`, `${fmtAmount(state.margin, 2)} margin`, `~${fmtAmount(q.notional, 2)} size`];
     if (state.leverage > 1) parts.push(`liq ${fmtPrice(q.liquidation, m.priceDecimals)} (${fmtPct(q.distance, { sign: false, digits: 1 })} away)`);
     const tp = exit("tp", state.tp, q); if (tp && !tp.error) parts.push(`TP ${fmtPrice(state.tp, m.priceDecimals)} (${fmtPct(tp.onMargin)})`);
     const sl = exit("sl", state.sl, q); if (sl && !sl.error) parts.push(`SL ${fmtPrice(state.sl, m.priceDecimals)} (${fmtPct(sl.onMargin)})`);
@@ -656,7 +656,7 @@ export default async function mount(el, params) {
     const m = state.market;
     const q = quote();
     const free = available();
-    const avail = $("#td-avail", root); if (avail) avail.textContent = free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} AUSD free to trade`;
+    const avail = $("#td-avail", root); if (avail) avail.textContent = free == null ? "Sign in to see what you can trade with" : `${fmtAmount(free, 2)} free to trade`;
     $$(".qa.pct[data-quick]", root).forEach((b) => { b.disabled = free == null; b.title = free == null ? "Unlock to use a share of your balance" : ""; });
     const box = $("#td-quote", root); const line = $("#td-sentence", root); const go = $("#td-go", root);
     if (!box) return;
@@ -671,12 +671,12 @@ export default async function mount(el, params) {
       return;
     }
     box.innerHTML = `
-      <div><span>Size</span><b class="num">${fmtAmount(q.notional, 2)} AUSD <span class="muted">· ${fmtAmount(q.size, m.sizeDecimals)} ${esc(m.name)}</span></b></div>
+      <div><span>Size</span><b class="num">${fmtAmount(q.notional, 2)} <span class="muted">· ${fmtAmount(q.size, m.sizeDecimals)} ${esc(m.name)}</span></b></div>
       <div><span>Entry</span><b class="num">${fmtPrice(m.mark, m.priceDecimals)}</b></div>
       ${fillRow(q)}
       <div><span>Liquidation</span><b class="num ${state.side === "long" ? "down" : "up"}">${fmtPrice(q.liquidation, m.priceDecimals)} <span class="muted">· ${fmtPct(q.distance, { sign: false, digits: 1 })} away</span></b></div>
-      <div><span>Fee</span><b class="num">${fmtAmount(q.fee, 2)} AUSD <span class="muted">· ${(m.takerFee / 1e4).toFixed(3)}%</span></b></div>
-      <div><span>Total</span><b class="num">${fmtAmount(q.total, 2)} AUSD</b></div>
+      <div><span>Fee</span><b class="num">${fmtAmount(q.fee, 2)} <span class="muted">· ${(m.takerFee / 1e4).toFixed(3)}%</span></b></div>
+      <div><span>Total</span><b class="num">${fmtAmount(q.total, 2)}</b></div>
       ${exitRow("Take profit", exit("tp", state.tp, q))}
       ${exitRow("Stop loss", exit("sl", state.sl, q))}`;
     line.textContent = sentence();
@@ -982,22 +982,22 @@ export default async function mount(el, params) {
     host.hidden = false;
     if (!account) {
       const minimum = Number(exchange.minAccountOpenRaw) / 10 ** dec;
-      host.innerHTML = `<div class="row-between"><h3>Open your desk</h3><span class="eyebrow">${fmtRaw(walletAusd)} AUSD in wallet</span></div>
-        <p class="note" style="margin:8px 0 10px">Your wallet funds a Perpl account in three transactions you sign here: approve, create the account with a deposit (at least ${fmtAmount(minimum, 2)} AUSD), allow order forwarding. Gas is paid in MON.</p>
-        <label class="field"><input id="td-desk-amount" inputmode="decimal" placeholder="${fmtAmount(minimum, 2)}" value="${esc(d.amount)}" autocomplete="off"><span class="unit">AUSD</span></label>
+      host.innerHTML = `<div class="row-between"><h3>Open your desk</h3><span class="eyebrow">${fmtRaw(walletAusd)} in wallet</span></div>
+        <p class="note" style="margin:8px 0 10px">Your wallet funds a Perpl account in three transactions you sign here: approve, create the account with a deposit (at least ${fmtAmount(minimum, 2)}), allow order forwarding. Gas is paid in MON.</p>
+        <label class="field"><input id="td-desk-amount" inputmode="decimal" placeholder="${fmtAmount(minimum, 2)}" value="${esc(d.amount)}" autocomplete="off"><span class="unit">USD</span></label>
         <button class="btn btn-primary btn-block" id="td-desk-open" style="margin-top:10px" ${d.busy ? "disabled" : ""}>${d.busy ? "Opening…" : "Open desk"}</button>
-        ${d.steps.length ? steps([["approve", "Approve AUSD for the exchange"], ["create", "Create the account and deposit"], ["forwarding", "Allow order forwarding"], ["enrol", "Register this browser's key"]]) : ""}
+        ${d.steps.length ? steps([["approve", "Approve for the exchange"], ["create", "Create the account and deposit"], ["forwarding", "Allow order forwarding"], ["enrol", "Register this browser's key"]]) : ""}
         ${d.error ? `<div class="td-status err" style="margin-top:8px"><span>${esc(d.error)}</span></div>` : ""}`;
       $("#td-desk-amount", host).addEventListener("input", (e) => { d.amount = e.target.value; });
       $("#td-desk-open", host).addEventListener("click", openDeskFlow);
       return;
     }
     host.innerHTML = `<div class="row-between"><h3>Your desk</h3><span class="eyebrow">Perpl #${account.id}</span></div>
-      <div class="row-kv"><span>In trading</span><b class="num">${fmtRaw(account.balanceRaw)} AUSD</b></div>
-      <div class="row-kv"><span>In wallet</span><b class="num">${fmtRaw(walletAusd)} AUSD</b></div>
+      <div class="row-kv"><span>In trading</span><b class="num">${fmtRaw(account.balanceRaw)}</b></div>
+      <div class="row-kv"><span>In wallet</span><b class="num">${fmtRaw(walletAusd)}</b></div>
       <div class="row-kv"><span>Order forwarding</span><b>${account.forwarding ? "on" : "off"}</b></div>
-      <div class="row" style="gap:6px;margin-top:10px"><label class="field" style="flex:1"><input id="td-desk-amount" inputmode="decimal" placeholder="Amount" value="${esc(d.amount)}" autocomplete="off"><span class="unit">AUSD</span></label><button class="btn btn-line" id="td-desk-deposit" ${d.busy ? "disabled" : ""}>${d.busy ? "Adding…" : "Add funds"}</button></div>
-      ${d.steps.length ? steps([["approve", "Approve AUSD for the exchange"], ["deposit", "Deposit"]]) : ""}
+      <div class="row" style="gap:6px;margin-top:10px"><label class="field" style="flex:1"><input id="td-desk-amount" inputmode="decimal" placeholder="Amount" value="${esc(d.amount)}" autocomplete="off"><span class="unit">USD</span></label><button class="btn btn-line" id="td-desk-deposit" ${d.busy ? "disabled" : ""}>${d.busy ? "Adding…" : "Add funds"}</button></div>
+      ${d.steps.length ? steps([["approve", "Approve for the exchange"], ["deposit", "Deposit"]]) : ""}
       ${d.error ? `<div class="td-status err" style="margin-top:8px"><span>${esc(d.error)}</span></div>` : ""}
       <div class="note" style="margin-top:8px">Withdrawals are made in the app for now.</div>`;
     $("#td-desk-amount", host).addEventListener("input", (e) => { d.amount = e.target.value; });
@@ -1010,14 +1010,14 @@ export default async function mount(el, params) {
   async function openDeskFlow() {
     const d = state.desk; const { exchange } = state.acct; const s = session(); if (!s) return;
     const depositRaw = parseAusd(d.amount, exchange.tokenDecimals);
-    if (depositRaw < exchange.minAccountOpenRaw) { d.error = `The deposit must be at least ${fmtAmount(Number(exchange.minAccountOpenRaw) / 10 ** exchange.tokenDecimals, 2)} AUSD.`; paintDesk(); return; }
+    if (depositRaw < exchange.minAccountOpenRaw) { d.error = `The deposit must be at least ${fmtAmount(Number(exchange.minAccountOpenRaw) / 10 ** exchange.tokenDecimals, 2)}.`; paintDesk(); return; }
     d.busy = true; d.error = null; d.steps = []; paintDesk();
     try {
       await openDesk({ account: s.wallet.account, exchange: exchange.exchange, token: exchange.token, depositRaw, report: stepReport() });
       stepReport()("enrol", "sending");
       await ensureKey();
       stepReport()("enrol", "done");
-      toast({ title: "Your desk is open", sub: `${fmtAmount(Number(depositRaw) / 10 ** exchange.tokenDecimals, 2)} AUSD in trading` });
+      toast({ title: "Your desk is open", sub: `${fmtAmount(Number(depositRaw) / 10 ** exchange.tokenDecimals, 2)} in trading` });
       await refreshAccount({ enrol: true });
     } catch (error) {
       d.error = error instanceof PerplError ? error.message : error.shortMessage ?? error.message;
@@ -1030,11 +1030,11 @@ export default async function mount(el, params) {
     const d = state.desk; const { exchange } = state.acct; const s = session(); if (!s) return;
     const amountRaw = parseAusd(d.amount, exchange.tokenDecimals);
     if (amountRaw <= 0n) { d.error = "Enter an amount."; paintDesk(); return; }
-    if (amountRaw < exchange.minDepositRaw) { d.error = `Perpl's minimum deposit is ${fmtAmount(Number(exchange.minDepositRaw) / 10 ** exchange.tokenDecimals, 2)} AUSD.`; paintDesk(); return; }
+    if (amountRaw < exchange.minDepositRaw) { d.error = `Perpl's minimum deposit is ${fmtAmount(Number(exchange.minDepositRaw) / 10 ** exchange.tokenDecimals, 2)}.`; paintDesk(); return; }
     d.busy = true; d.error = null; d.steps = []; paintDesk();
     try {
       const hash = await chainDeposit({ account: s.wallet.account, exchange: exchange.exchange, token: exchange.token, amountRaw, report: stepReport() });
-      toast({ title: "Deposit sent", sub: `${fmtAmount(Number(amountRaw) / 10 ** exchange.tokenDecimals, 2)} AUSD · ${hash.slice(0, 10)}…` });
+      toast({ title: "Deposit sent", sub: `${fmtAmount(Number(amountRaw) / 10 ** exchange.tokenDecimals, 2)} · ${hash.slice(0, 10)}…` });
       d.amount = "";
       await refreshAccount({ enrol: false, quiet: true });
     } catch (error) {
@@ -1192,7 +1192,7 @@ export default async function mount(el, params) {
     const volume = chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
     const fmt = (v) => fmtPrice(v, state.market.priceDecimals);
-    state.legend = chartLegend(host.parentElement, { title: `${state.market.name} / AUSD · PERP`, bar: state.bar, format: fmt });
+    state.legend = chartLegend(host.parentElement, { title: `${state.market.name} / USD · PERP`, bar: state.bar, format: fmt });
     state.countdown = chartCountdown(host.parentElement, { barSeconds: () => BAR_SECONDS[state.bar] ?? 900, y: () => { const c = state.lastCandle; const y = c ? activeSeries().priceToCoordinate(c.close) : null; return y == null || y < 0 ? null : y; } });
     stops.push(() => state.countdown.remove());
     chart.subscribeCrosshairMove((param) => {

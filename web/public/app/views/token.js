@@ -211,7 +211,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         <label class="tix-amount"><span id="tk-prefix">$</span><input id="tk-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="0" aria-label="Amount"><span class="side"><b id="tk-unit"></b></span></label>
         <div class="tix-quick" id="tk-chips"></div>
         <div class="tix-line" id="tk-ticket-sub"></div>
-        <div class="tk-pay" id="tk-pay" hidden><span id="tk-pay-label">Pay with</span><div class="seg seg-sm seg-line"><button type="button" data-pay="AUSD" aria-selected="true">AUSD</button><button type="button" data-pay="MON" aria-selected="false">MON</button></div></div>
+        <div class="tk-pay" id="tk-pay" hidden><span id="tk-pay-label">Pay with</span><div class="seg seg-sm seg-line"><button type="button" data-pay="AUSD" aria-selected="true">Dollars</button><button type="button" data-pay="MON" aria-selected="false">MON</button></div></div>
         <div class="tk-est" id="tk-est"></div>
         <div class="tk-note" id="tk-note"></div>
         <button class="tix-go rise" type="button" id="tk-go">Buy</button>
@@ -452,7 +452,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         : (solHeld != null ? `<span>You hold</span><b>${fmtAmount(solHeld)} ${esc(symbol)}</b>` : "");
     } else if (signer) {
       sub = buying
-        ? (inAUSD() ? (ausd != null ? `<span>Balance</span><b>${fmtAmount(Number(readable(ausd, 6)), 2)} AUSD</b>` : "") : (balance != null ? `<span>Balance</span><b>${fmtMON(balance)} MON</b>` : ""))
+        ? (inAUSD() ? (ausd != null ? `<span>Balance</span><b>${fmtAmount(Number(readable(ausd, 6)), 2)}</b>` : "") : (balance != null ? `<span>Balance</span><b>${fmtMON(balance)} MON</b>` : ""))
         : (held != null && decimals != null ? `<span>You hold</span><b>${fmtAmount(Number(readable(held, decimals)))} ${esc(symbol)}</b>` : "");
     }
     q("#tk-ticket-sub").innerHTML = sub;
@@ -504,8 +504,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         ? `≈ ${fmtAmount(Number(quote.receive.amount))} ${symbol} for ${fmtSide(quote.pay)} ${quote.pay.symbol} · ${quote.fee}`
         : `≈ ${fmtSide(quote.receive)} ${quote.receive.symbol} for ${fmtAmount(Number(quote.pay.amount))} ${symbol} · ${quote.fee}`;
       if (buying && !inAUSD() && balance != null && canSign() && balance < quote.pay.wei + GAS_RESERVE) note.textContent = `That needs ${fmtMON(quote.pay.wei + GAS_RESERVE)} MON with gas; the wallet holds ${fmtMON(balance)} MON.`;
-      if (buying && inAUSD() && ausd != null && quote.pay.raw != null && canSign() && ausd < quote.pay.raw) note.textContent = `That needs ${fmtAmount(Number(quote.pay.amount), 2)} AUSD; the wallet holds ${fmtAmount(Number(readable(ausd, 6)), 2)} AUSD.`;
-      else if (buying && inAUSD() && balance != null && canSign() && balance < GAS_RESERVE) note.textContent = "Paying in AUSD still needs about 0.01 MON for gas.";
+      if (buying && inAUSD() && ausd != null && quote.pay.raw != null && canSign() && ausd < quote.pay.raw) note.textContent = `That needs ${fmtAmount(Number(quote.pay.amount), 2)}; the wallet holds ${fmtAmount(Number(readable(ausd, 6)), 2)}.`;
+      else if (buying && inAUSD() && balance != null && canSign() && balance < GAS_RESERVE) note.textContent = "Paying in dollars still needs about 0.01 MON for gas.";
       if (!buying && held != null && quote.pay.raw != null && held < quote.pay.raw) note.textContent = `The wallet holds ${fmtAmount(Number(readable(held, decimals ?? 18)))} ${symbol}.`;
       return;
     }
