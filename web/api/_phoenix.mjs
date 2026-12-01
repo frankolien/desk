@@ -15,10 +15,13 @@
 ///   POST view=phx-open   { owner, symbol, side, usd, leverage }   → the next step to sign
 ///   POST view=phx-close  { owner, symbol }                         → the next step to sign
 ///   POST view=phx-send   { owner, step, transaction }              → sent
+///   GET  view=phx-cover&symbol=&side=&usd=&leverage=   liquidation cover at Phoenix's liquidation price
 ///   GET  view=phx-leaders                  Phoenix's best traders this week
 
 import { createPhoenixClient } from "@ellipsis-labs/rise";
 
+import { COVER_COINS, cover } from "./_cover.mjs";
+import { SOL, USDC, holdings, swapQuote } from "./_jupiter.mjs";
 import { compileTransaction, inspectTransaction } from "./_solana-tx.mjs";
 import { solanaRpc } from "./_solana.mjs";
 import { expect, landed } from "./_usage.mjs";
@@ -36,6 +39,13 @@ const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 export const MAX_LEVERAGE = 50;
 export const MIN_USD = 5;
+/// SOL the wallet needs before a step: opening the Phoenix account holds about 0.028 in rent
+/// (its token account and the first isolated account a little more); a trade after that, its
+/// fee and at most one new isolated account (0.0023).
+export const SOL_TO_REGISTER = 0.036;
+export const SOL_TO_TRADE = 0.004;
+/// What the first trade costs on top of its stake, for the app to move across with it.
+export const SETUP_USD = 3;
 /// A market order may fill up to 2% from the mark; Phoenix prices its liquidation estimate there.
 export const SLIPPAGE = 0.02;
 const STEPS = ["register", "deposit", "order", "close", "withdraw"];
@@ -70,6 +80,9 @@ export function kindOf(market) {
   return "crypto";
 }
 
+/// Phoenix draws its logos as SVG, which iOS can't show: the same picture as a PNG.
+export const pngLogo = (uri) => (/^https:\/\/phoenixcdn\.trade\//.test(String(uri ?? "")) ? `https://images.weserv.nl/?url=${encodeURIComponent(uri)}&output=png&w=128&h=128` : null);
+
 /// One market as the app reads it. `maintenance` is the share of the position's value the
 /// collateral must stay above; with `maxLeverage` it gives the liquidation price.
 export function summarizeMarket(market, stats) {
@@ -81,11 +94,12 @@ export function summarizeMarket(market, stats) {
     symbol: market.symbol,
     name: market.metadata?.name || market.symbol,
     kind: kindOf(market),
-    logo: market.metadata?.logoUri ?? null,
+    logo: pngLogo(market.metadata?.logoUri),
     price: mark,
     change: mark && previous ? Math.round(((mark - previous) / previous) * 10_000) / 100 : null,
     volume: num(stats?.day_volume_usd),
     openInterest: mark && num(stats?.open_interest) ? Math.round(num(stats.open_interest) * mark) : null,
+    // Phoenix quotes funding in percent: this is the percent paid over eight hours.
     funding: num(stats?.eight_hour_funding_rate),
     maxLeverage,
     maintenance: ((num(market.riskFactors?.maintenanceBps) ?? 5000) / 10_000) / (num(tier.maxLeverage) || 1),
@@ -142,7 +156,7 @@ export async function account({ fetchImpl = fetch, owner }) {
   if (!ok || !json?.snapshot) throw new Error("phoenix trader");
   const snapshot = json.snapshot;
   const registered = snapshot.capabilities?.state !== "uninitialized" && (snapshot.subaccounts ?? []).length > 0;
-  const list = await markets({ fetchImpl }).catch(() => []);
+  const [list, wallet] = await Promise.all([markets({ fetchImpl }).catch(() => []), holdings({ fetchImpl, owner }).catch(() => null)]);
   const bySymbol = new Map(list.map((m) => [m.symbol, m]));
   const cross = (snapshot.subaccounts ?? []).find((s) => s.subaccountIndex === 0);
   const positions = [];
@@ -166,11 +180,28 @@ export async function account({ fetchImpl = fetch, owner }) {
       });
     }
   }
+  const sol = wallet?.sol ?? null;
   return {
     registered,
     idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
+    usdc: wallet ? Math.floor(wallet.usdc * 100) / 100 : null,
+    sol,
+    // What a trade needs moved across on top of its stake: SOL for the account the first time.
+    setUp: sol != null && sol >= (registered ? SOL_TO_TRADE : SOL_TO_REGISTER) ? 0 : SETUP_USD,
     positions,
   };
+}
+
+/// SOL for the wallet, bought with its own USDC in a swap a market maker pays the fee for.
+async function fuel({ fetchImpl, owner, sol, need }) {
+  const price = (await markets({ fetchImpl })).find((m) => m.symbol === "SOL")?.price;
+  if (!price) return refusal(502, "Setting up didn't work. Try again in a moment.", "unavailable");
+  const usd = Math.max(1.5, Math.ceil((need - sol) * price * 1.15 * 100) / 100);
+  const quote = await swapQuote({ fetchImpl, owner, from: USDC, to: SOL, amount: Math.round(usd * 1e6) });
+  let signers = [];
+  try { signers = inspectTransaction(Buffer.from(quote?.transaction ?? "", "base64")).signers; } catch {}
+  if (!quote?.gasless || signers[0] === owner || !signers.includes(owner)) return refusal(502, "Setting up didn't work. Try again in a moment.", "unavailable");
+  return { status: 200, body: { step: "fuel", transaction: quote.transaction, request: quote.request, usd } };
 }
 
 // ---------- building ----------
@@ -263,11 +294,16 @@ export async function open({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetch
   if (!(q.quantity > 0)) return refusal(400, "That's too small for this market.", "small");
 
   const held = await account({ fetchImpl, owner });
+  const need = held.registered ? SOL_TO_TRADE : SOL_TO_REGISTER;
+  if (held.sol != null && held.sol < need) return fuel({ fetchImpl, owner, sol: held.sol, need });
   if (!held.registered) return register({ fetchImpl, rpc, owner });
   const needed = Math.ceil(stake * 1e6) - Math.floor(held.idle * 1e6);
-  if (needed > 0) return moveDollars({ rpc, owner, usdc: needed, direction: "in" });
+  if (needed > 10_000) {
+    if (held.usdc != null && held.usdc * 1e6 < needed - 10_000) return refusal(402, "There isn't enough on your Solana side for this yet.", "funds");
+    return moveDollars({ rpc, owner, usdc: Math.min(needed, Math.floor((held.usdc ?? Infinity) * 1e6)), direction: "in" });
+  }
 
-  const built = await isolatedOrder({ fetchImpl, rpc, owner, body: { symbol, side: side === "long" ? "bid" : "ask", quantity: q.quantity, transferAmount: Math.floor(stake * 1e6) } });
+  const built = await isolatedOrder({ fetchImpl, rpc, owner, body: { symbol, side: side === "long" ? "bid" : "ask", quantity: q.quantity, transferAmount: Math.min(Math.floor(stake * 1e6), Math.floor(held.idle * 1e6)) } });
   if (built.refused) return built.refused;
   return {
     status: 200,
@@ -315,6 +351,18 @@ export async function send({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetch
   }
 }
 
+/// Liquidation cover for a Phoenix trade, priced at the liquidation price Phoenix estimates for
+/// it. Only coins with a listed price-touch market (Bitcoin, Ethereum, Solana) can be covered.
+export async function phoenixCover({ fetchImpl = fetch, symbol, side, usd, leverage }) {
+  if (!COVER_COINS[symbol]) return refusal(404, "Cover isn't listed for this market.", "unlisted");
+  const market = (await markets({ fetchImpl })).find((m) => m.symbol === symbol);
+  const lev = Number(leverage), stake = Number(usd) || 10;
+  if (!market || !["long", "short"].includes(side) || !(lev >= 1.1 && lev <= market.maxLeverage)) return refusal(400, "A market, a side and a leverage are required.", "invalid");
+  const { liquidation } = quote(market, { side, usd: stake, leverage: lev });
+  if (!liquidation) return refusal(400, "This trade has no liquidation price to cover.", "invalid");
+  return cover({ fetchImpl, symbol, long: side === "long", leverage: lev, price: market.price, liquidationPrice: liquidation });
+}
+
 // ---------- charts and traders ----------
 
 const INTERVALS = { "1m": [60_000, "1m"], "5m": [300_000, "5m"], "15m": [900_000, "15m"], "1h": [3_600_000, "1h"], "4h": [14_400_000, "4h"], "1d": [86_400_000, "1d"] };
@@ -324,7 +372,8 @@ export async function candles({ fetchImpl = fetch, symbol, interval = "1h", coun
   const from = now - step * Math.min(Math.max(Number(count) || 200, 10), 1000);
   const { ok, json } = await call(fetchImpl, `/v1/candles_v2/${encodeURIComponent(symbol)}?timeframe=${timeframe}&from=${from}&to=${now}&limit=1000`);
   if (!ok || !Array.isArray(json?.bars)) throw new Error("phoenix candles");
-  return json.bars.map((b) => ({ t: Math.floor(b.time / 1000), o: b.open, h: b.high, l: b.low, c: b.close, v: b.volumeQuote ?? 0 }));
+  // Mark candles, so the chart ends where the price above it does.
+  return json.bars.map((b) => ({ t: Math.floor(b.time / 1000), o: b.markOpen ?? b.open, h: b.markHigh ?? b.high, l: b.markLow ?? b.low, c: b.markClose ?? b.close, v: b.volumeQuote ?? 0 }));
 }
 
 export async function leaders({ fetchImpl = fetch, limit = 25 } = {}) {
@@ -354,6 +403,9 @@ export async function handlePhoenix(req, res, { fetchImpl = fetch, afterwards = 
     } else if (view === "phx-candles") {
       res.setHeader("Cache-Control", "public, s-maxage=20, stale-while-revalidate=120");
       out = { status: 200, body: { candles: await candles({ fetchImpl, symbol: String(req.query.symbol ?? ""), interval: String(req.query.interval ?? "1h"), count: req.query.count }) } };
+    } else if (view === "phx-cover") {
+      res.setHeader("Cache-Control", "no-store");
+      out = await phoenixCover({ fetchImpl, symbol: String(req.query.symbol ?? ""), side: req.query.side, usd: req.query.usd, leverage: req.query.leverage });
     } else if (view === "phx-leaders") {
       res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=1800");
       out = { status: 200, body: { traders: await leaders({ fetchImpl }) } };

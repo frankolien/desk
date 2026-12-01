@@ -101,21 +101,22 @@ export async function listedSpans({ fetchImpl = fetch, symbol, now = Date.now() 
 
 /// Cover for a trade, one offer for each span that has a level for it, and the one to show
 /// first: the week when it has a day or more left, else the longest, among those worth buying.
-export async function cover({ fetchImpl = fetch, symbol, long, leverage, price, borrowPerHour = 0, now = Date.now() }) {
+export async function cover({ fetchImpl = fetch, symbol, long, leverage, price, borrowPerHour = 0, liquidationPrice = null, now = Date.now() }) {
   const lev = Number(leverage);
   if (!COVER_COINS[symbol] || !(lev >= 1.1) || !(price > 0)) return { status: 400, body: { error: "A market, a side and a leverage are required.", reason: "invalid" } };
   const listed = await listedSpans({ fetchImpl, symbol, now });
   const offers = (await Promise.all(listed.map(async (span) => {
     const event = await kept(EVENTS, span.id, EVENT_MS, now, () => jupiterEvent({ fetchImpl, polymarketEventId: span.id }));
     const hours = (span.end - now / 1000) / 3_600;
-    const liquidation = liquidationAt({ price, leverage: lev, long, borrowPerHour, hours });
+    // A venue that names its own liquidation price (Phoenix) is taken at its word.
+    const liquidation = liquidationPrice ?? liquidationAt({ price, leverage: lev, long, borrowPerHour, hours });
     const picked = pickLevel({ markets: event?.markets, long, price, liquidation });
     if (!picked) return null;
     const pays = sharesFor(1, picked.cost, polymarketRate(now));
     return {
       kind: "cover", span: span.span, title: span.title,
       event: span.id, market: picked.id, side: 0, label: picked.label,
-      level: picked.level, liquidation: Math.round(liquidationAt({ price, leverage: lev, long }) * 100) / 100,
+      level: picked.level, liquidation: Math.round((liquidationPrice ?? liquidationAt({ price, leverage: lev, long })) * 100) / 100,
       start: Math.floor(now / 1000), end: span.end, priceToBeat: null,
       price: picked.cost, fee: JUPITER_FEE, pays: Math.floor(pays * 10_000) / 10_000,
       minimum: MIN_USD, worth: picked.cost <= DEAREST,
