@@ -4,6 +4,11 @@ import DeskUI
 import SwiftUI
 
 struct MarketScreen: View {
+    private enum Shelf: String, CaseIterable, Identifiable {
+        case perps = "Perps", tokens = "Tokens", predictions = "Predictions", watchlist = "Watchlist"
+        var id: String { rawValue }
+    }
+
     let model: AppModel
     let market: MarketModel
     let session: TradingSession
@@ -17,7 +22,12 @@ struct MarketScreen: View {
     @State fileprivate var showsMarket = false
     @State private var openPhoenix: String?
     @State private var openJupiter: String?
+    @State private var shelf: Shelf = .perps
+    @State private var tokenShelf: TokenShelves.Kind = .crypto
+    @State private var tokenShelves = TokenShelves()
+    @State private var tokensExpanded = false
     @State private var board = BoardModel()
+    @State private var boardCategory: BoardShelf = .all
     @State private var openEvent: BoardEvent?
     /// The whole board, opened as a sheet, narrowed to where the person came from.
     @State private var boardSheet: BoardEntry?
@@ -28,9 +38,15 @@ struct MarketScreen: View {
     /// A top trader who isn't on Perpl, opened as a wallet profile.
     @State private var openWallet: String?
     @State private var directory = TraderDirectory()
+    @State private var news = NewsModel()
+    @State private var article: NewsItem?
+    @State private var sparklines = TickerSparklines()
+    @StateObject private var discovery = TokenDiscoveryModel()
     @State private var spot = SpotHoldingsModel()
+    @AppStorage("desk.watchlist") private var savedIDs = ""
+    @AppStorage("desk.spotWatchlist") private var savedSpotData = ""
 
-    /// Bumped by the -explore-scrolled launch flag, to bring the perps cards into view for screenshots.
+    /// Bumped by the -explore-scrolled launch flag, to bring Explore into view for screenshots.
     @State private var jumpToExplore = 0
 
     var body: some View {
@@ -39,20 +55,30 @@ struct MarketScreen: View {
                 Color.black.ignoresSafeArea()
                 DeskAurora().ignoresSafeArea()
 
-                // Each section pads itself so the card strips can run edge to edge;
+                // Each section pads itself so the hot-markets strip can run edge to edge;
                 // a negative padding would widen the page and let it drag sideways.
                 ScrollViewReader { reader in
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 10) {
                         header.padding(.horizontal, 16)
-                        // Kept short on purpose: coins, the full lists, the watchlist and top
-                        // traders each have their own tab.
                         if !Self.tradersOnly {
-                            hotPredictions.padding(.top, 14)
+                            if !Self.predictionsOnly { hotMarkets.padding(.top, 10) }
+                            if Showcase.spotTrading && !tickerTokens.isEmpty && !Self.predictionsOnly {
+                                TrendingTicker(tokens: Array(tickerTokens.prefix(10)), sparklines: sparklines) { token in
+                                    openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol)
+                                }
+                                .padding(.top, 18)
+                            }
+                            hotPredictions.padding(.top, 22)
                             HomePerpsShelf(market: market, onSeeAll: onOpenPerps, onOpen: open(listing:))
                                 .padding(.top, 28).id("explore")
                         }
-                        liveTrades.padding(.top, 32).padding(.horizontal, 16)
+                        if !Self.newsOnly {
+                            liveTrades.padding(.top, 32).padding(.horizontal, 16)
+                        }
+                        if Showcase.news {
+                            newsSection.padding(.top, 32).padding(.horizontal, 16)
+                        }
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 116)
@@ -69,8 +95,10 @@ struct MarketScreen: View {
                 .refreshable {
                     async let markets: Void = market.refreshNow()
                     async let top: Void = directory.refreshTop()
-                    async let perps: Void = PerpsAll.shared.load()
-                    _ = await (markets, top, perps)
+                    async let crowd: Void = directory.refreshCrowd()
+                    async let spot: Void = discovery.refresh()
+                    async let headlines: Void = news.load()
+                    _ = await (markets, top, crowd, spot, headlines)
                 }
                 .onChange(of: jumpToExplore) { reader.scrollTo("explore", anchor: .top) }
                 }
@@ -125,6 +153,21 @@ struct MarketScreen: View {
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
+            .task { if Showcase.spotTrading { await discovery.run() } }
+            .task { if Showcase.news { await news.run() } }
+            .task(id: tickerTokens.prefix(10).map(\.id).joined(separator: ",")) {
+                await sparklines.load(tickerTokens)
+            }
+            .task { if Showcase.spotTrading { await tokenShelves.load(.trending) } }
+            .sheet(item: $article) { item in
+                NewsArticleScreen(item: item, market: market) { symbol in
+                    article = nil
+                    // The sheet has to be gone before the market can be pushed under it.
+                    Task { try? await Task.sleep(for: .milliseconds(550)); open(symbol: symbol) }
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
             .task { await openRequestedMarket() }
             .onChange(of: MarketOpenRequest.shared.pending) { _, symbol in if symbol != nil { Task { await openRequestedMarket() } } }
             #if DEBUG
@@ -139,15 +182,13 @@ struct MarketScreen: View {
             .task { if ProcessInfo.processInfo.arguments.contains("-crowd-demo") { directory.seedCrowdForReview() } }
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-explore-tokens") { shelf = .tokens }
+                if arguments.contains("-explore-trending") { shelf = .tokens; tokenShelf = .trending }
                 if let index = arguments.firstIndex(of: "-open-wallet"), index + 1 < arguments.count { openWallet = arguments[index + 1] }
             }
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("-explore-scrolled") {
-                    try? await Task.sleep(for: .seconds(6))
-                    jumpToExplore += 1
-                }
-                // The perps cards' two taps, for checking where they land.
+                if arguments.contains("-explore-predictions") { shelf = .predictions }
                 if arguments.contains("-home-perps-all") {
                     try? await Task.sleep(for: .seconds(4))
                     onOpenPerps()
@@ -155,6 +196,10 @@ struct MarketScreen: View {
                 if let index = arguments.firstIndex(of: "-home-perps-open"), index + 1 < arguments.count {
                     while PerpsAll.shared.listings.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                     if let listing = PerpsAll.shared.listing(arguments[index + 1]) { open(listing: listing) }
+                }
+                if arguments.contains("-explore-scrolled") {
+                    try? await Task.sleep(for: .seconds(6))
+                    jumpToExplore += 1
                 }
                 if arguments.contains("-open-updown") { showsUpDown = true }
                 if arguments.contains("-open-board") {
@@ -168,6 +213,11 @@ struct MarketScreen: View {
                 while board.pages[BoardFilter()] == nil { try? await Task.sleep(for: .milliseconds(300)) }
                 let events = board.pages[BoardFilter()]?.events ?? []
                 openEvent = arguments.contains("-prediction-question") ? events.first { !$0.isGame } : events.first { $0.isGame } ?? events.first
+            }
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("-open-news") else { return }
+                while news.items.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+                article = news.items.first
             }
             .task {
                 let arguments = ProcessInfo.processInfo.arguments
@@ -184,7 +234,24 @@ struct MarketScreen: View {
 
     private static var tradersOnly: Bool {
         #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("-trade-traders")
+        ProcessInfo.processInfo.arguments.contains("-trade-traders") || newsOnly
+        #else
+        false
+        #endif
+    }
+
+    /// Brings the predictions sections to the top of the page for a screenshot.
+    private static var predictionsOnly: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-trade-predictions")
+        #else
+        false
+        #endif
+    }
+
+    private static var newsOnly: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-trade-news")
         #else
         false
         #endif
@@ -272,7 +339,42 @@ struct MarketScreen: View {
         return "In wallet · ready to open your desk"
     }
 
-    /// What people are betting on today, as a strip of cards.
+    private var hotCrowd: [MarketCrowd] {
+        directory.crowd
+            .filter { crowd in market.allMarkets.contains { $0.symbol == crowd.market } }
+            .sorted { $0.total > $1.total }
+            .prefix(6)
+            .map { $0 }
+    }
+
+    private var hotMarkets: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                sectionTitle("Hot Markets")
+                Text("Based on trader activity")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+            }
+            .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    if hotCrowd.isEmpty {
+                        ForEach(0..<2, id: \.self) { _ in hotPlaceholder }
+                    } else {
+                        ForEach(hotCrowd) { crowd in
+                            if let listed = market.allMarkets.first(where: { $0.symbol == crowd.market }) {
+                                Button { open(listed) } label: { HotMarketCard(crowd: crowd, market: listed, model: market) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// The same strip as Hot Markets, for what people are betting on today.
     private var hotPredictions: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { boardSheet = BoardEntry(filter: BoardFilter()) } label: {
@@ -316,10 +418,203 @@ struct MarketScreen: View {
         }
     }
 
+    @ViewBuilder
+    private var predictionRows: some View {
+        let filter = boardCategory.filter
+        if let page = board.pages[filter], !page.events.isEmpty {
+            VStack(spacing: 12) {
+                ForEach(page.events.prefix(6)) { event in
+                    if event.isGame && event.teams.count == 2 {
+                        BoardGameCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                    } else {
+                        BoardQuestionCard(event: event, open: { openEvent = event }, pick: { boardPick = .init(event: event, option: $0) })
+                    }
+                }
+                Button { boardSheet = BoardEntry(filter: filter) } label: {
+                    Text(boardCategory == .all ? "See all predictions" : "See all in \(boardCategory.rawValue)")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DeskColor.nightText.color)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(Color.white.opacity(0.07), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        } else if board.failed.contains(filter) {
+            emptyShelf("Predictions couldn't load. Pull down to try again.")
+        } else {
+            placeholderRows(3)
+        }
+    }
+
     private var hotPlaceholder: some View {
         RoundedRectangle(cornerRadius: 22, style: .continuous)
             .fill(Color.white.opacity(0.05))
             .frame(width: 262, height: 108)
+    }
+
+    /// Monad's movers when they've loaded; the global list until then.
+    private var tickerTokens: [TrendingSpotToken] { tokenShelves.lists[.trending] ?? discovery.trending }
+
+    private var savedMarketIDs: Set<UInt32> { Set(savedIDs.split(separator: ",").compactMap { UInt32($0) }) }
+
+    private var explore: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Explore Markets")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Shelf.allCases.filter { Showcase.spotTrading || $0 != .tokens }) { item in
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.snappy(duration: 0.2)) { shelf = item }
+                        } label: {
+                            Text(item.rawValue)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(shelf == item ? DeskColor.night.color : DeskColor.nightText.color)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(shelf == item ? DeskColor.nightText.color : Color.white.opacity(0.08), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollClipDisabled()
+            switch shelf {
+            case .perps:
+                SolanaPerpsShelf(app: model)
+                    .padding(.bottom, 10)
+                perpRows(market.allMarkets)
+            case .tokens:
+                subChips(TokenShelves.Kind.allCases, selected: tokenShelf) { tokenShelf = $0; tokensExpanded = false }
+                tokenRows
+            case .predictions:
+                // Open bets and wins to collect, from any event, before the next one is picked.
+                if PredictionsAccount.shared.bets.contains(where: { !$0.claimed }) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Your bets")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .foregroundStyle(DeskColor.nightText.color)
+                        YourBets(app: model, empty: nil)
+                    }
+                    .padding(.bottom, 6)
+                }
+                subChips(BoardShelf.allCases, selected: boardCategory) { boardCategory = $0 }
+                predictionRows
+            case .watchlist: watchlistRows
+            }
+        }
+        .task(id: tokenShelf) { await tokenShelves.load(tokenShelf) }
+        .task(id: boardCategory) { await board.load(boardCategory.filter) }
+    }
+
+    /// The second row under Tokens: quieter than the shelves above it.
+    private func subChips<Item: RawRepresentable & Hashable>(_ items: [Item], selected: Item, select: @escaping (Item) -> Void) -> some View where Item.RawValue == String {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(items, id: \.self) { item in
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(.snappy(duration: 0.2)) { select(item) }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(selected == item ? DeskColor.nightText.color : DeskColor.nightMuted.color)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(selected == item ? Color.white.opacity(0.10) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(selected == item ? 0.18 : 0.10), lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    @ViewBuilder
+    private var tokenRows: some View {
+        let tokens = tokenShelves.lists[tokenShelf] ?? []
+        if tokens.isEmpty {
+            if tokenShelves.failed.contains(tokenShelf) {
+                emptyShelf("This list couldn't load. Pull down to try again.")
+            } else {
+                placeholderRows(3)
+            }
+        } else {
+            VStack(spacing: 0) {
+                ForEach(tokensExpanded ? tokens : Array(tokens.prefix(10))) { token in
+                    Button { openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol) } label: {
+                        CoinRow(token: token, verified: tokenShelf == .crypto)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if tokens.count > 10 {
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { tokensExpanded.toggle() }
+                    } label: {
+                        Text(tokensExpanded ? "Show less" : "Show all \(tokens.count)")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DeskColor.nightText.color)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func emptyShelf(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: .medium, design: .rounded))
+            .foregroundStyle(DeskColor.nightMuted.color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 88)
+    }
+
+    @ViewBuilder
+    private func perpRows(_ markets: [Market]) -> some View {
+        if markets.isEmpty {
+            placeholderRows(3)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(markets, id: \.id) { item in
+                    Button { open(item) } label: { PerpMarketRow(market: item, model: market) }
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var watchlistRows: some View {
+        let perps = market.allMarkets.filter { savedMarketIDs.contains($0.id) }
+        let spot = Showcase.spotTrading ? SpotWatchlistStorage.decode(savedSpotData) : []
+        if perps.isEmpty && spot.isEmpty {
+            Text("Star a market to keep it here.")
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(DeskColor.nightMuted.color)
+                .frame(maxWidth: .infinity, minHeight: 88)
+        } else {
+            VStack(spacing: 8) {
+                if !perps.isEmpty { perpRows(perps) }
+                ForEach(spot) { token in
+                    Button { openToken = .init(chainIndex: token.chainIndex, contract: token.contract, symbol: token.symbol) } label: {
+                        TrendingSpotRow(token: token)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private func placeholderRows(_ count: Int) -> some View {
@@ -360,6 +655,62 @@ struct MarketScreen: View {
                     }
                 }
                 .padding(.top, 4)
+            }
+        }
+    }
+
+    private var topTraders: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sectionLink("Top Traders", action: onOpenTopTraders)
+            let leaders = Array(directory.mixedTop.prefix(5))
+            if leaders.isEmpty {
+                placeholderRows(3).padding(.top, 10)
+            } else {
+                VStack(spacing: 0) {
+                    // Whoever made the most, on Perpl or on Jupiter: one ranking.
+                    ForEach(Array(leaders.enumerated()), id: \.element.id) { index, leader in
+                        switch leader {
+                        case .perpl(let trader):
+                            Button { selectedTrader = trader } label: {
+                                TopTraderRow(trader: trader, rank: index + 1,
+                                             name: directory.name(for: trader.address),
+                                             record: directory.records[trader.id],
+                                             isFollowed: directory.isFollowing(trader.address),
+                                             isLast: index == leaders.count - 1)
+                            }
+                            .buttonStyle(.plain)
+                        case .solana(let solana):
+                            Button { openWallet = solana.owner } label: {
+                                TopTraderRow(trader: TraderSnapshot(accountId: nil, address: solana.owner, pnl: String(solana.pnl), balance: nil, positions: []),
+                                             rank: index + 1,
+                                             name: IdentityDirectory.shared.name(for: solana.owner) ?? TradersFeed.short(solana.owner),
+                                             record: nil, isFollowed: TrackedWallets.shared.isTracking(solana.owner),
+                                             isLast: index == leaders.count - 1,
+                                             caption: "\(solana.markets.joined(separator: ", ")) · \(TraderFormat.compact(solana.volume)) vol this week")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    private var newsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sectionTitle("News")
+            if news.items.isEmpty {
+                placeholderRows(news.loaded ? 0 : 3).padding(.top, 10)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(news.items.prefix(8).enumerated()), id: \.element.id) { index, item in
+                        Button { article = item } label: {
+                            NewsRow(item: item, market: market, isLast: index == min(news.items.count, 8) - 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
     }
