@@ -103,9 +103,9 @@ struct TicketSheet: View {
                 ? "For a long, the stop must sit below the mark and above the liquidation price, and the take profit above the mark."
                 : "For a short, the stop must sit above the mark and below the liquidation price, and the take profit below the mark."
         }
-        if let smallest = smallestMargin { return "Too small for one \(market?.symbol ?? "") unit. Enter at least \(smallest) AUSD." }
+        if let smallest = smallestMargin { return "Too small for one \(market?.symbol ?? "") unit. Enter at least $\(smallest)." }
         guard let shortfall, let quote else { return nil }
-        return "This order costs \(quote.total.display()) AUSD with its fee, \(shortfall.display()) AUSD more than you have free."
+        return "This order costs $\(quote.total.display()) with its fee, $\(shortfall.display()) more than you have free."
     }
 
     private func sizeFor(_ notional: Money, mark: Price, market: Market) -> Size? {
@@ -142,17 +142,17 @@ struct TicketSheet: View {
                             .foregroundStyle(DeskColor.nightText.color)
                             .lineLimit(1)
                             .minimumScaleFactor(0.55)
-                        Text("AUSD")
+                        Text("USD")
                             .font(DeskType.label)
                             .foregroundStyle(DeskColor.nightMuted.color)
                     }
                     .padding(.top, 12)
 
                     HStack {
-                        Text("Leveraged size  \(quote?.notional.display() ?? Unavailable.text) AUSD")
+                        Text("Leveraged size  $\(quote?.notional.display() ?? Unavailable.text)")
                         Spacer(minLength: 8)
                         if let free = session.account.value?.free {
-                            Text("Free  \(free.display()) AUSD")
+                            Text("Free  $\(free.display())")
                         }
                     }
                     .font(DeskType.caption)
@@ -250,11 +250,11 @@ struct TicketSheet: View {
                         }
                         if let loss = projectedPnL(stopLoss, isProfit: false) {
                             ValueRow(
-                                label: "Potential loss", value: "−\(loss.display()) AUSD", tint: DeskColor.fall)
+                                label: "Potential loss", value: "−$\(loss.display())", tint: DeskColor.fall)
                         }
                         if let profit = projectedPnL(takeProfit, isProfit: true) {
                             ValueRow(
-                                label: "Potential profit", value: "+\(profit.display()) AUSD", tint: DeskColor.rise)
+                                label: "Potential profit", value: "+$\(profit.display())", tint: DeskColor.rise)
                         }
                         if hasInvalidProtection {
                             Text(
@@ -313,7 +313,7 @@ struct TicketSheet: View {
             HoldToConfirm(
                 title: quote == nil
                     ? "Enter order size"
-                    : "Hold to \(side.word().lowercased()) \(amount) AUSD · \(leverage)×",
+                    : "Hold to \(side.word().lowercased()) $\(amount) · \(leverage)×",
                 tint: side == .up ? DeskColor.rise : DeskColor.fall,
                 isEnabled: quote != nil && !hasInvalidProtection && shortfall == nil && !session.isBusy && isPriceFresh
                     && !handledFill

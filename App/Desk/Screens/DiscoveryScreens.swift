@@ -1949,6 +1949,7 @@ private struct SpotTradeTicket: View {
 private enum SpotCurrency: String, CaseIterable, Identifiable {
     case ausd = "AUSD", mon = "MON"
     var id: String { rawValue }
+    var label: String { self == .ausd ? "Dollars" : "MON" }
 }
 
 private struct SpotBuyTicket: View {
@@ -2040,7 +2041,7 @@ private struct SpotBuyTicket: View {
                 Spacer()
                 if isBuyable {
                     Picker("Pay with", selection: $pays) {
-                        ForEach(SpotCurrency.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(SpotCurrency.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 150)
@@ -2053,14 +2054,14 @@ private struct SpotBuyTicket: View {
                     .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
                     .disabled(purchase.phase.isActive || purchase.phase.isFinished)
                 HStack(spacing: 6) {
-                    MarketTokenLogo(symbol: paysAUSD ? "AUSD" : "MON", size: 20)
-                    Text(paysAUSD ? "AUSD" : "MON").font(.system(size: 16, weight: .bold, design: .rounded))
+                    MarketTokenLogo(symbol: paysAUSD ? "USDC" : "MON", size: 20)
+                    Text(paysAUSD ? "USD" : "MON").font(.system(size: 16, weight: .bold, design: .rounded))
                 }
                 .foregroundStyle(.secondary)
             }
             HStack {
                 Text(paysAUSD
-                    ? "Balance \(ausdBalance.map { $0.display() } ?? "—") AUSD"
+                    ? "Balance $\(ausdBalance.map { $0.display() } ?? "—")"
                     : "Balance \(balance.map { $0.display() } ?? "—") MON")
                     .foregroundStyle(lacksFunds ? DeskColor.fall.color : .secondary)
                 Spacer()
@@ -2119,7 +2120,7 @@ private struct SpotBuyTicket: View {
                 TradeReceiptCard(
                     title: "Bought ≈ \(SpotFormat.amount(purchase.quoted?.receive.amount)) \(token.symbol)",
                     rows: [
-                        ("Paid", "\(SpotFormat.amount(amount)) \(paysAUSD ? "AUSD" : "MON")"),
+                        ("Paid", paysAUSD ? "$\(SpotFormat.amount(amount))" : "\(SpotFormat.amount(amount)) MON"),
                         ("Delivered on", token.displayChainName),
                         (token.isOnMonad ? "Network fee" : "Network and fill fees",
                          purchase.quoted.map { $0.feeMON.map { "\(SpotFormat.amount($0)) MON" } ?? "$\($0.feeUsd ?? "—")" } ?? "—"),
@@ -2178,17 +2179,17 @@ private struct SpotBuyTicket: View {
             statusCapsule(purchase.phase.sentence(chain: token.displayChainName), spinning: true)
         } else if lacksFunds || lacksGas {
             VStack(spacing: 8) {
-                statusCapsule(lacksGas ? "Not enough MON for gas" : paysAUSD ? "Not enough AUSD in the wallet" : "Not enough MON on Monad mainnet")
+                statusCapsule(lacksGas ? "Not enough MON for gas" : paysAUSD ? "Not enough money in the wallet" : "Not enough MON on Monad mainnet")
                 if lacksGas || !paysAUSD, model.swappableAUSD != nil {
-                    swapButton("Swap AUSD for MON", direction: .toMON)
+                    swapButton("Swap dollars for MON", direction: .toMON)
                 } else if paysAUSD, model.swappableMON != nil {
-                    swapButton("Swap MON for AUSD", direction: .toAUSD)
+                    swapButton("Swap MON for dollars", direction: .toAUSD)
                 }
                 Button {
                     model.copyAddress()
                     copiedAddress = true
                 } label: {
-                    Label(copiedAddress ? "Address copied" : "Copy address to add \(lacksGas || !paysAUSD ? "MON" : "AUSD")",
+                    Label(copiedAddress ? "Address copied" : "Copy address to add \(lacksGas || !paysAUSD ? "MON" : "dollars")",
                           systemImage: copiedAddress ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .frame(maxWidth: .infinity).frame(height: 36).contentShape(Rectangle())
@@ -2373,7 +2374,7 @@ private struct SpotSellTicket: View {
                 Spacer()
                 Text("FOR").font(.system(size: 10, weight: .heavy, design: .rounded)).tracking(1.2).foregroundStyle(.secondary)
                 Picker("Receive", selection: $receives) {
-                    ForEach(SpotCurrency.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(SpotCurrency.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 150)
@@ -2662,7 +2663,7 @@ private final class SpotSaleModel: ObservableObject {
         do {
             if receives == .ausd {
                 let receipt = try await model.swapTokenToAUSD(sale, progress: report)
-                phase = .sold(hash: receipt.hash, received: "\(receipt.received.display()) AUSD")
+                phase = .sold(hash: receipt.hash, received: "$\(receipt.received.display())")
             } else {
                 let receipt = try await model.sellToken(sale, progress: report)
                 phase = .sold(hash: receipt.hash, received: "\(receipt.received.display()) MON")
@@ -2960,7 +2961,7 @@ private final class SpotPurchaseModel: ObservableObject {
             remember(token, quoted, wallet: wallet, paidUSD: Double(typed.text))
             return
         } catch {
-            phase = .failed("The deposit could not be sent. No AUSD was taken.")
+            phase = .failed("The deposit could not be sent. No money was taken.")
             return
         }
         phase = .filling
@@ -3000,7 +3001,7 @@ private final class SpotPurchaseModel: ObservableObject {
             phase = .failed("The swap was rejected on Monad. Only gas was spent.")
             return
         } catch {
-            phase = .failed("The swap could not be sent. No AUSD was taken.")
+            phase = .failed("The swap could not be sent. No money was taken.")
             return
         }
         phase = .filled
@@ -3091,7 +3092,7 @@ private struct SpotGaslessSellTicket: View {
             MarketTokenLogo(symbol: token.symbol, size: 42, remoteURL: token.artworkURL)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sell \(token.symbol)").font(.system(size: 22, weight: .heavy, design: .rounded))
-                Text("Paid out in AUSD on Monad · no \(token.nativeSymbol ?? "gas") needed")
+                Text("Paid out in dollars · no \(token.nativeSymbol ?? "gas") needed")
                     .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -3159,8 +3160,8 @@ private struct SpotGaslessSellTicket: View {
 
     private var receipt: some View {
         VStack(spacing: 9) {
-            row("You receive", value: sale.quoted.map { "≈ \(SpotFormat.amount($0.receive.amount)) AUSD" }, emphasised: true)
-            row("At least", value: sale.quoted.map { "\(SpotFormat.amount($0.receive.minimum)) AUSD" })
+            row("You receive", value: sale.quoted.map { "≈ $\(SpotFormat.amount($0.receive.amount))" }, emphasised: true)
+            row("At least", value: sale.quoted.map { "$\(SpotFormat.amount($0.receive.minimum))" })
             row("Gas and fill fees", value: sale.quoted.map { "$\($0.feeUsd ?? "—") · from the proceeds" })
             row("Arrives on", value: sale.quoted.map { _ in "Monad" })
             row("Arrives in", value: sale.quoted.map { $0.seconds.map { "~\($0) s" } ?? "—" })
@@ -3192,13 +3193,13 @@ private struct SpotGaslessSellTicket: View {
         VStack(alignment: .leading, spacing: 12) {
             step("Signed with Face ID", state: sale.phase.stepState(0))
             step("Sent on \(token.displayChainName) by Relay · no gas from you", state: sale.phase.stepState(1))
-            step("AUSD in your Monad wallet", state: sale.phase.stepState(2))
+            step("Dollars in your wallet", state: sale.phase.stepState(2))
             switch sale.phase {
             case .sold:
                 TradeReceiptCard(
                     title: "Sold \(SpotFormat.amount(amount)) \(token.symbol)",
                     rows: [
-                        ("Received", "≈ \(SpotFormat.amount(sale.quoted?.receive.amount)) AUSD"),
+                        ("Received", "≈ $\(SpotFormat.amount(sale.quoted?.receive.amount))"),
                         ("On", "Monad mainnet"),
                         ("Gas and fill fees", sale.quoted.map { "$\($0.feeUsd ?? "—")" } ?? "—"),
                     ],
@@ -3505,7 +3506,7 @@ private struct SpotSellQuote: View {
                         .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
                     Text(sourceSymbol).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
                 }
-                Text("Wallet balance unavailable · not Monad testnet AUSD")
+                Text("Wallet balance unavailable")
                     .font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
             }
             .padding(16)

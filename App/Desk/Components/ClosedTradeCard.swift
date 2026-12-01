@@ -39,7 +39,7 @@ struct ClosedTradeCard: View {
         return Percent.micros(Int(Int128(exitRaw - trade.entryRaw) * 1_000_000 / Int128(trade.entryRaw)))
     }
 
-    private func signed(_ money: Money) -> String { (money.isNegative ? "" : "+") + money.display() + " AUSD" }
+    private func signed(_ money: Money) -> String { (money.isNegative ? "" : "+") + money.dollars }
 
     var body: some View {
         let decimals = market?.config.priceDecimals ?? 2
@@ -56,10 +56,10 @@ struct ClosedTradeCard: View {
                                         + (price(trade.exitRaw)?.display(fractionDigits: decimals) ?? Unavailable.text)),
                  PositionCardMetric(label: "Price move", value: move ?? Unavailable.text, detail: "\(symbol) entry to exit")),
                 (PositionCardMetric(label: "Size", value: size.map { $0.display(fractionDigits: $0.decimals) + " " + symbol } ?? Unavailable.text),
-                 PositionCardMetric(label: "Collateral", value: collateral.map { $0.display() + " AUSD" } ?? Unavailable.text)),
-                (PositionCardMetric(label: "Funding", value: trade.realisedFundingRaw.flatMap { Money(raw: $0) }.map { $0.display() + " AUSD" } ?? Unavailable.text,
+                 PositionCardMetric(label: "Collateral", value: collateral.map { $0.dollars } ?? Unavailable.text)),
+                (PositionCardMetric(label: "Funding", value: trade.realisedFundingRaw.flatMap { Money(raw: $0) }.map { $0.dollars } ?? Unavailable.text,
                                     detail: "over the trade"),
-                 PositionCardMetric(label: "Fees", value: Money(raw: trade.feeRaw).map { $0.display() + " AUSD" } ?? Unavailable.text,
+                 PositionCardMetric(label: "Fees", value: Money(raw: trade.feeRaw).map { $0.dollars } ?? Unavailable.text,
                                     detail: "entry and exit")),
             ]) {
             Text(trade.closedAt.formatted(.dateTime.day().month(.abbreviated).hour().minute()))

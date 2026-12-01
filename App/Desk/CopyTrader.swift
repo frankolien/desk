@@ -853,7 +853,7 @@ final class CopyTrader {
     }
 
     private func detail(for plan: CopyPlan, rules: CopyRules) -> String {
-        var parts = [String(format: "%.2f AUSD margin", plan.margin)]
+        var parts = [String(format: "$%.2f margin", plan.margin)]
         if rules.direction == .fade { parts.append("fading them") }
         if rules.sizing == .conviction, plan.margin != Double(rules.marginPerTrade) {
             parts.append(String(format: "%.1f× conviction", plan.margin / Double(rules.marginPerTrade)))
@@ -869,13 +869,13 @@ final class CopyTrader {
         case .marketClosed: "The market is closed for trading."
         case .openCopiesLimit(let limit): "\(limit) copies are already open, your limit."
         case .dailyLossLimit(let limit): rules.mode == .shadow
-            ? "Today's shadow losses reached your \(limit) AUSD limit; no more paper copies today."
-            : "Today's copy losses reached your \(limit) AUSD limit, so auto-copy paused."
-        case .insufficientBalance: "Not enough free AUSD for a \(rules.marginPerTrade) AUSD copy."
+            ? "Today's shadow losses reached your $\(limit) limit; no more paper copies today."
+            : "Today's copy losses reached your $\(limit) limit, so auto-copy paused."
+        case .insufficientBalance: "Not enough free dollars for a $\(rules.marginPerTrade) copy."
         case .chased(let bps): String(format: "Price had already moved %.2f%% against the copy since their entry.", Double(bps) / 100)
-        case .tooSmall: "\(rules.marginPerTrade) AUSD is too small to size on this market."
+        case .tooSmall: "$\(rules.marginPerTrade) is too small to size on this market."
         case .offsetsOpenCopy: "It would offset a copy you already hold on the other side of this market."
-        case .exposureLimit(let limit): "This market already holds your \(limit) AUSD exposure limit."
+        case .exposureLimit(let limit): "This market already holds your $\(limit) exposure limit."
         }
     }
 
@@ -917,10 +917,10 @@ final class CopyTrader {
                          isShadow: true, slippageBps: slip)
         }
         log = [
-            entry(3, "ETH", true, .opened, "10.00 AUSD margin · stop −25%", fill: 0.9, slip: 4),
+            entry(3, "ETH", true, .opened, "$10.00 margin · stop −25%", fill: 0.9, slip: 4),
             entry(42, "BTC", false, .closed, "Closed with the trader.", pnl: 3.12),
             entry(95, "SOL", true, .skipped, "Price had already moved 1.40% against the copy since their entry."),
-            entry(130, "BTC", false, .opened, "14.20 AUSD margin · 1.4× conviction · stop −25%", fill: 1.2, slip: -2),
+            entry(130, "BTC", false, .opened, "$14.20 margin · 1.4× conviction · stop −25%", fill: 1.2, slip: -2),
             entry(300, "MON", true, .protected, "Stop loss hit.", pnl: -2.5),
         ]
         let fill = ShadowFill(entry: 2_440.7, units: 0.0205, margin: 10, leverage: 5, isLong: true,

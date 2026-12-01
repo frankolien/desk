@@ -412,7 +412,7 @@ struct PositionScreen: View {
             rows: [
                 (PositionCardMetric(label: "Value", value: value(figures).map { DisplayCurrency.shared.format($0) } ?? Unavailable.text, isDimmed: stale),
                  PositionCardMetric(label: "PnL",
-                                    value: (figures.unrealisedPnL.isNegative ? "" : "+") + figures.unrealisedPnL.display() + " AUSD",
+                                    value: figures.unrealisedPnL.signedDollars,
                                     detail: HomeScreen.percent(figures.returnOnMarginMicros) + " on margin",
                                     tint: figures.isProfit ? DeskColor.rise : DeskColor.fall, isDimmed: stale)),
                 (PositionCardMetric(label: "Entry / Mark",
@@ -423,9 +423,9 @@ struct PositionScreen: View {
                                     detail: figures.liquidationDistanceMicros.map { $0 == 0 ? "At liquidation" : HomeScreen.percent($0, signed: false) + " away" },
                                     tint: liquidationTint(figures), isDimmed: stale)),
                 (PositionCardMetric(label: "Size", value: figures.size.display(fractionDigits: figures.size.decimals) + " " + market.symbol),
-                 PositionCardMetric(label: "Collateral", value: figures.collateral.display() + " AUSD")),
-                (PositionCardMetric(label: "Funding", value: figures.fundingSinceEntry.map { $0.display() + " AUSD" } ?? Unavailable.text, detail: "since you opened"),
-                 PositionCardMetric(label: "Fees", value: Money(raw: active.feeRaw).map { $0.display() + " AUSD" } ?? Unavailable.text,
+                 PositionCardMetric(label: "Collateral", value: figures.collateral.dollars)),
+                (PositionCardMetric(label: "Funding", value: figures.fundingSinceEntry.map { $0.dollars } ?? Unavailable.text, detail: "since you opened"),
+                 PositionCardMetric(label: "Fees", value: Money(raw: active.feeRaw).map { $0.dollars } ?? Unavailable.text,
                                     detail: exitFee(figures).map { "on entry · exit ≈ \($0.display())" } ?? "on entry")),
             ]) {
             PositionCardShareButton { showsShare = true }
@@ -464,7 +464,7 @@ struct PositionScreen: View {
                     .font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color)
                 if let pnl {
-                    Text((pnl.isNegative ? "" : "+") + pnl.display() + " AUSD")
+                    Text(pnl.signedDollars)
                         .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle((pnl.isNegative ? DeskColor.fall : DeskColor.rise).color)
                         .padding(.top, 6)
@@ -535,7 +535,7 @@ private struct ClosedPositionRow: View {
             Spacer(minLength: 8)
 
             VStack(alignment: .trailing, spacing: 3) {
-                Text(realised.map { ($0.isNegative ? "" : "+") + $0.display() + " AUSD" }
+                Text(realised.map { ($0.isNegative ? "" : "+") + $0.dollars }
                      ?? Unavailable.text)
                     .font(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle((realised.map { $0.isNegative ? DeskColor.fall : DeskColor.rise }
@@ -625,7 +625,7 @@ private struct MarketCloseSheet: View {
             Text("Close \(figures.side == .long ? "Long" : "Short") \(market.symbol)").font(DeskType.title)
             VStack(spacing: 8) {
                 Text("You get back").font(DeskType.caption).foregroundStyle(DeskColor.nightMuted.color)
-                Text(estimate?.back.map { "≈ " + $0.display() + " AUSD" } ?? Unavailable.text)
+                Text(estimate?.back.map { "≈ " + $0.dollars } ?? Unavailable.text)
                     .font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -655,9 +655,9 @@ private struct MarketCloseSheet: View {
                 ValueRow(label: "Est. exit", value: estimate?.exit ?? Unavailable.text,
                          detail: bookFill?.averagePriceRaw == nil ? "at mark" : "from the live book")
                 ValueRow(label: "PnL on this part",
-                         value: estimate?.pnl.map { ($0.isNegative ? "" : "+") + $0.display() + " AUSD" } ?? Unavailable.text,
+                         value: estimate?.pnl.map { ($0.isNegative ? "" : "+") + $0.dollars } ?? Unavailable.text,
                          tint: estimate?.pnl?.isNegative == true ? DeskColor.fall : DeskColor.rise)
-                ValueRow(label: "Fee", value: estimate?.fee.map { $0.display() + " AUSD" } ?? Unavailable.text)
+                ValueRow(label: "Fee", value: estimate?.fee.map { $0.dollars } ?? Unavailable.text)
             }
             .padding(16).background(DeskColor.nightChip.color, in: RoundedRectangle(cornerRadius: 18))
             Spacer()
@@ -800,11 +800,11 @@ private struct TradeShareCard: View {
     private var codeLink: String { tag.map { "https://trydesk.trade/@\($0)" } ?? "https://trydesk.trade/app/trade/\(symbol)" }
     private var codeLabel: String { tag.map { "Code to open @\($0) on Desk" } ?? "Code to open \(symbol) on Desk" }
     private var pnl: String {
-        (figures.unrealisedPnL.isNegative ? "" : "+") + figures.unrealisedPnL.display() + " AUSD"
+        figures.unrealisedPnL.signedDollars
     }
     private var notional: String {
         Money.notional(price: figures.mark, size: figures.size, rounding: .towardZero)
-            .map { $0.display() + " AUSD" } ?? Unavailable.text
+            .map { $0.dollars } ?? Unavailable.text
     }
 
     static let size = CGSize(width: 900, height: 1125)

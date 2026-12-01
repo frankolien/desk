@@ -30,11 +30,11 @@ enum SolanaCopyProtocol {
             "Device key: \(deviceKey)",
             "Copy perps: \(perps ? "yes" : "no")",
             "Copy tokens: \(tokens ? "yes" : "no")",
-            "Max per perp (margin): \(caps.maxPerPerp) AUSD",
+            "Max per perp (margin): $\(caps.maxPerPerp)",
             "Max leverage: \(caps.maxLeverage)x",
-            "Max per token buy: \(caps.maxPerTokenBuy) AUSD",
-            "Max spent per day: \(caps.maxDailySpend) AUSD",
-            "Max daily loss: \(caps.maxDailyLoss) AUSD",
+            "Max per token buy: $\(caps.maxPerTokenBuy)",
+            "Max spent per day: $\(caps.maxDailySpend)",
+            "Max daily loss: $\(caps.maxDailyLoss)",
             "Issued: \(ServerCopyProtocol.iso(milliseconds: issuedAt))",
         ].joined(separator: "\n")
     }
@@ -254,7 +254,7 @@ enum SolanaCopyProtocol {
                 await perps.refresh()
                 return await needed() <= 0.005
             }
-            await progress("Moving \(Int(amount)) AUSD into the copy wallet…")
+            await progress("Moving $\(Int(amount)) into the copy wallet…")
             let asked = try await Self.post("sol-funding", json: ["owner": owner, "amount": amount])
             guard let transaction = asked["transaction"] as? String else { throw Failure.server("Desk didn't return the transfer.") }
             let signed = try PredictionsAccount.read(transaction).signed(by: solana, allowing: SolanaPrograms.copyFunding)

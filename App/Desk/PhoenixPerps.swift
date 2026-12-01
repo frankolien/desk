@@ -171,6 +171,8 @@ final class PhoenixPerps {
     private(set) var covers: [String: SolanaPerpCover] = [:]
 
     var positions: [PhoenixPosition] { account?.positions.filter(\.isolated) ?? [] }
+    /// What is at Phoenix, in dollars: its idle deposit and each position's equity.
+    var worth: Double { (account?.idle ?? 0) + positions.reduce(0) { $0 + max(0, $1.value ?? 0) } }
     func market(_ symbol: String) -> PhoenixMarket? { markets.first { $0.symbol == symbol } }
     func cover(for position: PhoenixPosition) -> SolanaPerpCover? {
         covers[Self.coverKey(position.symbol, position.isLong)].flatMap { $0.end > .now ? $0 : nil }
@@ -194,6 +196,16 @@ final class PhoenixPerps {
         guard let owner = PredictionsAccount.shared.owner else { return }
         if covers.isEmpty { loadCovers(owner) }
         if let fresh = try? await PhoenixAPI.account(owner: owner), owner == PredictionsAccount.shared.owner { account = fresh }
+    }
+
+    /// Only the account, for the balance on Home: no market list.
+    func keepAccountFresh(wallet: String?, every seconds: Double = 30) async {
+        PredictionsAccount.shared.bind(wallet: wallet)
+        while !Task.isCancelled {
+            if let owner = PredictionsAccount.shared.owner, let fresh = try? await PhoenixAPI.account(owner: owner),
+               owner == PredictionsAccount.shared.owner { account = fresh }
+            try? await Task.sleep(for: .seconds(seconds))
+        }
     }
 
     func keepFresh(wallet: String?, every seconds: Double = 8) async {
@@ -243,7 +255,7 @@ final class PhoenixPerps {
                     let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                     try await PhoenixAPI.send(signed, owner: owner, step: "register", onboarder: step.onboarder)
                 case "deposit":
-                    await progress("Moving dollars to Phoenix…")
+                    await progress("Moving money to Phoenix…")
                     let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                     try await PhoenixAPI.send(signed, owner: owner, step: "deposit", onboarder: nil)
                 default:
@@ -284,7 +296,7 @@ final class PhoenixPerps {
             for _ in 0..<4 {
                 let step = try await PhoenixAPI.close(owner: owner, symbol: position.symbol)
                 guard let transaction = step.transaction else { break }
-                await progress(step.step == "close" ? "Closing…" : "Moving dollars back…")
+                await progress(step.step == "close" ? "Closing…" : "Moving money back…")
                 let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                 try await PhoenixAPI.send(signed, owner: owner, step: step.step, onboarder: nil)
                 if step.step == "close" { back = step.receive }

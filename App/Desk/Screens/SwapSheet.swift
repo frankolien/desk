@@ -8,8 +8,8 @@ import SwiftUI
 enum SwapDirection: Hashable {
     case toAUSD, toMON
 
-    var pays: String { self == .toAUSD ? "MON" : "AUSD" }
-    var receives: String { self == .toAUSD ? "AUSD" : "MON" }
+    var pays: String { self == .toAUSD ? "MON" : "dollars" }
+    var receives: String { self == .toAUSD ? "dollars" : "MON" }
     var title: String { "Swap \(pays) for \(receives)" }
 }
 
@@ -58,7 +58,7 @@ struct SwapSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 switch flow.phase {
-                case .done(let receipt): done(hash: receipt.hash, received: receipt.received.display(), unit: "AUSD")
+                case .done(let receipt): done(hash: receipt.hash, received: receipt.received.display(), unit: "dollars")
                 case .doneMON(let receipt): done(hash: receipt.hash, received: receipt.received.display(fractionDigits: 3), unit: "MON")
                 case .checking, .signing, .approving, .sending: progress
                 default: entry
@@ -117,8 +117,8 @@ struct SwapSheet: View {
     private var entry: some View {
         VStack(alignment: .leading, spacing: 0) {
             Picker("Direction", selection: $direction) {
-                Text("MON → AUSD").tag(SwapDirection.toAUSD)
-                Text("AUSD → MON").tag(SwapDirection.toMON)
+                Text("MON → dollars").tag(SwapDirection.toAUSD)
+                Text("Dollars → MON").tag(SwapDirection.toMON)
             }
             .pickerStyle(.segmented)
             .padding(.top, 14)
@@ -183,8 +183,8 @@ struct SwapSheet: View {
         case .toMON:
             if lacksGas { return "Needs about \(Self.feeFloor.display(fractionDigits: 2)) MON in the wallet for the two fees" }
             return tooMuch
-                ? "More than the \(availableAUSD.display()) AUSD in your wallet"
-                : "\(availableAUSD.display()) AUSD in your wallet · fees are paid in MON"
+                ? "More than the $\(availableAUSD.display()) in your wallet"
+                : "$\(availableAUSD.display()) in your wallet · fees are paid in MON"
         }
     }
 
@@ -201,7 +201,7 @@ struct SwapSheet: View {
             } else {
                 Label(direction == .toAUSD
                       ? "Checked on Monad before Face ID signs it. Nothing is approved; only the MON you send can move."
-                      : "Checked on Monad before Face ID signs it. Only the AUSD you approve for this swap can move.",
+                      : "Checked on Monad before Face ID signs it. Only the dollars you approve for this swap can move.",
                       systemImage: "checkmark.shield.fill")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color)
@@ -257,7 +257,7 @@ struct SwapSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 step("Checking the route on Monad", state: stepState(0))
                 step("Confirm with Face ID", state: stepState(1))
-                if direction == .toMON { step("Approving AUSD for the swap", state: stepState(2)) }
+                if direction == .toMON { step("Approving the swap", state: stepState(2)) }
                 step("Swapping", state: stepState(direction == .toMON ? 3 : 2))
             }
             .padding(18)
@@ -519,7 +519,7 @@ final class SwapModel {
         } catch let failure as PasskeyFailure {
             phase = .failed(failure.sentence)
         } catch AppModel.SwapFailure.underdelivers(let gain) {
-            phase = .failed("Run against Monad right now, this route would leave \(gain.display()) AUSD, less than quoted. Nothing was signed. Try again.")
+            phase = .failed("Run against Monad right now, this route would leave $\(gain.display()), less than quoted. Nothing was signed. Try again.")
         } catch AppModel.SwapFailure.routeReverts {
             phase = .failed("This route fails on Monad right now, so nothing was signed. Try again in a moment.")
         } catch TransactionSender.Failure.reverted {

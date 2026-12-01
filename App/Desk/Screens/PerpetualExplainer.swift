@@ -17,7 +17,7 @@ struct PerpetualExplainer: View {
         Point(symbol: "arrow.up.arrow.down", title: "Bet either way",
               body: "A long gains when the price rises, a short when it falls."),
         Point(symbol: "dial.medium", title: "Leverage cuts both ways",
-              body: "100 AUSD at 10× moves like 1,000 AUSD, up and down."),
+              body: "$100 at 10× moves like $1,000, up and down."),
         Point(symbol: "exclamationmark.triangle.fill", title: "Liquidation ends it",
               body: "Move far enough against you and Perpl closes it. No call first."),
         Point(symbol: "clock.arrow.2.circlepath", title: "Funding is the rent",

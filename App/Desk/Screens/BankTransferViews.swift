@@ -60,7 +60,7 @@ private struct BankPayStep: View {
         }
 
         VStack(spacing: 4) {
-            Text("You get about \(transfer.usdc.formatted(.number.precision(.fractionLength(2)))) AUSD")
+            Text("You get about $\(transfer.usdc.formatted(.number.precision(.fractionLength(2))))")
                 .font(.subheadline.weight(.semibold).monospacedDigit())
             Text(transfer.firstTime == true
                  ? "Send it once, as the exact amount. A small one-time setup cost comes out of your first transfer."
@@ -159,7 +159,7 @@ private struct BankTracker: View {
         VStack(spacing: 4) {
             Text(Naira.text(transfer.naira))
                 .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
-            Text("about \(transfer.usdc.formatted(.number.precision(.fractionLength(2)))) AUSD, arriving")
+            Text("about $\(transfer.usdc.formatted(.number.precision(.fractionLength(2)))), arriving")
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
@@ -239,7 +239,7 @@ private struct BankArrived: View {
             .symbolEffect(.bounce, value: appeared)
             .padding(.top, 12)
         VStack(spacing: 4) {
-            Text("\(transfer.arrived?.exact == true ? "" : "About ")\(amount.formatted(.number.precision(.fractionLength(2)))) AUSD added")
+            Text("\(transfer.arrived?.exact == true ? "" : "About ")$\(amount.formatted(.number.precision(.fractionLength(2)))) added")
                 .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
                 .contentTransition(.numericText())
             Text("From your \(Naira.text(transfer.naira)) bank transfer. It's in your balance.")

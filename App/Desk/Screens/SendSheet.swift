@@ -17,7 +17,11 @@ struct SendSheet: View {
     var title: String? = nil
     let onClose: () -> Void
 
-    @State private var source: AppModel.WithdrawalSource = .wallet
+    /// Where it comes from: the balance on Solana (where deposits land), the wallet on Monad,
+    /// or trading money on Perpl.
+    enum From: Hashable { case balance, wallet, trading }
+    @State private var from: From = .balance
+    private var source: AppModel.WithdrawalSource { from == .trading ? .trading : .wallet }
     @State private var amount = ""
     @State private var typed = ""
     @FocusState private var typing: Bool
@@ -60,7 +64,7 @@ struct SendSheet: View {
     private var destinationChainName: String { AnyChainSend.chains.first { $0.id == destinationChainID }?.name ?? "Monad" }
     /// Wallet money goes out through DeskSend with Desk paying the gas; trading money still
     /// comes out of Perpl first, which needs MON, and then takes the old road.
-    private var usesGasless: Bool { source == .wallet && hasRecipient && !toMyself }
+    private var usesGasless: Bool { from == .wallet && hasRecipient && !toMyself }
     private var preparedIsCurrent: Bool {
         guard let prepared, let requested else { return false }
         return prepared.amountRaw == String(requested.raw) && prepared.recipient.lowercased() == (solanaRecipient ?? address).lowercased()
@@ -69,10 +73,17 @@ struct SendSheet: View {
     private var foundName: String? { found.flatMap { $0.query == typedText ? ($0.identity?.handle ?? $0.identity?.name ?? typedText) : nil } }
     private var walletBalance: Money { model.walletAUSD.value ?? .zero }
     private var tradingBalance: Money { model.collateral.value ?? .zero }
-    private var available: Money { source == .wallet ? walletBalance : tradingBalance }
+    private var balance: Money { Money(raw: Int64((PredictionsAccount.shared.dollars * 1_000_000).rounded(.down))) ?? .zero }
+    private var available: Money {
+        switch from {
+        case .balance: balance
+        case .wallet: walletBalance
+        case .trading: tradingBalance
+        }
+    }
     private var requested: Money? { Money(text: amount).flatMap { $0.raw > 0 ? $0 : nil } }
     private var tooMuch: Bool { requested.map { $0 > available } ?? false }
-    private var lacksGas: Bool { !usesGasless && (model.walletMON.value?.raw ?? .max) < 10_000_000_000_000_000 * (source == .trading ? 2 : 1) }
+    private var lacksGas: Bool { from != .balance && !usesGasless && (model.walletMON.value?.raw ?? .max) < 10_000_000_000_000_000 * (from == .trading ? 2 : 1) }
     private var shortAddress: String { "\(address.prefix(6))…\(address.suffix(4))" }
     private var recipientTitle: String { toMyself ? "My wallet" : (name ?? shortAddress) }
 
@@ -89,12 +100,13 @@ struct SendSheet: View {
             }
         }
         if solanaRecipient != nil {
-            return source == .trading ? "Move trading money to your wallet first, then send it to Solana." : nil
+            return from == .trading ? "Move trading money to your wallet first, then send it to Solana." : nil
         }
-        guard let to else { return "That isn't a Monad or Solana address. Check every character." }
+        guard let to else { return "That isn't an address Desk can send to. Check every character." }
         if to.isZero { return "That address burns anything sent to it." }
-        if toMyself && source == .wallet { return "That's this wallet. Pick Trading balance to move money into it." }
-        if source == .trading && chainID != AnyChainSend.monad { return "Move trading money to your wallet first, then send it to \(destinationChainName)." }
+        if toMyself && from == .wallet { return "That's this wallet. Pick Trading to move money into it." }
+        if from == .trading && chainID != AnyChainSend.monad { return "Move trading money to your wallet first, then send it to \(destinationChainName)." }
+        if from == .balance, let requested, requested.raw < 1_000_000 { return "Send at least $1." }
         return nil
     }
 
@@ -125,9 +137,16 @@ struct SendSheet: View {
             preparing = false
         }
         .sheet(item: $page) { InAppSafari(url: $0.url).ignoresSafeArea() }
+        .task {
+            PredictionsAccount.shared.bind(wallet: model.address?.checksummed)
+            await PredictionsAccount.shared.refresh()
+            if from != .balance, balance >= walletBalance, !balance.isZero { from = .balance }
+        }
         .onAppear {
             model.clearWithdrawal()
-            if walletBalance.isZero && !tradingBalance.isZero { source = .trading }
+            if balance >= walletBalance && !balance.isZero { from = .balance }
+            else if !walletBalance.isZero { from = .wallet }
+            else if !tradingBalance.isZero { from = .trading }
         }
         .task(id: typedText) {
             guard typedIsName else { lookup = .idle; return }
@@ -188,6 +207,12 @@ struct SendSheet: View {
                 .padding(.horizontal, 24)
 
             if usesGasless, requested != nil, !tooMuch, addressProblem == nil { arrival.padding(.top, 8) }
+            if from == .balance, hasRecipient, requested != nil, !tooMuch, addressProblem == nil {
+                Text(destinationChainID == AnyChainSend.solana ? "Arrives as USDC on Solana · seconds" : "Arrives as USDC on \(destinationChainName) · a few cents' fee")
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(DeskColor.nightMuted.color)
+                    .padding(.top, 8)
+            }
 
             sourcePill.padding(.top, 14)
 
@@ -357,9 +382,9 @@ struct SendSheet: View {
                 Label("A Solana address · arrives as USDC", systemImage: "arrow.turn.down.right")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color)
-            } else if to != nil, !toMyself, source == .wallet {
+            } else if to != nil, !toMyself || from == .balance, from != .trading {
                 chainPicker
-            } else if !toMyself, source == .trading, let mine = model.address {
+            } else if !toMyself, from == .trading, let mine = model.address {
                 Button {
                     typed = mine.checksummed
                     typing = false
@@ -395,9 +420,14 @@ struct SendSheet: View {
     /// Which balance it comes from; trading money comes out of Perpl first.
     private var sourcePill: some View {
         Menu {
-            Picker("Send from", selection: $source) {
-                Label("Wallet · \(walletBalance.display()) AUSD", systemImage: "wallet.bifold").tag(AppModel.WithdrawalSource.wallet)
-                Label("Trading · \(tradingBalance.display()) AUSD", systemImage: "chart.line.uptrend.xyaxis").tag(AppModel.WithdrawalSource.trading)
+            Picker("Send from", selection: $from) {
+                Label("Balance · $\(balance.display())", systemImage: "dollarsign.circle").tag(From.balance)
+                if !walletBalance.isZero || from == .wallet {
+                    Label("Wallet · $\(walletBalance.display())", systemImage: "wallet.bifold").tag(From.wallet)
+                }
+                if !tradingBalance.isZero || from == .trading {
+                    Label("Trading · $\(tradingBalance.display())", systemImage: "chart.line.uptrend.xyaxis").tag(From.trading)
+                }
             }
         } label: {
             HStack(spacing: 10) {
@@ -406,7 +436,7 @@ struct SendSheet: View {
                     .foregroundStyle(DeskColor.nightText.color)
                     .frame(width: 28, height: 28)
                     .background(Color.white.opacity(0.08), in: Circle())
-                Text(source == .wallet ? "Wallet balance" : "Trading balance")
+                Text(from == .balance ? "Your balance" : from == .wallet ? "Wallet" : "Trading")
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Image(systemName: "chevron.right")
@@ -418,7 +448,7 @@ struct SendSheet: View {
             .frame(height: 42)
             .background(Color.white.opacity(0.06), in: Capsule())
         }
-        .onChange(of: source) { _, _ in UISelectionFeedbackGenerator().selectionChanged() }
+        .onChange(of: from) { _, _ in UISelectionFeedbackGenerator().selectionChanged() }
     }
 
     private var footer: some View {
@@ -458,6 +488,7 @@ struct SendSheet: View {
 
     private var canSend: Bool {
         guard requested != nil, !tooMuch, !lacksGas, hasRecipient, addressProblem == nil, !model.withdrawal.isBusy, !delivery.isBusy else { return false }
+        if from == .balance { return true }
         return usesGasless ? preparedIsCurrent && prepareProblem == nil : to != nil
     }
 
@@ -491,6 +522,7 @@ struct SendSheet: View {
     private func send() {
         guard let requested else { return }
         typing = false
+        if from == .balance { Task { await sendFromBalance(requested) }; return }
         if usesGasless { Task { await sendAnywhere(requested) }; return }
         guard let to else { return }
         Task { await model.withdraw(requested, from: source, to: to) }
@@ -526,6 +558,42 @@ struct SendSheet: View {
         }
     }
 
+    /// Balance money, anywhere: a USDC transfer on Solana, or Relay to another chain, each step
+    /// checked before it's signed, all in one Face ID.
+    private func sendFromBalance(_ requested: Money) async {
+        let recipient = solanaRecipient ?? address.lowercased()
+        let usd = Double(requested.raw) / 1_000_000
+        delivery = .signing
+        do {
+            let outcome = try await BalanceSend.send(usd: usd, to: recipient, chainID: destinationChainID, model: model) { _ in
+                delivery = .submitting
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            switch outcome {
+            case .transferred(let signature):
+                delivery = .sent(id: signature, hash: nil, requestID: nil, filled: true)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case .relayed(let signature, let request, _):
+                delivery = .sent(id: signature, hash: nil, requestID: request, filled: false)
+                for _ in 0..<80 {
+                    try? await Task.sleep(for: .milliseconds(1_500))
+                    if (try? await BalanceSend.landed(request)) == true {
+                        delivery = .sent(id: signature, hash: nil, requestID: request, filled: true)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        break
+                    }
+                }
+            }
+            await PredictionsAccount.shared.refresh()
+        } catch PasskeyFailure.cancelledByUser {
+            delivery = .idle
+        } catch let failure as BetsAPI.Failure {
+            delivery = .failed(failure.sentence)
+        } catch {
+            delivery = .failed("The send couldn't be placed. Your balance hasn't moved.")
+        }
+    }
+
     private func follow(_ id: String, crossChain: Bool) async {
         var refreshed = false
         for _ in 0..<80 {
@@ -544,17 +612,17 @@ struct SendSheet: View {
             default: break
             }
         }
-        if case .queued = delivery { delivery = .failed("Desk hasn't sent it yet. Your AUSD hasn't moved; try again in a minute.") }
+        if case .queued = delivery { delivery = .failed("Desk hasn't sent it yet. Your money hasn't moved; try again in a minute.") }
     }
 
     private static func failureSentence(_ reason: String?) -> String {
         switch reason {
-        case "not-enough-ausd": return "There wasn't enough AUSD in the wallet when Desk went to send it."
+        case "not-enough-ausd": return "There wasn't enough in the wallet when Desk went to send it."
         case "expired", "already-used": return "The send timed out before Desk could place it. Nothing moved; try again."
-        case "refunded": return "Relay couldn't deliver it, so the AUSD came back to your wallet."
-        case "permit-rejected": return "AUSD didn't accept the signature. Update Desk and try again; nothing moved."
+        case "refunded": return "Relay couldn't deliver it, so the money came back to your wallet."
+        case "permit-rejected": return "The wallet didn't accept the signature. Update Desk and try again; nothing moved."
         case "route-failed": return "Relay couldn't take the route. Nothing moved; try again in a moment."
-        default: return "The send couldn't be placed. Your AUSD hasn't moved."
+        default: return "The send couldn't be placed. Your money hasn't moved."
         }
     }
 

@@ -202,7 +202,7 @@ struct CopyTradeSheet: View {
                     .keyboardType(.decimalPad)
                     .focused($typing)
                     .frame(maxWidth: .infinity)
-                Text("AUSD")
+                Text("USD")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color)
             }
@@ -302,7 +302,7 @@ struct CopyTradeSheet: View {
             figure("Mark", market.mark.value.map { "$" + $0.display(fractionDigits: listed?.config.priceDecimals ?? 2) } ?? "—")
             figure("Size", quote.map { "\($0.size.display(fractionDigits: $0.size.decimals)) \(intent.market)" } ?? "—")
             figure("Liq. away", quote.map { Percent.micros($0.liquidationDistanceMicros, signed: false) } ?? "—")
-            figure("Est. fee", quote.map { "\($0.fee.display()) AUSD" } ?? "—")
+            figure("Est. fee", quote.map { "$\($0.fee.display())" } ?? "—")
         }
         .redacted(reason: quote == nil && !amount.isEmpty ? .placeholder : [])
     }
@@ -319,11 +319,11 @@ struct CopyTradeSheet: View {
             return "Waiting for a live price."
         }
         if let shortfall, let quote {
-            return "This costs \(quote.total.display()) AUSD with its fee, \(shortfall.display()) more than your free collateral."
+            return "This costs $\(quote.total.display()) with its fee, \(shortfall.display()) more than your free collateral."
         }
         if submitted, let text = session.statusText, session.isBusy || session.hasFailed { return text }
         if session.isBusy { return "Another order is still in flight." }
-        if let free, amount.isEmpty { return "\(free.display()) AUSD free to trade." }
+        if let free, amount.isEmpty { return "$\(free.display()) free to trade." }
         return nil
     }
 

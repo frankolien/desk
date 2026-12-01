@@ -52,5 +52,6 @@ struct PositionContext: Identifiable {
         let dollars = { (value: Double) in Money(raw: Int64((value * 1_000_000).rounded())) ?? .zero }
         return (model.collateral.value ?? .zero) + (model.walletAUSD.value ?? .zero) + openValue(model: model, market: market)
             + dollars(tokensUSD) + dollars(PredictionsAccount.shared.total) + dollars(SolanaPerpsAccount.shared.value) + dollars(SolanaTokensAccount.shared.value)
+            + dollars(PhoenixPerps.shared.worth)
     }
 }

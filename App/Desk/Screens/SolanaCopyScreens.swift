@@ -119,18 +119,18 @@ struct SolanaCopyTurnOnSheet: View {
                 } header: { Text("Copy") }
 
                 Section {
-                    Stepper("Margin per perp: \(margin) AUSD", value: $margin, in: 10...50, step: 5)
+                    Stepper("Margin per perp: $\(margin)", value: $margin, in: 10...50, step: 5)
                     Stepper("Leverage at most: \(leverage)x", value: $leverage, in: 2...20)
-                    Stepper("Per token buy: \(perBuy) AUSD", value: $perBuy, in: 1...25)
-                    Stepper("Spent per day: \(perDay) AUSD", value: $perDay, in: 10...100, step: 10)
-                    Stepper("Stop after losing: \(dailyLoss) AUSD a day", value: $dailyLoss, in: 10...100, step: 5)
+                    Stepper("Per token buy: $\(perBuy)", value: $perBuy, in: 1...25)
+                    Stepper("Spent per day: $\(perDay)", value: $perDay, in: 10...100, step: 10)
+                    Stepper("Stop after losing: $\(dailyLoss) a day", value: $dailyLoss, in: 10...100, step: 5)
                 } header: { Text("Limits") } footer: {
                     Text("Desk's server can never go past these. Lowering one later needs no Face ID; raising one does.")
                 }
 
                 Section {
                     Label("It starts as a shadow run: Desk watches this trader and logs what it would copy, with no money in your copy wallet. Nothing is traded.", systemImage: "eye")
-                    Label("When you go live later, you move a budget of up to 100 AUSD into the copy wallet. Desk's server holds its key so it can trade while your phone is off, and it can only ever pay back to you.", systemImage: "lock.shield")
+                    Label("When you go live later, you move a budget of up to $100 into the copy wallet. Desk's server holds its key so it can trade while your phone is off, and it can only ever pay back to you.", systemImage: "lock.shield")
                 } header: { Text("How it works") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -206,7 +206,7 @@ struct SolanaCopyWalletSheet: View {
                             Text(snapshot.copier.rules.mode == "live" ? "Live" : "Shadow run")
                                 .font(.system(size: 24, weight: .bold, design: .rounded))
                             if let balance = snapshot.balance, snapshot.copier.budget > 0 || balance.usdc > 0 {
-                                Text(String(format: "%.2f AUSD in the copy wallet", balance.usdc))
+                                Text(String(format: "$%.2f in the copy wallet", balance.usdc))
                                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                             }
                             Text(snapshot.copier.rules.mode == "live"
@@ -250,11 +250,11 @@ struct SolanaCopyWalletSheet: View {
 
                     if snapshot.copier.rules.mode != "live", model != nil {
                         Section {
-                            Stepper("Budget: \(budget) AUSD", value: $budget, in: 10...max(10, 100 - Int(snapshot.copier.budget)), step: 5)
+                            Stepper("Budget: $\(budget)", value: $budget, in: 10...max(10, 100 - Int(snapshot.copier.budget)), step: 5)
                             if let progress {
                                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress) }
                             } else {
-                                Button(snapshot.copier.budget > 0 ? "Go live" : "Go live with \(budget) AUSD") { goLive(adding: snapshot.copier.budget > 0 ? 0 : budget) }
+                                Button(snapshot.copier.budget > 0 ? "Go live" : "Go live with $\(budget)") { goLive(adding: snapshot.copier.budget > 0 ? 0 : budget) }
                                     .fontWeight(.semibold)
                             }
                         } header: { Text("Copy for real") } footer: {
@@ -266,7 +266,7 @@ struct SolanaCopyWalletSheet: View {
                         Section(snapshot.copier.rules.mode == "live" ? "Open copies" : "Copies on paper") {
                             ForEach(snapshot.open) { copy in
                                 LabeledContent("\(copy.side == "long" ? "Long" : "Short") \(copy.market)") {
-                                    Text(String(format: "%.0f AUSD at %.0fx", copy.collateral, copy.collateral > 0 ? copy.size / copy.collateral : 0))
+                                    Text(String(format: "$%.0f at %.0fx", copy.collateral, copy.collateral > 0 ? copy.size / copy.collateral : 0))
                                 }
                             }
                         }
@@ -350,7 +350,7 @@ struct SolanaCopyWalletSheet: View {
         case "copied": return "Copied"
         case "failed": return "Didn't go through" + (row.reason.map { ": \($0)" } ?? "")
         case "skipped": return row.reason ?? "Skipped"
-        case "done": return row.usd.map { String(format: "Paid back %.2f AUSD", $0) } ?? "Done"
+        case "done": return row.usd.map { String(format: "Paid back $%.2f", $0) } ?? "Done"
         case "nothing to do": return "Nothing left to close"
         default: return "Would copy"
         }
@@ -360,11 +360,11 @@ struct SolanaCopyWalletSheet: View {
         let what = row.what ?? ""
         let token = what.count > 20 ? TraderSnapshot.short(what) : what
         switch row.kind {
-        case "open": return "Open \(what)" + (row.margin.map { String(format: " · %.0f AUSD", $0) } ?? "") + (row.leverage.map { String(format: " at %.0fx", $0) } ?? "")
-        case "add": return "Add to \(what)" + (row.margin.map { String(format: " · %.0f AUSD", $0) } ?? "")
+        case "open": return "Open \(what)" + (row.margin.map { String(format: " · $%.0f", $0) } ?? "") + (row.leverage.map { String(format: " at %.0fx", $0) } ?? "")
+        case "add": return "Add to \(what)" + (row.margin.map { String(format: " · $%.0f", $0) } ?? "")
         case "trim": return "Trim \(what)" + (row.fraction.map { String(format: " by %.0f%%", $0 * 100) } ?? "")
         case "close": return "Close \(what)"
-        case "buy": return "Buy \(token)" + (row.usd.map { String(format: " · %.0f AUSD", $0) } ?? "")
+        case "buy": return "Buy \(token)" + (row.usd.map { String(format: " · $%.0f", $0) } ?? "")
         case "sell": return "Sell \(token)" + (row.fraction.map { String(format: " · %.0f%%", $0 * 100) } ?? "")
         case "withdraw": return "Money back to you"
         case "off": return "Turned off"

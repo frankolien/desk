@@ -140,8 +140,8 @@ struct SolanaPerpTicketSheet: View {
         .animation(.snappy(duration: 0.18), value: amount)
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
-            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
-            Button("Add funds", systemImage: "plus") { showsFunds = true }
+            Text(String(format: "$%.2f", balance)).monospacedDigit()
+            Button("Add money", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
@@ -221,7 +221,7 @@ struct SolanaPerpTicketSheet: View {
             detail("Position", stake > 0 ? String(format: "$%.2f", size) : nil)
             detail("Entry", price.map { "≈ " + SolanaPerpFormat.price($0) })
             detail("Liquidation", stake > 0 ? liquidation.map { "≈ " + SolanaPerpFormat.price($0) } : nil, tint: DeskColor.fall.color)
-            detail("Est. fees", stake > 0 ? String(format: "%.2f AUSD", fees) : nil)
+            detail("Est. fees", stake > 0 ? String(format: "$%.2f", fees) : nil)
             Divider().overlay(Color.white.opacity(0.08))
             protectRow
         }
@@ -337,7 +337,7 @@ struct SolanaPerpTicketSheet: View {
             } else if stake < account.minimum {
                 primary("The smallest trade is $\(Int(account.minimum))", disabled: true) {}
             } else if !affordable {
-                primary("Add funds") { showsFunds = true }
+                primary("Add money") { showsFunds = true }
             } else {
                 HoldToConfirm(title: "Hold to \(long ? "long" : "short") \(symbol) \(Int(leverage))x · $\(amount)\(protecting ? " + cover" : "")",
                               tint: long ? DeskColor.rise : DeskColor.fall, duration: .milliseconds(600)) { open() }
@@ -578,7 +578,7 @@ struct SolanaPerpsShelf: View {
             do {
                 let received = try await account.close(position, model: app) { working = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                withAnimation(.snappy) { said = String(format: "%.2f AUSD back in your balance", received ?? position.value) }
+                withAnimation(.snappy) { said = String(format: "$%.2f back in your balance", received ?? position.value) }
                 Task { try? await Task.sleep(for: .seconds(4)); withAnimation(.easeOut) { said = nil } }
             } catch {
                 problem = PredictionsAccount.sentence(for: error)

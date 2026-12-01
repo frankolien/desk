@@ -1,17 +1,20 @@
 /// Deposit from any chain: each wallet gets one reusable Relay deposit address per address
-/// family, and whatever lands there arrives in the wallet as AUSD on Monad, with a little MON
-/// for fees. The EVM address takes the solver currencies of every EVM chain Relay supports
-/// (Relay watches all of them for an EVM deposit address); the Solana one takes SOL and USDC.
+/// family. The EVM address takes the solver currencies of every EVM chain Relay supports
+/// (Relay watches all of them for an EVM deposit address); the Solana one takes SOL and USDT.
 /// Nothing is signed: the person just sends.
+///
+/// Where it lands: given the account's own Solana address (`to`), as USDC there, which is where
+/// the balance lives and every Solana trade spends from. Without one (an app from before
+/// 1 Dec 2026), as AUSD on Monad with a little MON for fees, as it always did.
 ///
 /// Refunds (a fill that fails, or a deposit too small to cover its fees): on EVM chains to the
 /// wallet's own address on the chain it came from, which works for exchange withdrawals and
-/// which Desk can sell from gaslessly; on Solana to whoever sent it, since the wallet has no
-/// Solana address.
+/// which Desk can sell from gaslessly; on Solana to whoever sent it.
 
 export const MONAD = 143;
 export const SOLANA = 792703809;
 export const AUSD = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
+export const SOLANA_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const RELAY = "https://api.relay.link";
 const SOLANA_SENDER = "11111111111111111111111111111111";
 /// Each deposit also delivers $0.10 of MON, about 7 MON: far past the 0.05 Desk asks for.
@@ -28,39 +31,34 @@ export const FAMILIES = {
 
 const evm = (value) => /^0x[a-fA-F0-9]{40}$/.test(String(value ?? ""));
 const solana = (value) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(value ?? ""));
-const key = (family, wallet) => `deposit1:${family}:${wallet.toLowerCase()}`;
+const key = (family, wallet, to = null) => (to ? `deposit2:${family}:${wallet.toLowerCase()}:${to}` : `deposit1:${family}:${wallet.toLowerCase()}`);
 const headers = (apiKey) => ({ "content-type": "application/json", ...(apiKey ? { "x-api-key": apiKey } : {}) });
 
-export function quoteBody(family, wallet) {
+/// What an address is made from: to `to` as USDC on Solana when given, else to the wallet as
+/// AUSD on Monad.
+export function quoteBody(family, wallet, to = null) {
   const origin = FAMILIES[family];
-  return {
+  const common = {
     user: family === "evm" ? wallet : SOLANA_SENDER,
     originChainId: origin.chainId,
     originCurrency: origin.currency,
-    destinationChainId: MONAD,
-    destinationCurrency: AUSD,
     amount: origin.amount,
     tradeType: "EXACT_INPUT",
-    recipient: wallet,
     refundTo: origin.refundTo(wallet),
     useDepositAddress: true,
-    topupGas: true,
-    topupGasAmount: TOPUP_USD_RAW,
   };
+  if (to) {
+    // SOL sent on Solana is swapped to USDC on Solana; USDC on Solana is sent to `to` itself.
+    const currency = family === "solana" ? SOLANA_SENDER : origin.currency;
+    return { ...common, originCurrency: currency, destinationChainId: SOLANA, destinationCurrency: SOLANA_USDC, recipient: to };
+  }
+  return { ...common, destinationChainId: MONAD, destinationCurrency: AUSD, recipient: wallet, topupGas: true, topupGasAmount: TOPUP_USD_RAW };
 }
 
-/// The wallet's deposit address for a family, made once and then kept.
-export async function depositAddress({ store, fetchImpl = fetch, wallet, family, apiKey = process.env.RELAY_API_KEY }) {
-  if (!evm(wallet)) return { status: 400, body: { error: "A wallet address is required.", reason: "invalid" } };
-  if (!FAMILIES[family]) return { status: 400, body: { error: "Deposits come from EVM chains or Solana.", reason: "invalid" } };
-  if (!store) return { status: 503, body: { error: "Deposits are not configured.", reason: "unavailable" } };
-  const held = await store.get(key(family, wallet)).catch(() => null);
-  if (held) {
-    try { return { status: 200, body: JSON.parse(held) }; } catch {}
-  }
+async function makeAddress({ fetchImpl, family, wallet, to, apiKey }) {
   let quote;
   try {
-    const response = await fetchImpl(`${RELAY}/quote/v2`, { method: "POST", headers: headers(apiKey), body: JSON.stringify(quoteBody(family, wallet)) });
+    const response = await fetchImpl(`${RELAY}/quote/v2`, { method: "POST", headers: headers(apiKey), body: JSON.stringify(quoteBody(family, wallet, to)) });
     quote = await response.json();
     if (!response.ok) return { status: 502, body: { error: quote?.message || "Relay could not make a deposit address.", reason: "unavailable" } };
   } catch {
@@ -68,15 +66,38 @@ export async function depositAddress({ store, fetchImpl = fetch, wallet, family,
   }
   const address = quote?.steps?.[0]?.depositAddress;
   const valid = family === "evm" ? evm(address) : solana(address);
-  // The address must deliver to this wallet, on Monad, as AUSD: anything else is not kept.
+  // The address must deliver where it was asked to, as what it was asked for: anything else is not kept.
   const out = quote?.details?.currencyOut?.currency;
-  const recipient = String(quote?.details?.recipient ?? "").toLowerCase();
-  if (!valid || out?.chainId !== MONAD || String(out?.address).toLowerCase() !== AUSD || (recipient && recipient !== wallet.toLowerCase())) {
-    return { status: 502, body: { error: "Relay returned a deposit address Desk cannot use.", reason: "unavailable" } };
+  const recipient = String(quote?.details?.recipient ?? "");
+  const lands = to
+    ? out?.chainId === SOLANA && String(out?.address) === SOLANA_USDC && (!recipient || recipient === to)
+    : out?.chainId === MONAD && String(out?.address).toLowerCase() === AUSD && (!recipient || recipient.toLowerCase() === wallet.toLowerCase());
+  if (!valid || !lands) return { status: 502, body: { error: "Relay returned a deposit address Desk cannot use.", reason: "unavailable" } };
+  return { status: 200, body: { family, address, wallet: wallet.toLowerCase(), ...(to ? { to, lands: "solana" } : { lands: "monad" }), createdAt: Date.now() } };
+}
+
+/// The wallet's deposit address for a family, made once and then kept. With `to`, money lands
+/// there as USDC on Solana; if Relay won't make that address (a Solana-to-Solana swap needs the
+/// API key), it falls back to the Monad address, which still counts in the same balance.
+export async function depositAddress({ store, fetchImpl = fetch, wallet, family, to = null, apiKey = process.env.RELAY_API_KEY }) {
+  if (!evm(wallet)) return { status: 400, body: { error: "A wallet address is required.", reason: "invalid" } };
+  if (!FAMILIES[family]) return { status: 400, body: { error: "Deposits come from EVM chains or Solana.", reason: "invalid" } };
+  if (to != null && to !== "" && !solana(to)) return { status: 400, body: { error: "A Solana address is required.", reason: "invalid" } };
+  if (!store) return { status: 503, body: { error: "Deposits are not configured.", reason: "unavailable" } };
+  const target = to || null;
+  const kept = async (k) => { const held = await store.get(k).catch(() => null); try { return held ? JSON.parse(held) : null; } catch { return null; } };
+  const held = await kept(key(family, wallet, target));
+  if (held) return { status: 200, body: held };
+  let out = await makeAddress({ fetchImpl, family, wallet, to: target, apiKey });
+  if (out.status !== 200 && target) {
+    const old = await kept(key(family, wallet));
+    if (old) return { status: 200, body: old };
+    out = await makeAddress({ fetchImpl, family, wallet, to: null, apiKey });
+    if (out.status === 200) await store.set(key(family, wallet), JSON.stringify(out.body), { ex: KEEP_S }).catch(() => {});
+    return out;
   }
-  const body = { family, address, wallet: wallet.toLowerCase(), createdAt: Date.now() };
-  await store.set(key(family, wallet), JSON.stringify(body), { ex: KEEP_S }).catch(() => {});
-  return { status: 200, body };
+  if (out.status === 200) await store.set(key(family, wallet, target), JSON.stringify(out.body), { ex: KEEP_S }).catch(() => {});
+  return out;
 }
 
 const PHASES = { success: "arrived", refund: "refunded", refunded: "refunded", failure: "failed" };
@@ -98,22 +119,30 @@ export function summarizeDeposit(request) {
   };
 }
 
-/// Recent deposits to a wallet's address, newest first, pending ones included.
-export async function depositActivity({ store, fetchImpl = fetch, wallet, family, apiKey = process.env.RELAY_API_KEY }) {
+/// Recent deposits to a wallet's addresses (the Solana-landing one and the older Monad one),
+/// newest first, pending ones included.
+export async function depositActivity({ store, fetchImpl = fetch, wallet, family, to = null, apiKey = process.env.RELAY_API_KEY }) {
   if (!evm(wallet) || !FAMILIES[family]) return { status: 400, body: { error: "A wallet address is required.", reason: "invalid" } };
   if (!store || !apiKey) return { status: 503, body: { error: "Deposits are not configured.", reason: "unavailable" } };
-  const held = await store.get(key(family, wallet)).catch(() => null);
-  let address;
-  try { address = held ? JSON.parse(held).address : null; } catch {}
-  if (!address) return { status: 200, body: { deposits: [] } };
+  const keys = [key(family, wallet), ...(to && solana(to) ? [key(family, wallet, to)] : [])];
+  const addresses = [];
+  for (const k of keys) {
+    const held = await store.get(k).catch(() => null);
+    try { const address = held ? JSON.parse(held).address : null; if (address && !addresses.includes(address)) addresses.push(address); } catch {}
+  }
+  if (!addresses.length) return { status: 200, body: { deposits: [] } };
   try {
-    const query = new URLSearchParams({ depositAddress: address, includePendingRequests: "true", sortBy: "createdAt", sortDirection: "desc", limit: "10" });
-    const response = await fetchImpl(`${RELAY}/requests/v3?${query}`, { headers: headers(apiKey) });
-    if (!response.ok) return { status: 502, body: { error: "Relay status is unavailable.", reason: "unavailable" } };
-    const body = await response.json();
-    // A regenerated fill leaves the old request behind; only the one that owns it is shown.
-    const requests = (Array.isArray(body?.requests) ? body.requests : []).filter((r) => !r?.supersededByRequestId);
-    return { status: 200, body: { deposits: requests.map(summarizeDeposit) } };
+    const all = [];
+    for (const address of addresses) {
+      const query = new URLSearchParams({ depositAddress: address, includePendingRequests: "true", sortBy: "createdAt", sortDirection: "desc", limit: "10" });
+      const response = await fetchImpl(`${RELAY}/requests/v3?${query}`, { headers: headers(apiKey) });
+      if (!response.ok) return { status: 502, body: { error: "Relay status is unavailable.", reason: "unavailable" } };
+      const body = await response.json();
+      // A regenerated fill leaves the old request behind; only the one that owns it is shown.
+      all.push(...(Array.isArray(body?.requests) ? body.requests : []).filter((r) => !r?.supersededByRequestId));
+    }
+    const deposits = all.map(summarizeDeposit).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, 10);
+    return { status: 200, body: { deposits } };
   } catch {
     return { status: 502, body: { error: "Relay status is unavailable.", reason: "unavailable" } };
   }

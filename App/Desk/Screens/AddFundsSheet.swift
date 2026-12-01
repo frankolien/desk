@@ -47,17 +47,17 @@ struct AddFundsSheet: View {
                         }
                     } else {
                         NavigationLink(value: DepositNetwork.monad) {
-                            way("Receive test AUSD", detail: "Send test AUSD to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
+                            way("Receive test dollars", detail: "Send test dollars to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
                         }
                     }
                     if model.network.hasFaucet {
                         Button { Task { await model.fundWallet() } } label: {
-                            way(model.isWorking ? "Sending test funds…" : "Get test AUSD", detail: "Free test funds from the faucet", icon: DepositIcon(symbol: "sparkles", color: .orange, bounce: appeared))
+                            way(model.isWorking ? "Sending test funds…" : "Get test dollars", detail: "Free test funds from the faucet", icon: DepositIcon(symbol: "sparkles", color: .orange, bounce: appeared))
                         }
                         .disabled(model.isWorking)
                     }
                 } header: {
-                    Text("Add funds with")
+                    Text("Add money with")
                 }
                 if mainnet, !bank.moving.isEmpty {
                     Section {
@@ -90,13 +90,13 @@ struct AddFundsSheet: View {
                 }
             }
             .fitsSheet("root", into: $heights)
-            .navigationTitle("Add funds")
+            .navigationTitle("Add money")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text("Add funds").font(.headline)
-                        Text("\(wallet.display()) AUSD").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("Add money").font(.headline)
+                        Text("$\(wallet.display())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
@@ -194,7 +194,7 @@ struct AddFundsSheet: View {
                 Label(sentence, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
             }
             if case .sent = model.deposit {
-                Label("AUSD is now available to trade.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Your money is now available to trade.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
             if let sentence = model.fundingStatus ?? model.openingStep.map(FundScreen.stepSentence) {
                 Label(sentence, systemImage: "hourglass").foregroundStyle(.secondary)
@@ -207,14 +207,14 @@ struct AddFundsSheet: View {
         if model.hasTradingAccount, wallet.isZero {
             EmptyView()
         } else if model.hasTradingAccount {
-            action(model.deposit.isBusy ? "Moving AUSD…" : "Move \(wallet.display()) AUSD to trading",
+            action(model.deposit.isBusy ? "Moving dollars…" : "Move $\(wallet.display()) to trading",
                    enabled: wallet != .zero && !model.deposit.isBusy, busy: model.deposit.isBusy) {
                 Task { await model.depositAUSD(wallet) }
             }
         } else if let short = model.ausdShortfall {
             VStack(spacing: 6) {
                 action("Open desk", enabled: false, busy: false) {}
-                Text("Perpl opens a desk from \(model.minimumToOpenDesk.display(fractionDigits: 0)) AUSD. \(short.display()) more to go.")
+                Text("Perpl opens a desk from $\(model.minimumToOpenDesk.display(fractionDigits: 0)). \(short.display()) more to go.")
                     .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -228,7 +228,7 @@ struct AddFundsSheet: View {
         } else {
             action(model.hasDesk.value == true
                    ? (model.isWorking ? "Reconnecting your desk…" : "Reconnect your desk")
-                   : (model.isWorking ? "Opening your desk…" : "Open desk with \(wallet.display()) AUSD"),
+                   : (model.isWorking ? "Opening your desk…" : "Open desk with $\(wallet.display())"),
                    enabled: !model.isWorking, busy: model.isWorking) {
                 Task { await model.openDesk() }
             }
@@ -296,10 +296,10 @@ enum DepositNetwork: String, Hashable, CaseIterable {
     /// What can be sent from here, by what the deposit route takes on each chain.
     var tokens: String {
         switch self {
-        case .solana: "USDC, USDT or SOL"
+        case .solana: "USDC or SOL"
         case .ethereum, .base, .arbitrum, .optimism: "USDC, USDT or ETH"
         case .polygon, .bnb: "USDC or USDT"
-        case .monad: "AUSD or USDC"
+        case .monad: "USDC"
         case .choose, .cash: ""
         }
     }
@@ -394,7 +394,7 @@ private struct DepositNetworkList: View {
                     }
                 }
             } footer: {
-                Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
+                Text("Pick the network the money is on now. Whatever you send turns into dollars in your balance.")
             }
         }
         .fitsSheet(DepositNetwork.choose.rawValue, into: $heights)
@@ -459,7 +459,7 @@ private struct DepositNetworkPicker: View {
                         .buttonStyle(.plain)
                     }
                 } footer: {
-                    Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
+                    Text("Pick the network the money is on now. Whatever you send turns into dollars in your balance.")
                 }
             }
             .navigationTitle("Select network")
@@ -538,10 +538,10 @@ private struct CashDepositView: View {
     }
 
     private var summary: String {
-        guard isBank else { return value > 0 ? "You get about \(String(format: "%.2f", value)) AUSD, before fees" : "Arrives as AUSD in your balance" }
+        guard isBank else { return value > 0 ? "You get about $\(String(format: "%.2f", value)), before fees" : "Arrives as dollars in your balance" }
         if let limit { return limit }
-        guard let rate = bank.rate, let get = bank.usdc(for: naira) else { return "Arrives as AUSD in your balance" }
-        return "You get about \(String(format: "%.2f", get)) AUSD · \(Naira.text(rate.rounded())) per dollar"
+        guard let rate = bank.rate, let get = bank.usdc(for: naira) else { return "Arrives as dollars in your balance" }
+        return "You get about $\(String(format: "%.2f", get)) · \(Naira.text(rate.rounded())) per dollar"
     }
 
     private func getBankDetails() {
@@ -734,23 +734,31 @@ private struct DepositAddressView: View {
 
     private var predictions: PredictionsAccount { .shared }
     private var isDirect: Bool { network == .solana && direct }
+    /// Where money sent on this network goes. On mainnet Monad goes through the EVM address too,
+    /// so it lands with everything else; on testnet it is the wallet itself.
+    private var family: DepositAPI.Family? {
+        network == .monad && model.network.holdsRealFunds ? .evm : network.family
+    }
+
+    /// Every Relay address delivers to the account's Solana address, so that comes first.
+    private var needsSolana: Bool { (isDirect || family != nil) && predictions.owner == nil }
 
     private var address: String? {
         if isDirect { return predictions.owner }
-        guard let family = network.family else { return model.address?.checksummed }
-        return addresses.byFamily[family]
+        guard let family else { return model.address?.checksummed }
+        return predictions.owner == nil ? nil : addresses.byFamily[family]
     }
 
     private var instructions: String {
         switch network {
-        case .monad:
-            return "Send AUSD or USDC on Monad. AUSD lands as it is; USDC shows up under Add funds to convert in one tap."
+        case .monad where !model.network.holdsRealFunds:
+            return "Send test dollars on Monad testnet to this address."
         case .solana where direct:
-            return "Send USDC on Solana from any wallet or exchange. It's in your balance in seconds, ready for bets and perps on Solana. Nothing to convert."
+            return "Send USDC on Solana from any wallet or exchange. It's in your balance in seconds."
         case .solana:
-            return "Send SOL or USDT on Solana, from a wallet you own. It turns into AUSD in your balance within a minute or two. Send $5 or more."
+            return "Send SOL on Solana, from a wallet you own. It's in your balance as dollars within a minute or two. Send $5 or more."
         default:
-            return "Send \(network.tokens) on \(network.name). It turns into AUSD in your balance within a minute or two. Send $5 or more; other tokens can't be returned."
+            return "Send \(network.tokens) on \(network.name). It's in your balance as dollars within a minute or two. Send $5 or more; other tokens can't be returned."
         }
     }
 
@@ -778,7 +786,7 @@ private struct DepositAddressView: View {
                 if network == .solana {
                     Picker("What you're sending", selection: $direct.animation(.snappy)) {
                         Text("USDC").tag(true)
-                        Text("SOL or USDT").tag(false)
+                        Text("SOL").tag(false)
                     }
                     .pickerStyle(.segmented)
                 }
@@ -805,10 +813,10 @@ private struct DepositAddressView: View {
                     .deskGlassAction(height: 52)
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
-                } else if isDirect {
+                } else if needsSolana {
                     // The Solana address comes from the passkey: one Face ID, nothing signed.
                     Button { reveal() } label: {
-                        if revealing { ProgressView() } else { Label("Show my Solana address", systemImage: "faceid") }
+                        if revealing { ProgressView() } else { Label("Show my deposit address", systemImage: "faceid") }
                     }
                     .deskSecondaryButton()
                     .controlSize(.large)
@@ -851,7 +859,7 @@ private struct DepositAddressView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .task(id: isDirect) { if isDirect { await watchDirect() } else { await follow() } }
+        .task(id: "\(isDirect)|\(predictions.owner ?? "")") { if isDirect { await watchDirect() } else { await follow() } }
     }
 
     private func reveal() {
@@ -888,24 +896,26 @@ private struct DepositAddressView: View {
 
     /// Makes (or fetches) the address, then watches what arrives there while it's on screen.
     private func follow() async {
-        guard let family = network.family, let wallet = model.address?.checksummed else {
+        guard let family, let wallet = model.address?.checksummed else {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-no-permission-asks") { return }
             #endif
             if network == .monad { await TradeAlerts.shared.askForDeposits() }
             return
         }
+        predictions.bind(wallet: wallet)
+        guard let owner = predictions.owner else { return }
         if addresses.byFamily[family] == nil {
-            do { addresses.byFamily[family] = try await DepositAPI.address(wallet: wallet, family: family) }
+            do { addresses.byFamily[family] = try await DepositAPI.address(wallet: wallet, family: family, to: owner) }
             catch { problem = (error as? DepositAPI.Failure)?.sentence ?? "Desk couldn't make a deposit address right now."; return }
         }
         var seen: Set<String>?
         while !Task.isCancelled {
-            if let latest = try? await DepositAPI.activity(wallet: wallet, family: family) {
+            if let latest = try? await DepositAPI.activity(wallet: wallet, family: family, to: owner) {
                 let mine = latest.filter { $0.sent.chainId == nil || $0.sent.chainId == network.chainID }
                 let arrived = Set(latest.filter { $0.phase == "arrived" }.map(\.id))
                 // Only a deposit that lands while this is open refreshes; past ones are already counted.
-                if let seen, !arrived.subtracting(seen).isEmpty { await model.refreshBalances() }
+                if let seen, !arrived.subtracting(seen).isEmpty { await model.refreshBalances(); await predictions.refresh() }
                 seen = arrived
                 withAnimation(.snappy) { deposits = mine }
             }
@@ -925,9 +935,9 @@ enum DepositAPI {
         var instructions: String {
             switch self {
             case .evm:
-                "Send USDC or USDT on Ethereum, Base, Arbitrum, Optimism, Polygon or BNB Chain, or ETH on Ethereum, Base, Arbitrum or Optimism. It arrives here as AUSD within a minute or two. Send $5 or more; other tokens can't be returned."
+                "Send USDC or USDT on Ethereum, Base, Arbitrum, Optimism, Polygon or BNB Chain, or ETH on Ethereum, Base, Arbitrum or Optimism. It's in your balance as dollars within a minute or two. Send $5 or more; other tokens can't be returned."
             case .solana:
-                "Send SOL, USDC or USDT on Solana. It arrives here as AUSD within a minute or two. Send $5 or more, from your own wallet: if a deposit can't be filled it goes back to the wallet that sent it."
+                "Send SOL or USDC on Solana. It's in your balance as dollars within a minute or two. Send $5 or more, from your own wallet: if a deposit can't be filled it goes back to the wallet that sent it."
             }
         }
     }
@@ -955,7 +965,7 @@ enum DepositAPI {
 
         var resultLine: String {
             switch phase {
-            case "arrived": "\(Self.short(arrived?.amount)) \(arrived?.symbol ?? "AUSD")"
+            case "arrived": arrived?.amount.flatMap(Double.init).map { "$" + $0.formatted(.number.precision(.fractionLength(2))) } ?? "Arrived"
             case "refunded": "Refunded"
             case "failed": "Failed"
             default: "Arriving…"
@@ -974,17 +984,19 @@ enum DepositAPI {
         return URL(string: "https://web-lovat-nine-49.vercel.app/api/relay-quote")!
     }
 
-    static func address(wallet: String, family: Family) async throws -> String {
-        try JSONDecoder().decode(Address.self, from: try await call(view: "deposit", wallet: wallet, family: family)).address
+    /// `to` is the account's Solana address: what arrives lands there as USDC.
+    static func address(wallet: String, family: Family, to: String) async throws -> String {
+        try JSONDecoder().decode(Address.self, from: try await call(view: "deposit", wallet: wallet, family: family, to: to)).address
     }
 
-    static func activity(wallet: String, family: Family) async throws -> [Deposit] {
-        try JSONDecoder().decode(Activity.self, from: try await call(view: "deposit-activity", wallet: wallet, family: family)).deposits
+    static func activity(wallet: String, family: Family, to: String) async throws -> [Deposit] {
+        try JSONDecoder().decode(Activity.self, from: try await call(view: "deposit-activity", wallet: wallet, family: family, to: to)).deposits
     }
 
-    private static func call(view: String, wallet: String, family: Family) async throws -> Data {
+    private static func call(view: String, wallet: String, family: Family, to: String) async throws -> Data {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        components.queryItems = [.init(name: "view", value: view), .init(name: "wallet", value: wallet), .init(name: "family", value: family.rawValue)]
+        components.queryItems = [.init(name: "view", value: view), .init(name: "wallet", value: wallet), .init(name: "family", value: family.rawValue),
+                                 .init(name: "to", value: to)]
         guard let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: components.url!, timeoutInterval: 20)),
               let status = (response as? HTTPURLResponse)?.statusCode else {
             throw Failure(sentence: "Desk couldn't be reached. Check the connection and try again.")

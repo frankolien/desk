@@ -54,7 +54,7 @@ public struct BalanceReader: Sendable {
                 to: collateralToken, data: try Calldata.balanceOf(address))
             return .ok(ABIMoney.decode(word))
         } catch {
-            return .failed(Self.sentence(for: error, reading: "your AUSD balance"))
+            return .failed(Self.sentence(for: error, reading: "your balance"))
         }
     }
 

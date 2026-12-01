@@ -39,7 +39,7 @@ struct CurrencySheet: View {
                         .buttonStyle(.plain)
                     }
                 } footer: {
-                    Text((currency.ratesUnavailable ? "Exchange rates couldn't be reached, so balances stay in US dollars until they can. " : "") + "Balances and profit are shown in this currency. Orders, deposits and withdrawals stay in AUSD, and market prices stay in dollars.")
+                    Text((currency.ratesUnavailable ? "Exchange rates couldn't be reached, so balances stay in US dollars until they can. " : "") + "Balances and profit are shown in this currency. Orders, deposits and withdrawals stay in dollars, and market prices stay in dollars.")
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search currencies")
@@ -66,6 +66,6 @@ struct CurrencySheet: View {
         formatter.numberStyle = .decimal
         formatter.maximumFractionDigits = rate >= 100 ? 2 : 4
         formatter.minimumFractionDigits = 2
-        return "1 AUSD ≈ \(option.symbol)\(formatter.string(from: NSNumber(value: rate)) ?? "\(rate)")"
+        return "$1 ≈ \(option.symbol)\(formatter.string(from: NSNumber(value: rate)) ?? "\(rate)")"
     }
 }

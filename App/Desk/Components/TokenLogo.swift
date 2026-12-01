@@ -34,7 +34,11 @@ struct TokenLogo: View {
     var body: some View {
         Group {
             if asset == .ausd {
-                Image("AUSD").resizable().scaledToFit()
+                // The one balance is shown as dollars, without the issuer's mark.
+                Image(systemName: "dollarsign.circle.fill")
+                    .resizable().scaledToFit()
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, DeskColor.rise.color)
             } else {
                 RemoteImage(url: url) {
                     Image(systemName: "bitcoinsign.circle.fill")

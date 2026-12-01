@@ -157,8 +157,8 @@ struct SolanaTokenTicket: View {
         .animation(.snappy(duration: 0.18), value: amount)
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
-            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
-            Button("Add funds", systemImage: "plus") { showsFunds = true }
+            Text(String(format: "$%.2f", balance)).monospacedDigit()
+            Button("Add money", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
@@ -217,7 +217,7 @@ struct SolanaTokenTicket: View {
             if buying {
                 detail("You get", stake > 0 ? price.map { "≈ \(SolanaTokenFormat.amount(stake / $0)) \(token.symbol)" } : nil)
             } else {
-                detail("You get", held?.value.map { String(format: "≈ %.2f AUSD", $0 * share) })
+                detail("You get", held?.value.map { String(format: "≈ $%.2f", $0 * share) })
             }
             detail("Market cap", token.marketCap.map { TraderFormat.compact($0) })
             detail("Liquidity", token.liquidity.map { TraderFormat.compact($0) })
@@ -263,7 +263,7 @@ struct SolanaTokenTicket: View {
                 } else if stake < Self.minimum {
                     primary("The smallest buy is $\(Int(Self.minimum))", disabled: true) {}
                 } else if !affordable {
-                    primary("Add funds") { showsFunds = true }
+                    primary("Add money") { showsFunds = true }
                 } else {
                     HoldToConfirm(title: "Hold to buy \(token.symbol) · $\(amount)", tint: DeskColor.rise, duration: .milliseconds(600)) { buy() }
                 }
@@ -322,7 +322,7 @@ struct SolanaTokenTicket: View {
             do {
                 let got = try await account.sell(held, fraction: fraction, model: app) { phase = .working($0) }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                withAnimation(.snappy) { phase = .done(got.map { String(format: "%.2f AUSD back in your balance.", $0) } ?? "The dollars are back in your balance.") }
+                withAnimation(.snappy) { phase = .done(got.map { String(format: "$%.2f back in your balance.", $0) } ?? "The dollars are back in your balance.") }
             } catch {
                 phase = PredictionsAccount.sentence(for: error).map(Phase.failed) ?? .idle
             }
