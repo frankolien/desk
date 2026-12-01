@@ -54,7 +54,8 @@ struct TradingShell: View {
                     onOrderFilled: orderFilled,
                     onOpenTraders: { tab = .signals },
                     onOpenTopTraders: { opensTopTraders = true; tab = .signals },
-                    onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } })
+                    onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } },
+                    onOpenPerps: { MarketsSegmentRequest.shared.pending = .perps; tab = .markets })
             }
 
             Tab("Markets", image: TabGlyph.markets.name(selected: tab == .markets), value: .markets) {

@@ -112,6 +112,11 @@ struct MarketsScreen: View {
         }
         .task(id: coinShelf) { if segment == .coins { await tokens.load(coinShelf) } }
         .task(id: segment) { await load(segment) }
+        .onChange(of: MarketsSegmentRequest.shared.pending, initial: true) { _, asked in
+            guard let asked else { return }
+            MarketsSegmentRequest.shared.pending = nil
+            segment = asked
+        }
         .task(id: predictPick) { if segment == .predict { await loadPredict() } }
         #if DEBUG
         .task {
