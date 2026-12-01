@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { parseSubscription } from "../api/alerts.mjs";
-import { indexSolanaWallet, isSolanaAddress, solanaMetaReader, solanaMovement } from "../api/_solana.mjs";
+import { PUBLIC_RPC, SPARE_RPC, indexSolanaWallet, isSolanaAddress, solanaMetaReader, solanaMovement, solanaRpc } from "../api/_solana.mjs";
 import { memoryStore } from "../api/_store.mjs";
 import { walletPayload } from "../api/_watch.mjs";
 
@@ -156,4 +156,26 @@ test("a transaction the RPC no longer has is skipped and the cursor still moves 
   assert.equal(result.complete, true);
   assert.equal(result.ledger.cursor, "kept");
   assert.equal(result.ledger.trades.length, 1);
+});
+
+test("history goes to an endpoint that keeps it; the spare only answers what needs none", async () => {
+  const asked = [];
+  const answer = (status, result) => ({ status, json: async () => ({ result }) });
+  let mainBusy = true;
+  const fetchImpl = async (url, init) => {
+    const { method } = JSON.parse(init.body);
+    asked.push([url, method]);
+    if (url === PUBLIC_RPC) return mainBusy ? answer(429) : answer(200, `${method} from main`);
+    return answer(200, `${method} from spare`);
+  };
+  const rpc = solanaRpc(null, fetchImpl);
+  assert.equal(await rpc("getLatestBlockhash", []), "getLatestBlockhash from spare");
+  await assert.rejects(rpc("getSignaturesForAddress", [WALLET]), /solana 429/, "a busy main endpoint is not swapped for one with no history");
+  assert.ok(!asked.some(([url, method]) => url === SPARE_RPC && method === "getSignaturesForAddress"));
+  mainBusy = false;
+  assert.equal(await rpc("getSignaturesForAddress", [WALLET]), "getSignaturesForAddress from main");
+  // A paid endpoint, when set, is the only one asked.
+  const paid = solanaRpc("https://paid.example", async (url) => { asked.push([url]); return answer(429); });
+  await assert.rejects(paid("getLatestBlockhash", []), /solana 429/);
+  assert.equal(asked.at(-1)[0], "https://paid.example");
 });

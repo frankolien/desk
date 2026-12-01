@@ -10,18 +10,42 @@ const STABLES = new Set([
 /// Rent for a token account is 0.002 SOL; anything under this is rent or fees, not a payment.
 const SOL_DUST = 5_000_000n;
 const LEDGER_TTL_S = 30 * 24 * 3600;
-const PUBLIC_RPC = "https://solana-rpc.publicnode.com";
+export const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
+/// Keeps no history: one signature per address, null for older transactions, and token
+/// accounts by owner refused. It is asked only what it answers, and only when the main one is busy.
+export const SPARE_RPC = "https://solana-rpc.publicnode.com";
+export const SPARE_ANSWERS = new Set([
+  "getLatestBlockhash", "getBalance", "getAccountInfo", "getMultipleAccounts", "getSignatureStatuses",
+  "sendTransaction", "simulateTransaction", "getMinimumBalanceForRentExemption", "getSlot",
+]);
 
-export function solanaRpc(url = process.env.SOLANA_RPC || PUBLIC_RPC, fetchImpl = fetch) {
-  return async function rpc(method, params) {
-    const response = await fetchImpl(url, {
+async function call(fetchImpl, url, method, params) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
-    if (response.status === 429) throw new Error("solana 429");
-    const body = await response.json();
-    if (body.error) throw new Error(`solana ${body.error.code}: ${body.error.message}`);
-    return body.result;
+  } catch (error) {
+    throw Object.assign(new Error(`solana unreachable: ${error?.message ?? error}`), { busy: true });
+  }
+  if (response.status === 429 || response.status >= 500) throw Object.assign(new Error(`solana ${response.status}`), { busy: true });
+  const body = await response.json();
+  if (body.error) throw new Error(`solana ${body.error.code}: ${body.error.message}`);
+  return body.result;
+}
+
+/// `SOLANA_RPC` when set (a paid endpoint), and only that. Otherwise Solana's own public
+/// endpoint, which has history; when it is busy, a call that needs none tries the spare.
+export function solanaRpc(url = process.env.SOLANA_RPC || null, fetchImpl = fetch) {
+  return async function rpc(method, params) {
+    if (url) return call(fetchImpl, url, method, params);
+    try {
+      return await call(fetchImpl, PUBLIC_RPC, method, params);
+    } catch (error) {
+      if (!error.busy || !SPARE_ANSWERS.has(method)) throw error;
+      return call(fetchImpl, SPARE_RPC, method, params);
+    }
   };
 }
 
