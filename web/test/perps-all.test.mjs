@@ -49,16 +49,19 @@ test("an asset is matched across venues by the symbol traders know it by, and ne
   assert.equal(venueRows({ perpl: [{ name: "BTC", mark: 1, change: 0.05, volume24h: 9, isOpen: false }] }).length, 0, "a closed market isn't offered");
 });
 
-test("one row per asset, on the venue with the most volume, sorted by that volume", async () => {
+test("one row per asset, on the Solana venue with the most volume, sorted by that volume", async () => {
   const rows = await unified({ jupiter: JUPITER, phoenix: PHOENIX, perpl: PERPL, now: NOW });
   const venue = Object.fromEntries(rows.map((r) => [r.symbol, r.venue]));
-  assert.deepEqual(venue, { SOL: "jupiter", BTC: "jupiter", ETH: "jupiter", MON: "perpl", TSLA: "phoenix", kPEPE: "phoenix", NEAR: "phoenix" });
+  assert.deepEqual(venue, { SOL: "jupiter", BTC: "jupiter", ETH: "jupiter", MON: "phoenix", TSLA: "phoenix", kPEPE: "phoenix", NEAR: "phoenix" });
   assert.equal(new Set(rows.map((r) => r.symbol)).size, rows.length, "no asset twice");
   assert.deepEqual(rows.map((r) => r.symbol).slice(0, 3), ["SOL", "BTC", "ETH"]);
   const btc = rows.find((r) => r.symbol === "BTC");
   assert.deepEqual([btc.cover, btc.maxLeverage, btc.logo, btc.alsoOn.map((o) => o.venue)], [true, 50, "https://x/btc.png", ["phoenix", "perpl"]]);
   const mon = rows.find((r) => r.symbol === "MON");
-  assert.deepEqual([mon.cover, mon.venueSymbol, mon.change], [false, "MON", -2]);
+  // Perpl trades MON ten times more, but Solana comes first while a Solana venue lists it.
+  assert.deepEqual([mon.cover, mon.venueSymbol, mon.alsoOn.map((o) => o.venue)], [false, "MON", ["perpl"]]);
+  const onlyMonad = await unified({ jupiter: [], phoenix: [], perpl: PERPL, now: NOW });
+  assert.ok(onlyMonad.every((r) => r.venue === "perpl"), "Perpl still carries what no Solana venue lists");
   assert.equal(rows.find((r) => r.symbol === "TSLA").kind, "stock");
 });
 

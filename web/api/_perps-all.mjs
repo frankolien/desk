@@ -90,7 +90,9 @@ export async function unified({ jupiter, phoenix, perpl, store = null, now = Dat
     const offers = groups.get(asset);
     let before = null;
     try { before = held?.[i] ? JSON.parse(held[i]) : null; } catch { before = null; }
-    const choice = choose(offers, before, now);
+    // Solana first: Perpl (Monad) carries an asset only when no Solana venue lists it.
+    const solana = offers.filter((o) => o.venue !== "perpl");
+    const choice = choose(solana.length ? solana : offers, before, now);
     const { changed, ...kept } = choice;
     if (store && JSON.stringify(kept) !== JSON.stringify(before)) writes.push(["SET", CHOICE(asset), JSON.stringify(kept)]);
     if (store && changed) writes.push(["LPUSH", HISTORY, JSON.stringify({ asset, from: before?.venue ?? null, to: kept.venue, at: now, volumes: Object.fromEntries(offers.map((o) => [o.venue, Math.round(o.volume)])) })]);
