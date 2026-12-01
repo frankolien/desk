@@ -88,7 +88,7 @@ export async function hyperliquidLeaders({ fetchImpl = fetch, store = null } = {
   if (store) await keepNames(store, rows).catch(() => {});
   // The board's week and an account's own last seven days can be millions apart. The account's
   // own figure is what its profile shows, so it is what ranks it here.
-  const weeks = await each(candidates, 4, (t) => hyperliquidWeek(fetchImpl, t.address));
+  const weeks = await each(candidates, 4, async (t) => accountWeek(fetchImpl, t.address, await hyperliquidSubs(fetchImpl, t.address, { store })));
   const traders = candidates.map((t, i) => (weeks[i] == null ? t : { ...t, pnl: cents(weeks[i]) })).filter((t) => t.pnl > 0).sort((a, b) => b.pnl - a.pnl);
   if (!traders.length) throw new Error("hyperliquid board empty");
   return traders;
@@ -160,7 +160,7 @@ async function jupiterBetRows({ fetchImpl }) {
 
 export const SOURCES = [
   // Hyperliquid's best week is in the millions: unbounded, its top fifty would be the whole list.
-  { id: "hyperliquid", label: "Hyperliquid perps", freshMs: 30 * 60_000, listed: 12, version: 2, read: hyperliquidLeaders },
+  { id: "hyperliquid", label: "Hyperliquid perps", freshMs: 30 * 60_000, listed: 12, version: 3, read: hyperliquidLeaders },
   // Built from some two hundred reads, which takes minutes: never while someone waits.
   { id: "spot", label: "Tokens on Ethereum, Base and BNB Chain", freshMs: 2 * 3_600_000, slow: true, read: spotLeaders },
   { id: "kol", label: "Known traders on Solana", freshMs: 15 * 60_000, listed: 15, read: kolRows },
@@ -279,6 +279,57 @@ async function hyperliquidWeek(fetchImpl, wallet) {
   return Array.isArray(history) && history.length ? num(history.at(-1)?.[1]) : null;
 }
 
+/// Hyperliquid's perp dexes: the main one ("") and the builder dexes (xyz's stocks and the rest),
+/// whose positions are only given when the dex is named.
+async function perpDexNames(fetchImpl, store) {
+  const read = async () => {
+    const list = await hyperliquid(fetchImpl, { type: "perpDexs" });
+    if (!Array.isArray(list)) throw new Error("hyperliquid dexes");
+    return ["", ...list.filter((d) => d?.name).map((d) => String(d.name))].slice(0, 16);
+  };
+  try { return (await lastGood(store, "swr:hl-dexes:1", { freshMs: 3_600_000, keepS: 86_400 }, read)).value; } catch { return [""]; }
+}
+
+/// An account's perp positions on every dex, and what it holds across them. Null when the main
+/// dex can't be read; a builder dex that can't be read is left out.
+export async function hyperliquidState(fetchImpl, wallet, { store = null } = {}) {
+  const dexes = await perpDexNames(fetchImpl, store);
+  const states = await each(dexes, 4, (dex) => hyperliquid(fetchImpl, { type: "clearinghouseState", user: wallet, ...(dex ? { dex } : {}) }));
+  if (states[0] == null) return null;
+  return {
+    accountValue: cents(states.reduce((sum, state) => sum + (num(state?.marginSummary?.accountValue) ?? 0), 0)),
+    positions: states.flatMap((state) => (Array.isArray(state?.assetPositions) ? state.assetPositions : [])),
+  };
+}
+
+/// A master account's sub-accounts that hold anything, biggest first. Hyperliquid's board counts
+/// them as one trader with their master, and so does Desk: a master often trades only through them.
+export async function hyperliquidSubs(fetchImpl, wallet, { store = null } = {}) {
+  const read = async () => {
+    const list = await hyperliquid(fetchImpl, { type: "subAccounts", user: wallet });
+    return (Array.isArray(list) ? list : []).map((s) => ({
+      address: String(s?.subAccountUser ?? "").toLowerCase(), name: String(s?.name ?? "").trim().slice(0, 30) || null,
+      value: num(s?.clearinghouseState?.marginSummary?.accountValue) ?? 0,
+      positions: Array.isArray(s?.clearinghouseState?.assetPositions) ? s.clearinghouseState.assetPositions : [],
+    })).filter((s) => evmAddress(s.address) && (s.value > 1 || s.positions.length)).sort((a, b) => b.value - a.value);
+  };
+  try { return (await lastGood(store, `swr:hl-subs:1:${wallet}`, { freshMs: 60_000, keepS: 3_600 }, read)).value; } catch { return []; }
+}
+
+/// Sub-accounts whose fills and week are read: the biggest, so a master with fifty costs a few calls.
+const SUBS_READ = 6;
+
+/// The week of a master and its biggest sub-accounts together; null when the master's can't be read.
+async function accountWeek(fetchImpl, wallet, subs) {
+  const weeks = await each([wallet, ...subs.slice(0, SUBS_READ).map((s) => s.address)], 4, (address) => hyperliquidWeek(fetchImpl, address));
+  return weeks[0] == null ? null : cents(weeks.reduce((sum, week) => sum + (week ?? 0), 0));
+}
+
+const dexOf = (coin) => (String(coin).includes(":") ? String(coin).split(":")[0] : null);
+const tickerOf = (coin) => String(coin).split(":").at(-1);
+/// Where a perp lives, as a person reads it: the builder dex and the sub-account, when there are any.
+const perpVenue = (coin, account = null) => ["Hyperliquid", dexOf(coin), account?.name ?? null].filter(Boolean).join(" · ");
+
 const perpFill = (fill) => /Long|Short/.test(String(fill?.dir ?? "")) && !/^@|\//.test(String(fill?.coin ?? ""));
 
 /// Hyperliquid's fills as positions: a position opens on the first fill from flat and closes
@@ -310,19 +361,48 @@ export function hyperliquidCycles(fills) {
   return { closed, open };
 }
 
+/// A master's fills and its biggest sub-accounts', each made into positions of its own (a position
+/// belongs to one account) and tagged with the sub-account it is in. Null when the master's own
+/// fills can't be read.
+export async function hyperliquidBook(fetchImpl, wallet, { store = null, subs = [] } = {}) {
+  const accounts = [{ address: wallet, account: null }, ...subs.slice(0, SUBS_READ).map((s) => ({ address: s.address, account: { address: s.address, name: s.name ?? `${s.address.slice(0, 6)}…${s.address.slice(-4)}` } }))];
+  const reads = await each(accounts, 4, (a) => hyperliquidFills(fetchImpl, a.address, { store }));
+  if (reads[0] == null) return null;
+  const book = { closed: [], open: new Map(), byAccount: new Map(), fills: [] };
+  accounts.forEach((a, i) => {
+    const cycles = hyperliquidCycles(reads[i] ?? []);
+    for (const cycle of [...cycles.closed, ...cycles.open.values()]) cycle.account = a.account;
+    book.closed.push(...cycles.closed);
+    for (const [coin, cycle] of cycles.open) book.open.set(`${a.address}:${coin}`, cycle);
+    book.byAccount.set(a.address, cycles.open);
+    book.fills.push(...(reads[i] ?? []));
+  });
+  return book;
+}
+
+/// Every open perp of a master and its sub-accounts: the master's on every dex, a sub-account's on
+/// the main dex (what Hyperliquid hands back with the list of sub-accounts).
+function openPerps(wallet, state, subs, book) {
+  const cyclesOf = (address) => book?.byAccount.get(address) ?? new Map();
+  return [
+    ...(state?.positions ?? []).map((entry) => openPerp(entry, cyclesOf(wallet))),
+    ...subs.flatMap((s) => s.positions.map((entry) => openPerp(entry, cyclesOf(s.address), { address: s.address, name: s.name ?? `${s.address.slice(0, 6)}…${s.address.slice(-4)}` }))),
+  ].filter(Boolean);
+}
+
 const perpRow = (cycle) => ({
-  kind: "perp", chain: "hyperliquid", venue: "Hyperliquid", chainIndex: null, asset: cycle.coin, symbol: cycle.coin, name: null, logo: null,
+  kind: "perp", chain: "hyperliquid", venue: perpVenue(cycle.coin, cycle.account), chainIndex: null, asset: cycle.coin, symbol: tickerOf(cycle.coin), name: null, logo: null,
   side: cycle.side, leverage: null, pnl: cents(cycle.pnl), pct: cycle.peak > 0 ? Math.round((cycle.pnl / cycle.peak) * 10_000) / 100 : null,
   bought: null, sold: null, value: cents(cycle.peak), openedAt: cycle.openedAt, closedAt: cycle.closedAt, fills: cycle.fills.length,
 });
 
-function openPerp(entry, cycles) {
+function openPerp(entry, cycles, account = null) {
   const p = entry?.position ?? {};
   const size = num(p.szi), value = num(p.positionValue);
   if (!p.coin || !size || value == null) return null;
   const cycle = cycles.get(String(p.coin));
   return {
-    kind: "perp", chain: "hyperliquid", venue: "Hyperliquid", chainIndex: null, asset: String(p.coin), symbol: String(p.coin), name: null, logo: null,
+    kind: "perp", chain: "hyperliquid", venue: perpVenue(p.coin, account), chainIndex: null, asset: String(p.coin), symbol: tickerOf(p.coin), name: null, logo: null,
     side: size > 0 ? "long" : "short", leverage: num(p.leverage?.value), pnl: cents(p.unrealizedPnl), pct: num(p.returnOnEquity) == null ? null : Math.round(num(p.returnOnEquity) * 10_000) / 100,
     bought: null, sold: null, value: cents(value), entry: num(p.entryPx), liquidation: num(p.liquidationPx),
     openedAt: cycle?.openedAt ?? null, closedAt: null, fills: cycle?.fills.length ?? 0,
@@ -361,7 +441,7 @@ export function activityOf(trades, cycles, { limit = 50 } = {}) {
   }).filter(Boolean);
   const fills = [...cycles.closed, ...cycles.open.values()].flatMap((cycle) => cycle.fills.map((fill) => ({
     at: fill.at, kind: "perp", label: `${fill.label} ${cycle.side}`, side: fill.side, usd: fill.usd,
-    chain: "hyperliquid", venue: "Hyperliquid", chainIndex: null, asset: cycle.coin, symbol: cycle.coin, name: null, logo: null,
+    chain: "hyperliquid", venue: perpVenue(cycle.coin, cycle.account), chainIndex: null, asset: cycle.coin, symbol: tickerOf(cycle.coin), name: null, logo: null,
   })));
   return [...swaps, ...fills].sort((a, b) => b.at - a.at).slice(0, limit);
 }
@@ -384,27 +464,37 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
   if (!evm && !solanaAddress(address)) return null;
   const wallet = evm ? address.toLowerCase() : address;
   const history = (query) => mobula(fetchImpl, `/api/2/wallet/positions-history?wallet=${wallet}&${query}`).then((b) => (Array.isArray(b?.data) ? b.data : []));
-  const [recent, best, held, fills, state, perpWeek, swaps, named, jupiter] = await Promise.all([
+  const perps = async () => {
+    const subs = await hyperliquidSubs(fetchImpl, wallet, { store });
+    const [book, state, week] = await Promise.all([
+      hyperliquidBook(fetchImpl, wallet, { store, subs }).catch(() => null),
+      hyperliquidState(fetchImpl, wallet, { store }).catch(() => null),
+      accountWeek(fetchImpl, wallet, subs).catch(() => null),
+    ]);
+    return { subs, book, state, week };
+  };
+  const [recent, best, held, hl, swaps, named, jupiter] = await Promise.all([
     history("sortBy=exitDate&order=desc&limit=150").catch(() => null),
     history("sortBy=realizedPnl&order=desc&limit=40").catch(() => null),
     mobula(fetchImpl, `/api/2/wallet/positions?wallet=${wallet}&onlyOpen=true&minPositionValueUSD=1&limit=60`).then((b) => (Array.isArray(b?.data) ? b.data : [])).catch(() => null),
-    evm ? hyperliquidFills(fetchImpl, wallet, { store }).catch(() => null) : [],
-    evm ? hyperliquid(fetchImpl, { type: "clearinghouseState", user: wallet }).catch(() => null) : null,
-    evm ? hyperliquidWeek(fetchImpl, wallet).catch(() => null) : null,
+    evm ? perps() : null,
     mobula(fetchImpl, `/api/2/wallet/trades?wallet=${wallet}&limit=40&order=desc`).then((b) => (Array.isArray(b?.data) ? b.data : [])).catch(() => null),
     evm && store ? store.hmget(HYPERLIQUID_NAMES, wallet).then((values) => values?.[0] ?? null).catch(() => null) : null,
     evm ? null : jupiterPerpProfile({ fetchImpl, owner: wallet, now }).then((r) => (r.status === 200 ? r.body : null)).catch(() => null),
   ]);
+  const subs = hl?.subs ?? [], state = hl?.state ?? null, perpWeek = hl?.week ?? null;
+  const fills = evm ? hl?.book?.fills ?? null : [];
   // Nothing could be read at all: an error, not a trader with no trades.
   if (recent == null && best == null && held == null && (!evm || fills == null)) throw new Error("trader record");
   const seen = new Set();
   const spotClosed = [...(recent ?? []), ...(best ?? [])].map(closedSpot).filter((p) => p && Math.abs(p.pnl) >= 0.01 && !seen.has(`${p.chain}:${p.asset}:${p.openedAt}`) && seen.add(`${p.chain}:${p.asset}:${p.openedAt}`));
-  const cycles = hyperliquidCycles(fills ?? []);
+  const cycles = { closed: hl?.book?.closed ?? [], open: hl?.book?.open ?? new Map() };
   const closed = [...spotClosed, ...cycles.closed.map(perpRow), ...(jupiter?.trades ?? []).map(closedJupiter).filter(Boolean)].sort((a, b) => b.closedAt - a.closedAt);
   const open = [
-    ...(Array.isArray(state?.assetPositions) ? state.assetPositions : []).map((entry) => openPerp(entry, cycles.open)).filter(Boolean),
+    ...(evm ? openPerps(wallet, state, subs, hl?.book) : []),
     ...(held ?? []).map(openSpot).filter(Boolean),
   ].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const perpAccount = state == null && !subs.length ? null : cents((state?.accountValue ?? 0) + subs.reduce((sum, s) => sum + s.value, 0));
   const stats = statsOf(closed, now, { perpWeek: fills?.length ? perpWeek : null, closes: (fills ?? []).filter(perpFill).map((f) => num(f.closedPnl) ?? 0).filter((pnl) => pnl !== 0) });
   const ranked = await rankedWeek(store, wallet).catch(() => null);
   if (ranked != null) stats.pnl7d = ranked;
@@ -412,7 +502,9 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
     address: wallet, name: named ? String(named) : null, stats, open: open.map(withId), closed: closed.map(withId),
     activity: activityOf(swaps, cycles),
     covers: { tokens: recent != null || best != null, holdings: held != null, perps: evm ? fills != null : jupiter != null },
-    perpAccount: num(state?.marginSummary?.accountValue),
+    perpAccount,
+    // A master's sub-accounts, which its positions and week include.
+    subAccounts: subs.map(({ address, name, value }) => ({ address, name, value: cents(value) })),
   };
 }
 
@@ -492,16 +584,19 @@ async function spotPosition({ fetchImpl, wallet, chain, asset, at, range, now })
 }
 
 async function perpPosition({ fetchImpl, store, wallet, coin, at, closed, range, now }) {
-  const [fills, state] = await Promise.all([
-    hyperliquidFills(fetchImpl, wallet, { store }),
-    hyperliquid(fetchImpl, { type: "clearinghouseState", user: wallet }).catch(() => null),
+  const subs = await hyperliquidSubs(fetchImpl, wallet, { store });
+  const [book, state] = await Promise.all([
+    hyperliquidBook(fetchImpl, wallet, { store, subs }),
+    hyperliquidState(fetchImpl, wallet, { store }).catch(() => null),
   ]);
-  const cycles = hyperliquidCycles(fills);
-  const live = (Array.isArray(state?.assetPositions) ? state.assetPositions : []).map((entry) => openPerp(entry, cycles.open)).find((p) => p?.asset === coin) ?? null;
+  if (!book) throw new Error("hyperliquid fills");
+  const cycles = { closed: book.closed.filter((c) => c.coin === coin), open: [...book.open.values()].filter((c) => c.coin === coin) };
+  const lives = openPerps(wallet, state, subs, book).filter((p) => p.asset === coin);
   // A position that was open before the oldest fill has no opening time: its close names it.
-  const cycle = at != null ? [...cycles.closed, ...cycles.open.values()].find((c) => c.coin === coin && c.openedAt === at)
-    : closed != null ? cycles.closed.find((c) => c.coin === coin && c.closedAt === closed)
-    : cycles.open.get(coin) ?? cycles.closed.filter((c) => c.coin === coin).at(-1);
+  const cycle = at != null ? [...cycles.closed, ...cycles.open].find((c) => c.openedAt === at)
+    : closed != null ? cycles.closed.find((c) => c.closedAt === closed)
+    : cycles.open[0] ?? cycles.closed.sort((a, b) => a.closedAt - b.closedAt).at(-1);
+  const live = lives.find((p) => p.venue === perpVenue(coin, cycle?.account)) ?? lives[0] ?? null;
   if (!cycle && !live) return null;
   const closedAt = cycle?.closedAt ?? null, openedAt = cycle?.openedAt ?? cycle?.fills[0]?.at ?? null;
   const frame = windowFor(range, { openedAt, closedAt, now });
@@ -540,7 +635,7 @@ export async function handleTraders(req, res, { fetchImpl = fetch, store = redis
     if (!evmAddress(address) && !solanaAddress(address)) return res.status(400).json({ error: "A wallet address is required." });
     const wallet = evmAddress(address) ? address.toLowerCase() : address;
     if (view === "trader-record") {
-      const { value, stale } = await lastGood(store, `swr:trader-record:3:${wallet}`, { freshMs: 60_000, keepS: 3_600 }, () => traderRecord({ fetchImpl, store, address: wallet }));
+      const { value, stale } = await lastGood(store, `swr:trader-record:4:${wallet}`, { freshMs: 60_000, keepS: 3_600 }, () => traderRecord({ fetchImpl, store, address: wallet }));
       res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
       return res.status(200).json({ observedAt: Date.now(), stale, ...value });
     }
@@ -550,7 +645,7 @@ export async function handleTraders(req, res, { fetchImpl = fetch, store = redis
       const stamp = (value) => (/^\d{10,14}$/.test(String(value ?? "")) ? Number(value) : null);
       const at = stamp(req.query.at), closed = stamp(req.query.closed);
       const range = ["1D", "1W", "1M", "3M", "1Y"].includes(String(req.query.range)) ? String(req.query.range) : "trade";
-      const key = `swr:trader-position:2:${wallet}:${kind}:${chain}:${asset}:${at ?? closed ?? "open"}:${range}`.slice(0, 220);
+      const key = `swr:trader-position:3:${wallet}:${kind}:${chain}:${asset}:${at ?? closed ?? "open"}:${range}`.slice(0, 220);
       const { value } = await lastGood(store, key, { freshMs: 45_000, keepS: 900 }, () => traderPosition({ fetchImpl, store, address: wallet, kind, chain, asset, at, closed, range }));
       if (!value) return res.status(404).json({ error: "That position isn't on record." });
       res.setHeader("Cache-Control", "public, s-maxage=20, stale-while-revalidate=120");

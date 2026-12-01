@@ -234,7 +234,8 @@ struct TraderPeekSheet: View {
         if let record {
             let all = record.open + record.closed
             var parts: [String] = []
-            let perpVenues = unique(all.filter(\.isPerp).map(\.venue))
+            // "Hyperliquid · xyz · F1" is one venue here: its builder dexes and sub-accounts.
+            let perpVenues = unique(all.filter(\.isPerp).map { $0.venue.components(separatedBy: " · ").first ?? $0.venue })
             if !perpVenues.isEmpty { parts.append("Perps on " + listed(perpVenues)) }
             let chains = unique(all.filter { !$0.isPerp }.map(\.venue))
             if !chains.isEmpty { parts.append("Tokens on " + (chains.count > 2 ? "\(chains.count) chains" : listed(chains))) }

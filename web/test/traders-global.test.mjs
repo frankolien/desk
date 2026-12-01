@@ -256,3 +256,34 @@ test("a perp position is read from Hyperliquid's fills and candles", async () =>
   assert.deepEqual(out.fills.map((f) => [f.label, f.usd]), [["Added", 3_700], ["Opened", 7_200]]);
   assert.equal(await traderPosition({ fetchImpl, address: "5PWMTAimR3Gp8jf6zhVaXugA5YrWfZfsCTPqr539uVec", kind: "perp", asset: "ZEC" }), null, "Hyperliquid accounts are EVM addresses");
 });
+
+test("a master's profile holds its builder-dex positions and its sub-accounts', and its week is theirs together", async () => {
+  const master = EVM(21), sub = EVM(22);
+  const position = (coin, szi, value) => ({ type: "oneWay", position: { coin, szi: String(szi), entryPx: "1", positionValue: String(value), unrealizedPnl: "10", returnOnEquity: "0.1", leverage: { value: 5 }, liquidationPx: null } });
+  const fetchImpl = async (url, init = {}) => {
+    const reply = (json, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => json });
+    if (!String(url).includes("api.hyperliquid.xyz")) return String(url).includes("mobula") ? reply({ data: [] }) : reply({}, false);
+    const body = JSON.parse(init.body);
+    if (body.type === "perpDexs") return reply([null, { name: "xyz" }]);
+    if (body.type === "clearinghouseState") return reply(body.dex === "xyz"
+      ? { marginSummary: { accountValue: "3000" }, assetPositions: [position("xyz:TSLA", 10, 3_800)] }
+      : { marginSummary: { accountValue: "1000" }, assetPositions: [position("BTC", -0.1, 6_000)] });
+    if (body.type === "subAccounts") return reply(body.user === master ? [
+      { name: "F1", subAccountUser: sub, master, clearinghouseState: { marginSummary: { accountValue: "50000" }, assetPositions: [position("ETH", 2, 6_400)] } },
+      { name: "empty", subAccountUser: EVM(23), master, clearinghouseState: { marginSummary: { accountValue: "0" }, assetPositions: [] } },
+    ] : null);
+    if (body.type === "portfolio") return reply([["perpWeek", { pnlHistory: [[1, "0"], [2, body.user === master ? "0" : "900"]] }]]);
+    if (body.type === "userFills") return reply(body.user === sub
+      ? [{ coin: "ETH", time: NOW - 2 * DAY, side: "B", sz: "1", px: "3000", startPosition: "0", closedPnl: "0", fee: "1", dir: "Open Long" }, { coin: "ETH", time: NOW - DAY, side: "A", sz: "1", px: "3200", startPosition: "1", closedPnl: "200", fee: "1", dir: "Close Long" }]
+      : []);
+    return reply({}, false);
+  };
+  const record = await traderRecord({ fetchImpl, address: master, now: NOW });
+  assert.deepEqual(record.open.filter((p) => p.kind === "perp").map((p) => [p.asset, p.symbol, p.venue]), [["ETH", "ETH", "Hyperliquid · F1"], ["BTC", "BTC", "Hyperliquid"], ["xyz:TSLA", "TSLA", "Hyperliquid · xyz"]]);
+  assert.equal(record.perpAccount, 54_000, "every dex and every sub-account");
+  assert.equal(record.stats.pnl7d, 900, "the master traded nothing itself; its sub-account did");
+  assert.deepEqual(record.closed.map((p) => [p.symbol, p.pnl, p.venue]), [["ETH", 198, "Hyperliquid · F1"]]);
+  assert.deepEqual(record.subAccounts, [{ address: sub, name: "F1", value: 50_000 }]);
+  const page = await traderPosition({ fetchImpl, address: master, kind: "perp", chain: "hyperliquid", asset: "xyz:TSLA", now: NOW });
+  assert.deepEqual([page.position.symbol, page.position.venue, page.position.value], ["TSLA", "Hyperliquid · xyz", 3_800]);
+});
