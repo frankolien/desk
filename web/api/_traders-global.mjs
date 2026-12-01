@@ -12,6 +12,7 @@
 
 import { leaderboard } from "./_jupiter.mjs";
 import { leaders as jupiterPerpLeaders, traderProfile as jupiterPerpProfile } from "./_jupiter-perps.mjs";
+import { account as phoenixAccount, leaders as phoenixLeaders } from "./_phoenix.mjs";
 import { leaderOf, MIN_BETS } from "./_bet-leaders.mjs";
 import { kolLeaders } from "./_kols.mjs";
 import { redisStore } from "./_store.mjs";
@@ -150,6 +151,10 @@ async function jupiterPerpRows({ fetchImpl, now }) {
   return body.traders.filter((t) => t.pnl > 0).map((t) => ({ address: t.owner, name: null, avatar: null, pnl: t.pnl, source: "jupiter-perps", from: "Perps on Jupiter", note: `${t.markets.join(", ")} · ${compact(t.volume)} traded` }));
 }
 
+async function phoenixRows({ fetchImpl }) {
+  return (await phoenixLeaders({ fetchImpl })).map((t) => ({ address: t.owner, name: null, avatar: null, pnl: t.pnl, source: "phoenix", from: "Perps on Phoenix", note: `${compact(t.volume)} traded` }));
+}
+
 async function jupiterBetRows({ fetchImpl }) {
   const rows = await leaderboard({ fetchImpl, period: "weekly", metric: "pnl", limit: 100 });
   if (!rows) throw new Error("jupiter bets");
@@ -165,6 +170,7 @@ export const SOURCES = [
   { id: "spot", label: "Tokens on Ethereum, Base and BNB Chain", freshMs: 2 * 3_600_000, slow: true, read: spotLeaders },
   { id: "kol", label: "Known traders on Solana", freshMs: 15 * 60_000, listed: 15, read: kolRows },
   { id: "jupiter-perps", label: "Jupiter perps", freshMs: 15 * 60_000, listed: 10, read: jupiterPerpRows },
+  { id: "phoenix", label: "Phoenix perps", freshMs: 15 * 60_000, listed: 10, read: phoenixRows },
   { id: "jupiter-bets", label: "Jupiter predictions", freshMs: 15 * 60_000, listed: 10, read: jupiterBetRows },
 ];
 
@@ -396,6 +402,13 @@ const perpRow = (cycle) => ({
   bought: null, sold: null, value: cents(cycle.peak), openedAt: cycle.openedAt, closedAt: cycle.closedAt, fills: cycle.fills.length,
 });
 
+/// An open Phoenix position as a row of the Open list.
+const openPhoenix = (p) => ({
+  kind: "perp", chain: "phoenix", venue: "Phoenix", chainIndex: null, asset: p.symbol, symbol: p.symbol, name: p.name, logo: p.logo,
+  side: p.side, leverage: p.leverage, pnl: cents(p.pnl), pct: p.pnlPercent, bought: null, sold: null,
+  value: cents(p.value ?? (p.mark ?? 0) * p.size), entry: p.entry, liquidation: p.liquidation, openedAt: null, closedAt: null, fills: 0,
+});
+
 function openPerp(entry, cycles, account = null) {
   const p = entry?.position ?? {};
   const size = num(p.szi), value = num(p.positionValue);
@@ -473,7 +486,7 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
     ]);
     return { subs, book, state, week };
   };
-  const [recent, best, held, hl, swaps, named, jupiter] = await Promise.all([
+  const [recent, best, held, hl, swaps, named, jupiter, phoenix] = await Promise.all([
     history("sortBy=exitDate&order=desc&limit=150").catch(() => null),
     history("sortBy=realizedPnl&order=desc&limit=40").catch(() => null),
     mobula(fetchImpl, `/api/2/wallet/positions?wallet=${wallet}&onlyOpen=true&minPositionValueUSD=1&limit=60`).then((b) => (Array.isArray(b?.data) ? b.data : [])).catch(() => null),
@@ -481,11 +494,12 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
     mobula(fetchImpl, `/api/2/wallet/trades?wallet=${wallet}&limit=40&order=desc`).then((b) => (Array.isArray(b?.data) ? b.data : [])).catch(() => null),
     evm && store ? store.hmget(HYPERLIQUID_NAMES, wallet).then((values) => values?.[0] ?? null).catch(() => null) : null,
     evm ? null : jupiterPerpProfile({ fetchImpl, owner: wallet, now }).then((r) => (r.status === 200 ? r.body : null)).catch(() => null),
+    evm ? null : phoenixAccount({ fetchImpl, owner: wallet }).catch(() => null),
   ]);
   const subs = hl?.subs ?? [], state = hl?.state ?? null, perpWeek = hl?.week ?? null;
   const fills = evm ? hl?.book?.fills ?? null : [];
   // Nothing could be read at all: an error, not a trader with no trades.
-  if (recent == null && best == null && held == null && (!evm || fills == null)) throw new Error("trader record");
+  if (recent == null && best == null && held == null && (!evm || fills == null) && !phoenix?.positions?.length) throw new Error("trader record");
   const seen = new Set();
   const spotClosed = [...(recent ?? []), ...(best ?? [])].map(closedSpot).filter((p) => p && Math.abs(p.pnl) >= 0.01 && !seen.has(`${p.chain}:${p.asset}:${p.openedAt}`) && seen.add(`${p.chain}:${p.asset}:${p.openedAt}`));
   const cycles = { closed: hl?.book?.closed ?? [], open: hl?.book?.open ?? new Map() };
@@ -493,6 +507,7 @@ export async function traderRecord({ fetchImpl = fetch, store = null, address, n
   const open = [
     ...(evm ? openPerps(wallet, state, subs, hl?.book) : []),
     ...(held ?? []).map(openSpot).filter(Boolean),
+    ...(phoenix?.positions ?? []).map(openPhoenix),
   ].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
   const perpAccount = state == null && !subs.length ? null : cents((state?.accountValue ?? 0) + subs.reduce((sum, s) => sum + s.value, 0));
   const stats = statsOf(closed, now, { perpWeek: fills?.length ? perpWeek : null, closes: (fills ?? []).filter(perpFill).map((f) => num(f.closedPnl) ?? 0).filter((pnl) => pnl !== 0) });
