@@ -14,6 +14,8 @@
 ///   POST view=bet-cash               { owner, to } → the next cash-out step to sign
 ///   POST view=bet-cash-send          { transaction } → sent
 ///   GET  view=bet-cash-status&id=    pending, filled or failed
+///   POST view=bet-pay                { owner, to, chainId, amount } → a send from this balance (_pay.mjs)
+///   POST view=bet-pay-send           { transaction } → sent
 ///   GET  view=bet-history&owner=     every bet ever placed, one row each, and how it ended
 ///
 /// The balance is in dollars: USDC that arrived from Desk plus JupUSD that bets paid out. A
@@ -30,6 +32,7 @@ import { base58, compileTransaction, ed25519Signer, fromBase58, inspectTransacti
 import { redisStore } from "./_store.mjs";
 import { waitUntil } from "@vercel/functions";
 import { expect, landed } from "./_usage.mjs";
+import { paySend, payOut } from "./_pay.mjs";
 
 /// What one more bet needs free: about 0.0042 SOL of order deposits that come back seconds after
 /// the fill, 0.0017 held by the position until it's claimed, and fees. A side's first bet also
@@ -458,7 +461,7 @@ function afterwards(work) {
   try { waitUntil(quiet); } catch { /* outside Vercel it simply runs */ }
 }
 
-const POSTS = new Set(["bet-order", "bet-sell", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send"]);
+const POSTS = new Set(["bet-order", "bet-sell", "bet-claim", "bet-send", "bet-fuel", "bet-fuel-send", "bet-cash", "bet-cash-send", "bet-pay", "bet-pay-send"]);
 
 /// The `bets` and `bet-*` views, served by the market-snapshot function.
 export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
@@ -496,6 +499,11 @@ export async function handleBets(req, res, { fetchImpl = fetch } = {}) {
     else if (view === "bet-cash") out = await cashOut({ fetchImpl, owner: body.owner, to: body.to });
     else if (view === "bet-cash-send") out = await cashSend({ fetchImpl, transaction: body.transaction });
     else if (view === "bet-cash-status") out = await cashStatus({ fetchImpl, id: req.query.id });
+    else if (view === "bet-pay") out = await payOut({ fetchImpl, owner: body.owner, to: body.to, chainId: body.chainId, amount: body.amount });
+    else if (view === "bet-pay-send") {
+      out = await paySend({ fetchImpl, transaction: body.transaction });
+      if (out.status === 200) for (const signer of signersOf(body.transaction)) forgetHoldings(signer);
+    }
     else if (view === "bet-status") {
       const state = await orderStatus({ fetchImpl, orderId: req.query.order });
       out = state ? { status: 200, body: { status: orderState(state) } } : refusal(404, "That bet wasn't found.", "missing");
