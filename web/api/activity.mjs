@@ -6,7 +6,13 @@ import { comment, counts, react, readComments, share } from "./_social.mjs";
 import { verifyShare } from "./_pulse.mjs";
 import { follow, graph, list as followList, openSession, suggested } from "./_follows.mjs";
 
+import { block, device, inbox, pusher, reportMessage, send as sendMessage, thread } from "./_dm.mjs";
+import { apnsClient } from "./_apns.mjs";
+
 const SOCIAL_GETS = new Set(["social-comments", "social-graph", "social-follows", "social-suggested"]);
+let sharedApns;
+/// Apple's push connection, made once per instance and only when a message is sent.
+const dmApns = () => (sharedApns === undefined ? (sharedApns = apnsClient()) : sharedApns);
 import { act, authorized, overview, report } from "./_moderation.mjs";
 import { HEARTBEAT_KEY, STABLE_SYMBOLS, ledgerKey, TRACKED_KEY, URGENT_KEY } from "./_ledger.mjs";
 import { MOVES_KEPT, movesKey } from "./_watch.mjs";
@@ -186,6 +192,12 @@ export function createHandler(fetchImpl = fetch, key = () => process.env.ETHERSC
           : view === "social-graph" ? await graph(store, { address: q.address, viewer: q.viewer })
           : view === "social-follows" ? await followList(store, { address: q.address, list: q.list, q: q.q, viewer: q.viewer })
           : view === "social-suggested" ? await suggested(store, { viewer: q.viewer })
+          : view === "social-dm-send" ? await sendMessage(store, body, { push: pusher(store, dmApns()) })
+          : view === "social-dm-thread" ? await thread(store, body)
+          : view === "social-dm-inbox" ? await inbox(store, body)
+          : view === "social-dm-block" ? await block(store, body)
+          : view === "social-dm-report" ? await reportMessage(store, body)
+          : view === "social-dm-device" ? await device(store, body)
           : { status: 404, body: { error: "Not found." } };
         return res.status(outcome.status).json(outcome.body);
       } catch {
