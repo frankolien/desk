@@ -1,0 +1,380 @@
+/// Perpetuals on Phoenix (Ellipsis Labs), signed on the phone. Phoenix lists 100+ markets on
+/// Solana: crypto, US stocks, FX and commodities. Each trade is an isolated position, so it has
+/// its own liquidation price, and every order is routed through Desk's Flight builder code.
+///
+/// Nothing here holds a key. A trade is a short series of transactions the owner signs in one
+/// Face ID, each built only once the one before it has landed:
+///   register   first time only: the account Phoenix trades from (Phoenix's onboarder co-signs)
+///   deposit    USDC from the owner's wallet into that account, only what the trade needs
+///   order      the isolated position itself, with its collateral moved in from the account
+/// Closing is the same in reverse: the position, then the dollars back to the wallet.
+///
+///   GET  view=phx-markets                  every market: price, 24h move, leverage, funding
+///   GET  view=phx-account&owner=           registered or not, idle dollars, open positions
+///   GET  view=phx-candles&symbol=&interval=   price history for the chart
+///   POST view=phx-open   { owner, symbol, side, usd, leverage }   → the next step to sign
+///   POST view=phx-close  { owner, symbol }                         → the next step to sign
+///   POST view=phx-send   { owner, step, transaction }              → sent
+///   GET  view=phx-leaders                  Phoenix's best traders this week
+
+import { createPhoenixClient } from "@ellipsis-labs/rise";
+
+import { compileTransaction, inspectTransaction } from "./_solana-tx.mjs";
+import { solanaRpc } from "./_solana.mjs";
+import { expect, landed } from "./_usage.mjs";
+
+export const API = "https://perp-api.phoenix.trade";
+export const PHOENIX = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
+export const EMBER = "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy";
+/// Ember's authority: the only account a withdrawal may let spend the owner's Phoenix dollars.
+export const EMBER_AUTHORITY = "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz";
+export const FLIGHT = "F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W";
+export const BUILDER = { authority: "9duKZD6K4EnVUhdnbcAFP7Yrc9knDwjXceyskcDhs4z6", trader: "9hfp3QP8mkTyMetaqePTgAebk3GN7okJBsQYv4pDkA2Y", feeBps: 6 };
+const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+const ASSOCIATED_TOKEN = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+export const MAX_LEVERAGE = 50;
+export const MIN_USD = 5;
+/// A market order may fill up to 2% from the mark; Phoenix prices its liquidation estimate there.
+export const SLIPPAGE = 0.02;
+const STEPS = ["register", "deposit", "order", "close", "withdraw"];
+
+const solanaAddress = (value) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(value ?? ""));
+const refusal = (status, error, reason) => ({ status, body: { error, reason } });
+const num = (value) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
+const ui = (amount) => num(amount?.ui ?? amount);
+
+async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 12_000 } = {}) {
+  const response = await fetchImpl(API + path, {
+    method, signal: AbortSignal.timeout(timeoutMs),
+    headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, json };
+}
+
+let sdk;
+const client = () => (sdk ??= createPhoenixClient({ apiUrl: API, rpcUrl: process.env.SOLANA_RPC || "https://api.mainnet-beta.solana.com", exchangeMetadata: { stream: false } }));
+
+// ---------- markets ----------
+
+/// Phoenix's own words for an asset, in the four kinds Desk shows.
+export function kindOf(market) {
+  const cls = market?.metadata?.classifications ?? [];
+  const asset = market?.metadata?.assetClass;
+  if (cls.includes("fx")) return "fx";
+  if (asset === "equities") return "stock";
+  if (asset === "commodities") return "commodity";
+  return "crypto";
+}
+
+/// One market as the app reads it. `maintenance` is the share of the position's value the
+/// collateral must stay above; with `maxLeverage` it gives the liquidation price.
+export function summarizeMarket(market, stats) {
+  const tier = market.leverageTiers?.[0] ?? {};
+  const maxLeverage = Math.min(MAX_LEVERAGE, num(tier.maxLeverage) ?? 1);
+  const mark = num(stats?.mark_price);
+  const previous = num(stats?.prev_day_mark_price);
+  return {
+    symbol: market.symbol,
+    name: market.metadata?.name || market.symbol,
+    kind: kindOf(market),
+    logo: market.metadata?.logoUri ?? null,
+    price: mark,
+    change: mark && previous ? Math.round(((mark - previous) / previous) * 10_000) / 100 : null,
+    volume: num(stats?.day_volume_usd),
+    openInterest: mark && num(stats?.open_interest) ? Math.round(num(stats.open_interest) * mark) : null,
+    funding: num(stats?.eight_hour_funding_rate),
+    maxLeverage,
+    maintenance: ((num(market.riskFactors?.maintenanceBps) ?? 5000) / 10_000) / (num(tier.maxLeverage) || 1),
+    baseDecimals: num(market.baseLotsDecimals) ?? 0,
+    takerFee: num(market.takerFee) ?? 0.00035,
+    builderFee: BUILDER.feeBps / 10_000,
+    afterHours: Boolean(market.commodityMetadata?.isAfterHours),
+    open: market.marketStatus === "active",
+  };
+}
+
+let marketsCache = { at: 0, value: null };
+export async function markets({ fetchImpl = fetch, now = Date.now() } = {}) {
+  if (marketsCache.value && now - marketsCache.at < 20_000) return marketsCache.value;
+  const [list, stats] = await Promise.all([call(fetchImpl, "/v1/view/exchange/markets"), call(fetchImpl, "/v1/markets/stats/latest")]);
+  if (!list.ok || !Array.isArray(list.json)) throw new Error("phoenix markets");
+  const rows = Array.isArray(stats.json) ? stats.json : Array.isArray(stats.json?.markets) ? stats.json.markets : [];
+  const bySymbol = new Map(rows.map((s) => [s.symbol, s]));
+  const value = list.json.filter((m) => m.marketStatus === "active").map((m) => summarizeMarket(m, bySymbol.get(m.symbol)))
+    .filter((m) => m.price).sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
+  marketsCache = { at: now, value };
+  return value;
+}
+
+/// The size a trade buys and where it would be liquidated, the way Phoenix estimates it: the
+/// fill taken at the worst price the order allows, then the price at which the collateral falls
+/// to the maintenance share of the position.
+export function quote(market, { side, usd, leverage }) {
+  const price = market.price;
+  const lots = 10 ** market.baseDecimals;
+  const quantity = Math.floor(((usd * leverage) / price) * lots) / lots;
+  const long = side === "long";
+  const worst = price * (long ? 1 + SLIPPAGE : 1 - SLIPPAGE);
+  const m = market.maintenance;
+  const liquidation = quantity > 0
+    ? (long ? (quantity * worst - usd) / (quantity * (1 - m)) : (usd + quantity * worst) / (quantity * (1 + m)))
+    : null;
+  const notional = quantity * price;
+  return {
+    quantity, notional,
+    liquidation: liquidation && liquidation > 0 ? liquidation : null,
+    fees: { phoenix: notional * market.takerFee, desk: notional * market.builderFee },
+  };
+}
+
+// ---------- account ----------
+
+const decimal = (lots, decimals) => Number(lots) / 10 ** decimals;
+
+/// The owner's Phoenix account: whether it exists, the dollars sitting in it outside any trade,
+/// and each isolated position with what closing it would pay.
+export async function account({ fetchImpl = fetch, owner }) {
+  const { ok, json } = await call(fetchImpl, `/v1/trader/state/${owner}`);
+  if (!ok || !json?.snapshot) throw new Error("phoenix trader");
+  const snapshot = json.snapshot;
+  const registered = snapshot.capabilities?.state !== "uninitialized" && (snapshot.subaccounts ?? []).length > 0;
+  const list = await markets({ fetchImpl }).catch(() => []);
+  const bySymbol = new Map(list.map((m) => [m.symbol, m]));
+  const cross = (snapshot.subaccounts ?? []).find((s) => s.subaccountIndex === 0);
+  const positions = [];
+  for (const sub of snapshot.subaccounts ?? []) {
+    for (const p of sub.positions ?? []) {
+      const market = bySymbol.get(p.symbol);
+      const size = decimal(p.basePositionLots, market?.baseDecimals ?? 0);
+      if (!size) continue;
+      const entry = num(p.entryPriceUsd);
+      const mark = market?.price ?? entry;
+      const value = ui(sub.margin?.portfolioValue);
+      const pnl = mark && entry ? (mark - entry) * size : 0;
+      const margin = sub.margin?.positions?.[p.symbol];
+      positions.push({
+        symbol: p.symbol, name: market?.name ?? p.symbol, kind: market?.kind ?? "crypto", logo: market?.logo ?? null,
+        side: size > 0 ? "long" : "short", size: Math.abs(size), entry, mark,
+        liquidation: num(margin?.liquidationPrice?.ui ?? margin?.liquidationPrice), isolated: sub.subaccountIndex > 0, subaccount: sub.subaccountIndex,
+        value: sub.subaccountIndex > 0 ? value : null, pnl,
+        pnlPercent: value && value - pnl > 0 ? Math.round((pnl / (value - pnl)) * 10_000) / 100 : null,
+        leverage: value ? Math.round((Math.abs(size) * mark / value) * 10) / 10 : null,
+      });
+    }
+  }
+  return {
+    registered,
+    idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
+    positions,
+  };
+}
+
+// ---------- building ----------
+
+/// Phoenix hands back loose instructions; Desk compiles them into one transaction the owner pays for.
+const asLoose = (ix) => ({
+  programId: ix.programId ?? ix.programAddress,
+  keys: (ix.keys ?? ix.accounts).map((k) => k.pubkey
+    ? { pubkey: k.pubkey, isSigner: Boolean(k.isSigner), isWritable: Boolean(k.isWritable) }
+    : { pubkey: k.address, isSigner: k.role >= 2, isWritable: k.role % 2 === 1 }),
+  data: Uint8Array.from(typeof ix.data === "string" ? Buffer.from(ix.data, "base64") : ix.data),
+});
+
+async function compile({ rpc, owner, instructions }) {
+  const latest = await rpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+  return compileTransaction({ payer: owner, blockhash: latest.value.blockhash, instructions: instructions.map(asLoose) }).toString("base64");
+}
+
+/// Why a transaction isn't a Phoenix step for `owner`, or null when it is one. The owner's
+/// signature covers every instruction, so each is held to what it may do: Phoenix, Ember (its
+/// USDC converter) and Flight (the builder code) are Phoenix's own programs; the token programs,
+/// which could move anything the owner holds, may only make the owner's own accounts and let
+/// Ember spend the owner's Phoenix dollars on a withdrawal.
+export function phoenixRefusal(transaction, owner, { onboarder = null } = {}) {
+  let seen;
+  try { seen = inspectTransaction(Buffer.from(transaction, "base64")); } catch { return "it can't be read"; }
+  if (seen.feePayer !== owner) return "the owner doesn't pay for it";
+  const extra = seen.signers.filter((s) => s !== owner);
+  if (extra.length > (onboarder ? 1 : 0) || (extra.length && extra[0] !== onboarder)) return "it asks someone else to sign";
+  let acts = false;
+  for (const ix of seen.instructions) {
+    if (ix.program === COMPUTE_BUDGET) continue;
+    if (ix.program === PHOENIX || ix.program === EMBER || ix.program === FLIGHT) { acts ||= ix.accounts.includes(owner); continue; }
+    if (ix.program === ASSOCIATED_TOKEN) {
+      if (ix.data.length > 1 || (ix.data[0] ?? 0) > 1 || ix.accounts[0] !== owner || ix.accounts[2] !== owner) return "it makes an account that isn't the owner's";
+      continue;
+    }
+    if (ix.program === TOKEN) {
+      // Approve, letting Ember convert the owner's Phoenix dollars back to USDC.
+      if (ix.data[0] !== 4 || ix.data.length !== 9 || ix.accounts[1] !== EMBER_AUTHORITY || ix.accounts[2] !== owner) return "it moves tokens";
+      continue;
+    }
+    return `it calls ${ix.program}`;
+  }
+  return acts ? null : "it doesn't act for the owner";
+}
+
+async function register({ fetchImpl, rpc, owner }) {
+  const { ok, json } = await call(fetchImpl, "/v1/exchange/build-register-ixs", { method: "POST", body: { traderAuthority: owner, txFeePayer: owner } });
+  if (!ok || !Array.isArray(json?.instructions)) return refusal(502, "Phoenix couldn't set up your account right now.", "unavailable");
+  const transaction = await compile({ rpc, owner, instructions: json.instructions });
+  const wrong = phoenixRefusal(transaction, owner, { onboarder: json.traderOnboarder });
+  if (wrong) return { status: 502, body: { error: "The setup didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } };
+  return { status: 200, body: { step: "register", transaction, onboarder: json.traderOnboarder } };
+}
+
+async function moveDollars({ rpc, owner, usdc, direction }) {
+  const params = { authority: owner, traderPdaIndex: 0, traderSubaccountIndex: 0, amount: BigInt(usdc) };
+  const built = direction === "in" ? await client().ixs.buildDepositIxs(params) : await client().ixs.buildWithdrawIxs(params);
+  const transaction = await compile({ rpc, owner, instructions: built.instructions });
+  const wrong = phoenixRefusal(transaction, owner);
+  if (wrong) return { status: 502, body: { error: "The transfer didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } };
+  return { status: 200, body: { step: direction === "in" ? "deposit" : "withdraw", transaction, usd: usdc / 1e6 } };
+}
+
+async function isolatedOrder({ fetchImpl, rpc, owner, body }) {
+  const { ok, json } = await call(fetchImpl, "/v1/ix/place-isolated-market-order-enhanced", {
+    method: "POST",
+    body: { ...body, authority: owner, flightBuilderAuthority: BUILDER.authority, flightFeeCollectorTrader: BUILDER.trader },
+  });
+  if (!ok || !Array.isArray(json?.instructions)) return { refused: refusal(ok ? 502 : 400, said(json) || "Phoenix couldn't build this trade.", "refused") };
+  const transaction = await compile({ rpc, owner, instructions: json.instructions });
+  const wrong = phoenixRefusal(transaction, owner);
+  if (wrong) return { refused: { status: 502, body: { error: "The trade didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } } };
+  return { transaction, liquidation: num(json.estimatedLiquidationPriceUsd) };
+}
+
+const said = (json) => (typeof json?.error === "string" && json.error.length <= 200 ? json.error : "");
+
+/// The next step of opening a position. Called again after each step lands.
+export async function open({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetchImpl), owner, symbol, side, usd, leverage }) {
+  if (!solanaAddress(owner) || !["long", "short"].includes(side)) return refusal(400, "A market, a side and an owner are required.", "invalid");
+  const market = (await markets({ fetchImpl })).find((m) => m.symbol === symbol);
+  if (!market) return refusal(404, "That market isn't on Phoenix.", "missing");
+  const stake = Math.floor(Number(usd) * 100) / 100;
+  if (!(stake >= MIN_USD)) return refusal(400, `The smallest trade is $${MIN_USD}.`, "small");
+  const lev = Math.round(Number(leverage) * 10) / 10;
+  if (!(lev >= 1 && lev <= market.maxLeverage)) return refusal(400, `Leverage on ${market.name} runs up to ${market.maxLeverage}x.`, "leverage");
+  const q = quote(market, { side, usd: stake, leverage: lev });
+  if (!(q.quantity > 0)) return refusal(400, "That's too small for this market.", "small");
+
+  const held = await account({ fetchImpl, owner });
+  if (!held.registered) return register({ fetchImpl, rpc, owner });
+  const needed = Math.ceil(stake * 1e6) - Math.floor(held.idle * 1e6);
+  if (needed > 0) return moveDollars({ rpc, owner, usdc: needed, direction: "in" });
+
+  const built = await isolatedOrder({ fetchImpl, rpc, owner, body: { symbol, side: side === "long" ? "bid" : "ask", quantity: q.quantity, transferAmount: Math.floor(stake * 1e6) } });
+  if (built.refused) return built.refused;
+  return {
+    status: 200,
+    body: {
+      step: "order", transaction: built.transaction,
+      quote: { quantity: q.quantity, size: q.notional, liquidation: built.liquidation ?? q.liquidation, fee: q.fees.phoenix + q.fees.desk, stake },
+    },
+  };
+}
+
+/// The next step of closing a position whole: the position itself, then the dollars it frees
+/// back to the wallet as USDC.
+export async function close({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetchImpl), owner, symbol }) {
+  if (!solanaAddress(owner)) return refusal(400, "An owner is required.", "invalid");
+  const held = await account({ fetchImpl, owner });
+  // Desk opens isolated positions only; one held in the cross account was opened elsewhere.
+  const position = held.positions.find((p) => p.symbol === symbol && p.isolated);
+  if (!position && held.positions.some((p) => p.symbol === symbol)) return refusal(409, "This position was opened outside Desk. Close it on Phoenix.", "cross");
+  if (position) {
+    const built = await isolatedOrder({ fetchImpl, rpc, owner, body: { symbol, side: position.side === "long" ? "ask" : "bid", quantity: position.size, isReduceOnly: true } });
+    if (built.refused) return built.refused;
+    return { status: 200, body: { step: "close", transaction: built.transaction, receive: position.value } };
+  }
+  const idle = Math.floor(held.idle * 100) / 100;
+  if (idle >= 0.01) return moveDollars({ rpc, owner, usdc: Math.floor(idle * 1e6), direction: "out" });
+  return { status: 200, body: { step: "done" } };
+}
+
+/// Sends a signed step. Registration goes through Phoenix, which adds its onboarder's signature;
+/// everything else goes straight to Solana.
+export async function send({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetchImpl), owner, step, transaction, onboarder = null }) {
+  if (!STEPS.includes(step) || typeof transaction !== "string" || !/^[A-Za-z0-9+/]{100,4000}={0,2}$/.test(transaction)) return refusal(400, "A signed step is required.", "invalid");
+  const wrong = phoenixRefusal(transaction, owner, { onboarder: step === "register" ? onboarder : null });
+  if (wrong) return refusal(400, "That isn't a Phoenix step for this account.", "invalid");
+  if (step === "register") {
+    const { ok, json } = await call(fetchImpl, "/v1/exchange/send-register-ixs", { method: "POST", timeoutMs: 30_000, body: { traderAuthority: owner, txFeePayer: owner, transaction } });
+    if (!ok || !json?.signature) return refusal(502, said(json) || "Phoenix didn't open your account. Nothing was spent.", "rejected");
+    return { status: 200, body: { signature: String(json.signature) } };
+  }
+  try {
+    const signature = await rpc("sendTransaction", [transaction, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 5 }]);
+    return { status: 200, body: { signature: String(signature) } };
+  } catch (error) {
+    return refusal(502, /insufficient|0x1\b/i.test(String(error?.message)) ? "There isn't enough in your Solana wallet for this." : "Solana didn't take this. Nothing was spent.", "rejected");
+  }
+}
+
+// ---------- charts and traders ----------
+
+const INTERVALS = { "1m": [60_000, "1m"], "5m": [300_000, "5m"], "15m": [900_000, "15m"], "1h": [3_600_000, "1h"], "4h": [14_400_000, "4h"], "1d": [86_400_000, "1d"] };
+
+export async function candles({ fetchImpl = fetch, symbol, interval = "1h", count = 200, now = Date.now() }) {
+  const [step, timeframe] = INTERVALS[interval] ?? INTERVALS["1h"];
+  const from = now - step * Math.min(Math.max(Number(count) || 200, 10), 1000);
+  const { ok, json } = await call(fetchImpl, `/v1/candles_v2/${encodeURIComponent(symbol)}?timeframe=${timeframe}&from=${from}&to=${now}&limit=1000`);
+  if (!ok || !Array.isArray(json?.bars)) throw new Error("phoenix candles");
+  return json.bars.map((b) => ({ t: Math.floor(b.time / 1000), o: b.open, h: b.high, l: b.low, c: b.close, v: b.volumeQuote ?? 0 }));
+}
+
+export async function leaders({ fetchImpl = fetch, limit = 25 } = {}) {
+  const { ok, json } = await call(fetchImpl, `/v1/exchange/leaderboard?limit=200`);
+  if (!ok || !Array.isArray(json?.entries)) throw new Error("phoenix leaderboard");
+  return json.entries.map((e) => ({ owner: e.userPubkey, pnl: ui(e.pnl7d) ?? 0, volume: ui(e.volume7d) ?? 0, value: ui(e.currentAccountValue) ?? 0 }))
+    .filter((t) => t.pnl > 0 && t.volume > 0).sort((a, b) => b.pnl - a.pnl).slice(0, limit);
+}
+
+// ---------- route ----------
+
+const POSTS = new Set(["phx-open", "phx-close", "phx-send"]);
+
+export async function handlePhoenix(req, res, { fetchImpl = fetch, afterwards = (work) => work.catch(() => {}) } = {}) {
+  const view = String(req.query.view);
+  const posts = POSTS.has(view);
+  if (posts !== (req.method === "POST")) return res.status(405).json({ error: posts ? "POST required" : "GET required" });
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  try {
+    let out;
+    if (view === "phx-markets") {
+      res.setHeader("Cache-Control", "public, s-maxage=10, stale-while-revalidate=60");
+      out = { status: 200, body: { markets: await markets({ fetchImpl }), builderFee: BUILDER.feeBps / 10_000, minimum: MIN_USD } };
+    } else if (view === "phx-account") {
+      res.setHeader("Cache-Control", "no-store");
+      out = solanaAddress(req.query.owner) ? { status: 200, body: await account({ fetchImpl, owner: req.query.owner }) } : refusal(400, "A Solana address is required.", "invalid");
+    } else if (view === "phx-candles") {
+      res.setHeader("Cache-Control", "public, s-maxage=20, stale-while-revalidate=120");
+      out = { status: 200, body: { candles: await candles({ fetchImpl, symbol: String(req.query.symbol ?? ""), interval: String(req.query.interval ?? "1h"), count: req.query.count }) } };
+    } else if (view === "phx-leaders") {
+      res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=1800");
+      out = { status: 200, body: { traders: await leaders({ fetchImpl }) } };
+    } else if (view === "phx-open") {
+      res.setHeader("Cache-Control", "no-store");
+      out = await open({ fetchImpl, owner: body.owner, symbol: body.symbol, side: body.side, usd: body.usd, leverage: body.leverage });
+      if (out.status === 200 && out.body.step === "order") await expect({ transaction: out.body.transaction, kind: "phx-open", owner: body.owner, usd: out.body.quote.size, market: body.symbol });
+    } else if (view === "phx-close") {
+      res.setHeader("Cache-Control", "no-store");
+      out = await close({ fetchImpl, owner: body.owner, symbol: body.symbol });
+      if (out.status === 200 && out.body.step === "close") await expect({ transaction: out.body.transaction, kind: "phx-close", owner: body.owner, usd: out.body.receive ?? 0, market: body.symbol });
+    } else if (view === "phx-send") {
+      res.setHeader("Cache-Control", "no-store");
+      out = await send({ fetchImpl, owner: body.owner, step: body.step, transaction: body.transaction, onboarder: body.onboarder ?? null });
+      if (out.status === 200 && (body.step === "order" || body.step === "close")) afterwards(landed({ transaction: body.transaction, signature: out.body.signature }));
+    } else {
+      out = refusal(404, "Not found.", "missing");
+    }
+    return res.status(out.status).json(out.body);
+  } catch (error) {
+    console.warn(`phoenix ${view}: ${error?.message}`);
+    return res.status(502).json({ error: "Phoenix couldn't be reached right now.", reason: "unavailable" });
+  }
+}
