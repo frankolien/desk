@@ -320,7 +320,7 @@ struct MarketScreen: View {
         if model.hasDesk.value == true { return "In wallet · reconnect your desk to trade" }
         if let short = model.ausdShortfall {
             return short == model.minimumToOpenDesk
-                ? "In wallet · \(model.minimumToOpenDesk.display(fractionDigits: 0)) AUSD opens a desk"
+                ? "In wallet · $\(model.minimumToOpenDesk.display(fractionDigits: 0)) opens a desk"
                 : "In wallet · \(short.display()) more opens a desk"
         }
         return "In wallet · ready to open your desk"
@@ -1165,7 +1165,7 @@ struct PerpDetailScreen: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text((position.figures.unrealisedPnL.isNegative ? "" : "+") + position.figures.unrealisedPnL.display() + " AUSD")
+                    Text(position.figures.unrealisedPnL.signedDollars)
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle((position.figures.isProfit ? DeskColor.rise : DeskColor.fall).color)
                     Text(Percent.micros(position.figures.returnOnMarginMicros) + " on margin")

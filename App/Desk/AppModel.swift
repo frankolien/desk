@@ -417,7 +417,7 @@ final class AppModel {
             await refreshBalances()
             guard let deposit = walletAUSD.value ?? (hasDesk.value == true ? .zero : nil) else {
                 openingProblem = walletAUSD.lastFailure
-                    ?? "Your AUSD balance is still loading. Try again in a moment."
+                    ?? "Your balance is still loading. Try again in a moment."
                 return
             }
             let rest = PerplREST(configuration: try network.perpl())
@@ -565,7 +565,7 @@ final class AppModel {
             // waited out here rather than handed back as a second tap.
             for _ in 0..<5 where outcome.ausd.reason == "cooldown" {
                 if outcome.mon.arrived { await refreshUntilChanged() }
-                fundingStatus = "Agora's faucet is busy. Your AUSD is next in line…"
+                fundingStatus = "The test faucet is busy. Your test dollars are next in line…"
                 try await Task.sleep(for: .seconds(15))
                 outcome = try await faucet.fund(address)
             }
@@ -1046,7 +1046,7 @@ final class AppModel {
     func claimTestAUSD() async {
         guard let address, network.hasFaucet else { return }
         guard hasSetupGas else {
-            fundingProblem = "Add at least 0.05 MON before claiming test AUSD. It pays for setup gas."
+            fundingProblem = "Add at least 0.05 MON before claiming test dollars. It pays for setup gas."
             return
         }
         isWorking = true
@@ -1070,16 +1070,16 @@ final class AppModel {
                let data, let reason = FaucetRevert(selector: data) {
                 fundingProblem = switch reason {
                 case .cooldownActive: "The faucet was just used. Wait a minute, then try again."
-                case .recipientAlreadyFunded: "This wallet already has enough test AUSD."
-                case .transferFailed: "The faucet could not send test AUSD right now."
+                case .recipientAlreadyFunded: "This wallet already has enough test dollars."
+                case .transferFailed: "The faucet could not send test dollars right now."
                 }
             } else {
-                fundingProblem = "Test AUSD could not be claimed. Your wallet was not charged."
+                fundingProblem = "Test dollars could not be claimed. Your wallet was not charged."
             }
         } catch let failure as PasskeyFailure {
             fundingProblem = failure.sentence
         } catch {
-            fundingProblem = "Test AUSD could not be claimed. Your wallet was not charged."
+            fundingProblem = "Test dollars could not be claimed. Your wallet was not charged."
         }
     }
 
@@ -1110,10 +1110,10 @@ final class AppModel {
             return "That passkey belongs to a different wallet. Choose the one you signed in with."
 
         case OpeningSequence.Failure.belowMinimum(let deposit, let minimum):
-            return "Perpl needs at least \(minimum.display()) AUSD to open a desk, and "
+            return "Perpl needs at least $\(minimum.display()) to open a desk, and "
                 + "this would deposit \(deposit.display())."
         case OpeningSequence.Failure.insufficientCollateral(let held, let needed):
-            return "This wallet holds \(held.display()) AUSD and the deposit needs "
+            return "This wallet holds $\(held.display()) and the deposit needs "
                 + "\(needed.display()). Claim more from the faucet first."
         case let failure as PasskeyFailure:
             return failure.sentence
@@ -1175,14 +1175,14 @@ final class AppModel {
         do {
             await refreshBalances()
             guard let held = walletAUSD.value, held >= amount else {
-                deposit = .failed("Your wallet does not hold that much AUSD.")
+                deposit = .failed("Your wallet does not hold that much.")
                 return
             }
             let rest = PerplREST(configuration: try network.perpl())
             let context = try await rest.context()
             let addresses = try ExchangeAddresses(context: context, pinnedTo: network)
             guard let minimum = context.instances.first?.minDeposit, amount >= minimum else {
-                deposit = .failed("Perpl's minimum deposit is \(context.instances.first?.minDeposit?.display() ?? "—") AUSD.")
+                deposit = .failed("Perpl's minimum deposit is $\(context.instances.first?.minDeposit?.display() ?? "—").")
                 return
             }
             let rpc = MonadRPC(configuration: try network.rpc())
@@ -1216,7 +1216,7 @@ final class AppModel {
         } catch let failure as PasskeyFailure {
             deposit = .failed(failure.sentence)
         } catch {
-            deposit = .failed("AUSD could not be moved to your trading balance. Nothing was lost.")
+            deposit = .failed("The money could not be moved to your trading balance. Nothing was lost.")
         }
     }
 
@@ -1256,7 +1256,7 @@ final class AppModel {
             let addresses = try ExchangeAddresses(context: context, pinnedTo: network)
             if source == .trading,
                let minimum = context.instances.first?.minWithdraw, amount < minimum {
-                withdrawal = .failed("Perpl's smallest withdrawal is \(minimum.display()) AUSD.")
+                withdrawal = .failed("Perpl's smallest withdrawal is $\(minimum.display()).")
                 return
             }
 
@@ -1298,7 +1298,7 @@ final class AppModel {
         if let failure = error as? PasskeyFailure { return failure.sentence }
         switch stage {
         case .sending:
-            return "The AUSD reached your wallet but could not be sent on. It is still in your wallet."
+            return "The money reached your wallet but could not be sent on. It is still in your wallet."
         default:
             return "The withdrawal could not be sent. Your collateral has not moved."
         }

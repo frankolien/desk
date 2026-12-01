@@ -255,7 +255,7 @@ final class PhoenixPerps {
                     let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                     try await PhoenixAPI.send(signed, owner: owner, step: "register", onboarder: step.onboarder)
                 case "deposit":
-                    await progress("Moving dollars to Phoenix…")
+                    await progress("Moving money to Phoenix…")
                     let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                     try await PhoenixAPI.send(signed, owner: owner, step: "deposit", onboarder: nil)
                 default:
@@ -296,7 +296,7 @@ final class PhoenixPerps {
             for _ in 0..<4 {
                 let step = try await PhoenixAPI.close(owner: owner, symbol: position.symbol)
                 guard let transaction = step.transaction else { break }
-                await progress(step.step == "close" ? "Closing…" : "Moving dollars back…")
+                await progress(step.step == "close" ? "Closing…" : "Moving money back…")
                 let signed = try PredictionsAccount.read(transaction).signed(by: solana, following: SolanaPrograms.phoenixStep)
                 try await PhoenixAPI.send(signed, owner: owner, step: step.step, onboarder: nil)
                 if step.step == "close" { back = step.receive }

@@ -555,9 +555,9 @@ final class PredictionsAccount {
             } else if let least = Money(text: String(format: "%.2f", (covering * 100).rounded(.up) / 100)), least <= inWallet {
                 amount = inWallet
             } else {
-                throw BetsAPI.Failure(sentence: "There isn't enough AUSD for this. Add funds or pick a smaller amount.", reason: "funds")
+                throw BetsAPI.Failure(sentence: "There isn't enough in your balance for this. Add money or pick a smaller amount.", reason: "funds")
             }
-            progress("Moving \(amount.display()) AUSD…")
+            progress("Moving $\(amount.display())…")
             try await Self.topUp(amount, wallet: wallet, owner: owner, key: walletKey)
             progress("Almost there…")
             var arrived = false
@@ -567,7 +567,7 @@ final class PredictionsAccount {
                 try? await Task.sleep(for: .milliseconds(1_500))
             }
             if !arrived {
-                throw BetsAPI.Failure(sentence: "Your AUSD is on its way but hasn't landed yet. Try again in a moment.", reason: "slow")
+                throw BetsAPI.Failure(sentence: "Your money is on its way but hasn't landed yet. Try again in a moment.", reason: "slow")
             }
         }
 
@@ -658,11 +658,11 @@ final class PredictionsAccount {
             try? await Task.sleep(for: .milliseconds(1_500))
             guard let status = try? await AnyChainSendAPI.status(id: prepared.id) else { continue }
             if status.status == "failed" || status.status == "refunded" {
-                throw BetsAPI.Failure(sentence: "The AUSD couldn't be moved, so no bet was placed. It's back in your wallet.", reason: status.reason)
+                throw BetsAPI.Failure(sentence: "The money couldn't be moved, so no bet was placed. It's back in your wallet.", reason: status.reason)
             }
             if status.status == "filled" { return }
         }
-        throw BetsAPI.Failure(sentence: "Moving your AUSD is taking longer than usual. Nothing was bet; check your balance in a minute.", reason: "slow")
+        throw BetsAPI.Failure(sentence: "Moving your money is taking longer than usual. Nothing was bet; check your balance in a minute.", reason: "slow")
     }
 
     /// Moves AUSD from the wallet into the balance: an any-chain send to the balance's own
@@ -697,7 +697,7 @@ final class PredictionsAccount {
             try? await Task.sleep(for: .milliseconds(1_500))
             guard let status = try? await AnyChainSendAPI.status(id: prepared.id) else { continue }
             if status.status == "failed" || status.status == "refunded" {
-                throw BetsAPI.Failure(sentence: "The money couldn't be moved. Your AUSD is back in your wallet.", reason: status.reason)
+                throw BetsAPI.Failure(sentence: "The money couldn't be moved. It's back in your wallet.", reason: status.reason)
             }
             if status.status == "filled" { break }
             progress("On its way…")
@@ -768,7 +768,7 @@ final class PredictionsAccount {
             }
             let signed = try read(next.transaction).signed(by: key, allowing: SolanaPrograms.cashOut)
             if next.step == "swap", let request = next.request {
-                await progress("Converting to AUSD…")
+                await progress("Getting your money ready…")
                 try await BetsAPI.sendFuel(signed, request: request)
                 swapped = true
                 continue

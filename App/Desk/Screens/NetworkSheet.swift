@@ -20,9 +20,9 @@ struct NetworkSheet: View {
 
                 GlassSection(footer: "Spot buys and trader data always use mainnet, whichever you choose here.") {
                     option(.testnet, symbol: "testtube.2", tint: .teal,
-                           detail: "Free test MON and AUSD from Desk's faucet. Nothing you win or lose is real.")
+                           detail: "Free test MON and test dollars from Desk's faucet. Nothing you win or lose is real.")
                     option(.mainnet, symbol: "bolt.fill", tint: .orange,
-                           detail: "Real MON and AUSD. Send MON from an exchange and swap it for AUSD here. Profits and losses are real.")
+                           detail: "Real MON and dollars. Send MON from an exchange and swap it for dollars here. Profits and losses are real.")
                 }
             }
             .navigationTitle("Network")
@@ -57,7 +57,7 @@ struct NetworkSheet: View {
             Button("Use real funds") { switchTo(.mainnet) }
             Button("Stay on testnet", role: .cancel) {}
         } message: {
-            Text("Deposits, trades and withdrawals will move real MON and AUSD.")
+            Text("Deposits, trades and withdrawals will move real MON and dollars.")
         }
     }
 

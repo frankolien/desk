@@ -46,11 +46,11 @@ struct ServerCopySheet: View {
                 }
 
                 GlassSection("Limits", footer: "Starts roomy enough for the rules you have. Raising a limit later needs Face ID again; lowering one doesn't.") {
-                    stepper("Most margin per copy", \.maxMarginPerTrade, unit: "AUSD", step: 10, range: floor.maxMarginPerTrade...10_000)
+                    stepper("Most margin per copy", \.maxMarginPerTrade, unit: "dollars", step: 10, range: floor.maxMarginPerTrade...10_000)
                     stepper("Most leverage", \.maxLeverage, unit: "×", step: 1, range: floor.maxLeverage...50)
                     stepper("Open copies at once", \.maxOpenCopies, unit: "", step: 1, range: floor.maxOpenCopies...50)
-                    stepper("Most open in total", \.maxOpenNotional, unit: "AUSD", step: 100, range: floor.maxOpenNotional...100_000)
-                    stepper("Daily loss cap", \.maxDailyLoss, unit: "AUSD", step: 10, range: floor.maxDailyLoss...10_000)
+                    stepper("Most open in total", \.maxOpenNotional, unit: "dollars", step: 100, range: floor.maxOpenNotional...100_000)
+                    stepper("Daily loss cap", \.maxDailyLoss, unit: "dollars", step: 10, range: floor.maxDailyLoss...10_000)
                     stepper("Orders per hour", \.maxOrdersPerHour, unit: "", step: 5, range: floor.maxOrdersPerHour...200)
                 }
 

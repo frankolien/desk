@@ -214,7 +214,7 @@ private struct ActivityRow: View {
             ? "\(entry.counterparty.prefix(6))…\(entry.counterparty.suffix(4))" : entry.counterparty
         switch entry.label {
         case "perpl": return entry.isReceived ? "From Perpl" : "To Perpl"
-        case "faucet": return "From Agora faucet"
+        case "faucet": return "From test faucet"
         case "relay": return "Via Relay"
         default: return entry.isReceived ? "From \(short)" : "To \(short)"
         }
@@ -229,7 +229,7 @@ private struct ActivityRow: View {
         case 1_000...: String(format: "%.1fK", value / 1_000)
         default: value.formatted(.number.precision(.fractionLength(0...2)))
         }
-        return "\(sign)\(body) \(entry.symbol)"
+        return ["AUSD", "USDC"].contains(entry.symbol.uppercased()) ? "\(sign)$\(body)" : "\(sign)\(body) \(entry.symbol)"
     }
 
     var body: some View {

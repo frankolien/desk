@@ -286,7 +286,7 @@ struct SolanaPerpDetailScreen: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(String(format: "%+.2f AUSD", position.pnl))
+                    Text(signedDollarText(position.pnl))
                         .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(tint)
                         .contentTransition(.numericText())
@@ -313,7 +313,7 @@ struct SolanaPerpDetailScreen: View {
                 if acting == position.id, let working {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text(working) }
                 } else {
-                    Text(String(format: "Close · %.2f AUSD back", max(0, position.value)))
+                    Text(String(format: "Close · $%.2f back", max(0, position.value)))
                 }
             }
             .deskSecondaryButton()
@@ -511,7 +511,7 @@ struct SolanaPerpDetailScreen: View {
             do {
                 let received = try await account.close(position, model: app) { working = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                withAnimation(.snappy) { said = String(format: "%.2f AUSD back in your balance", received ?? position.value) }
+                withAnimation(.snappy) { said = String(format: "$%.2f back in your balance", received ?? position.value) }
                 Task { try? await Task.sleep(for: .seconds(4)); withAnimation(.easeOut) { said = nil } }
             } catch {
                 problem = PredictionsAccount.sentence(for: error)

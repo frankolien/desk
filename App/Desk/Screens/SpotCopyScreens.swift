@@ -35,7 +35,7 @@ struct SpotCopyButton: View {
 
     private var summary: String {
         guard let rules else { return "Their token buys and sells, from your wallet, while your phone sleeps" }
-        var parts = [rules.sizing == .fixed ? "\(Int(rules.amount)) AUSD a buy" : "Their size, up to \(Int(rules.maxPerBuy)) AUSD"]
+        var parts = [rules.sizing == .fixed ? "$\(Int(rules.amount)) a buy" : "Their size, up to $\(Int(rules.maxPerBuy))"]
         parts.append(rules.copySells ? "sells with them" : "buys only")
         return parts.joined(separator: " · ")
     }
@@ -76,7 +76,7 @@ struct SpotCopySheet: View {
                         TraderAvatar(address: leader, size: 38)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name).font(.headline).lineLimit(1)
-                            Text("Copies their token trades on Monad, paid in AUSD").font(.caption).foregroundStyle(.secondary)
+                            Text("Copies their token trades on Monad, paid in dollars").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -84,7 +84,7 @@ struct SpotCopySheet: View {
                 if !isOn {
                     GlassSection {
                         point("moon.zzz.fill", "Copies while your phone sleeps", "Desk's server sees their trade and copies it within seconds, day and night.")
-                        point("lock.shield.fill", "Your wallet, your keys", "Desk's key can only swap AUSD for what they buy, and back, through 0x. It can't withdraw, and it never touches your other tokens.")
+                        point("lock.shield.fill", "Your wallet, your keys", "Desk's key can only swap dollars for what they buy, and back, through 0x. It can't withdraw, and it never touches your other tokens.")
                         point("checkmark.seal.fill", "Limits on-chain", "Face ID signs the limits below into your wallet. Nothing, Desk included, can spend past them.")
                         point("xmark.circle", "Ends on its own", "It stops by itself after the time you pick, or the moment you turn it off.")
                     }
@@ -120,8 +120,8 @@ struct SpotCopySheet: View {
 
                 if !isOn {
                     GlassSection("Limits you sign", footer: "For every wallet you copy together. Changing them later needs Face ID again.") {
-                        Stepper(value: $limits.perTrade, in: 5...5_000, step: limits.perTrade < 50 ? 5 : 25) { row("Most per buy", "\(limits.perTrade) AUSD") }
-                        Stepper(value: $limits.perDay, in: max(limits.perTrade, 10)...50_000, step: limits.perDay < 200 ? 10 : 100) { row("Most per day", "\(limits.perDay) AUSD") }
+                        Stepper(value: $limits.perTrade, in: 5...5_000, step: limits.perTrade < 50 ? 5 : 25) { row("Most per buy", "$\(limits.perTrade)") }
+                        Stepper(value: $limits.perDay, in: max(limits.perTrade, 10)...50_000, step: limits.perDay < 200 ? 10 : 100) { row("Most per day", "$\(limits.perDay)") }
                         GlassRow("Runs for") {
                             Picker("Runs for", selection: $days) {
                                 Text("7 days").tag(7)
@@ -200,7 +200,7 @@ struct SpotCopySheet: View {
         var parts: [String] = []
         if let bps = spot.feeBps, bps > 0 {
             let percent = Double(bps) / 100
-            parts.append("Desk takes \(percent.formatted(.number.precision(.fractionLength(0...2))))% of each copied trade, in AUSD, and pays the network fees.")
+            parts.append("Desk takes \(percent.formatted(.number.precision(.fractionLength(0...2))))% of each copied trade, in dollars, and pays the network fees.")
         } else {
             parts.append("Desk pays the network fees for every copy.")
         }
@@ -210,7 +210,7 @@ struct SpotCopySheet: View {
     }
 
     private func limitsLine(_ limits: SpotCopyProtocol.Limits) -> String {
-        var parts = ["Up to \(limits.perTrade) AUSD a buy", "\(limits.perDay) a day"]
+        var parts = ["Up to $\(limits.perTrade) a buy", "\(limits.perDay) a day"]
         if let left = spot.remainingToday { parts.append("\(Int(left)) left today") }
         return parts.joined(separator: " · ")
     }
@@ -248,7 +248,7 @@ struct SpotCopySheet: View {
 
     private func amountStepper(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
         Stepper(value: value, in: range, step: value.wrappedValue < 50 ? 5 : 25) {
-            row(title, "\(Int(value.wrappedValue)) AUSD")
+            row(title, "$\(Int(value.wrappedValue))")
         }
     }
 
@@ -295,7 +295,7 @@ struct SpotCopyActivityScreen: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle).font(.headline)
                         if let current = spot.limits {
-                            Text("Up to \(current.perTrade) AUSD a buy · \(current.perDay) a day").font(.caption).foregroundStyle(.secondary)
+                            Text("Up to $\(current.perTrade) a buy · \(current.perDay) a day").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
@@ -334,7 +334,7 @@ struct SpotCopyActivityScreen: View {
                         Text(entry?.name ?? "\(address.prefix(6))…\(address.suffix(4))").font(.subheadline).lineLimit(1)
                         Spacer()
                         if let rules = entry?.rules {
-                            Text(rules.sizing == .fixed ? "\(Int(rules.amount)) AUSD" : "≤ \(Int(rules.maxPerBuy)) AUSD").font(.caption).foregroundStyle(.secondary)
+                            Text(rules.sizing == .fixed ? "$\(Int(rules.amount))" : "≤ $\(Int(rules.maxPerBuy))").font(.caption).foregroundStyle(.secondary)
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
@@ -396,7 +396,7 @@ struct SpotCopyActivityScreen: View {
     private var statusFooter: String? {
         if let error = spot.snapshot?.copier.error { return error }
         var parts: [String] = []
-        if let left = spot.remainingToday { parts.append("\(Int(left)) AUSD left to copy today") }
+        if let left = spot.remainingToday { parts.append("$\(Int(left)) left to copy today") }
         if let expiry = spot.expiry { parts.append("ends \(expiry.formatted(date: .abbreviated, time: .omitted))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -416,8 +416,8 @@ struct SpotCopyActivityScreen: View {
     private func title(_ row: SpotCopier.LogRow) -> String {
         let symbol = row.symbol ?? "token"
         switch (row.status, row.side) {
-        case ("copied", "buy"): return "Bought \(symbol) for \(String(format: "%.2f", row.ausd ?? 0)) AUSD"
-        case ("copied", "sell"): return "Sold \(symbol) for \(String(format: "%.2f", row.ausd ?? 0)) AUSD"
+        case ("copied", "buy"): return "Bought \(symbol) for $\(String(format: "%.2f", row.ausd ?? 0))"
+        case ("copied", "sell"): return "Sold \(symbol) for $\(String(format: "%.2f", row.ausd ?? 0))"
         case ("skipped", _): return "Didn't copy \(symbol) \(row.side ?? "")"
         case ("failed", "enable"), ("failed", "disable"), ("failed", "limits"): return "Couldn't change Auto-Copy"
         case ("failed", _): return "Couldn't copy \(symbol) \(row.side ?? "")"
@@ -451,10 +451,10 @@ struct SpotCopyActivityScreen: View {
             GlassPage {
                 GlassSection("Limits you sign", footer: "Face ID signs these into your wallet; Desk relays them.") {
                     Stepper(value: $limits.perTrade, in: 5...5_000, step: limits.perTrade < 50 ? 5 : 25) {
-                        HStack { Text("Most per buy"); Spacer(); Text("\(limits.perTrade) AUSD").foregroundStyle(.secondary) }
+                        HStack { Text("Most per buy"); Spacer(); Text("$\(limits.perTrade)").foregroundStyle(.secondary) }
                     }
                     Stepper(value: $limits.perDay, in: max(limits.perTrade, 10)...50_000, step: limits.perDay < 200 ? 10 : 100) {
-                        HStack { Text("Most per day"); Spacer(); Text("\(limits.perDay) AUSD").foregroundStyle(.secondary) }
+                        HStack { Text("Most per day"); Spacer(); Text("$\(limits.perDay)").foregroundStyle(.secondary) }
                     }
                     GlassRow("Runs for") {
                         Picker("Runs for", selection: $days) {

@@ -40,9 +40,9 @@ struct AccountScreen: View {
                             SettingsRow(
                                 icon: "dollarsign",
                                 tint: .green,
-                                title: "AUSD balances",
+                                title: "Balances",
                                 subtitle: "Fund your wallet or trading balance",
-                                value: model.collateral.value.map { "\($0.display()) AUSD" },
+                                value: model.collateral.value.map { "$\($0.display())" },
                                 action: { showsFunding = true }
                             )
 
@@ -348,7 +348,7 @@ struct AccountScreen: View {
                         }
                     }
                 } message: {
-                    Text("Turns off copying on Desk's server, then removes your Desk profile, alerts and this iPhone's keys. Your wallet and Perpl account live on-chain and stay; your passkey still opens them. Withdraw your AUSD first if you won't sign in again.")
+                    Text("Turns off copying on Desk's server, then removes your Desk profile, alerts and this iPhone's keys. Your wallet and Perpl account live on-chain and stay; your passkey still opens them. Withdraw your dollars first if you won't sign in again.")
                 }
             if let deleteProblem {
                 Text(deleteProblem)
@@ -411,7 +411,7 @@ struct AccountScreen: View {
 
     private var walletBalanceText: String {
         let amount = model.walletAUSD.value?.display() ?? "—"
-        return "\(amount) AUSD wallet"
+        return "$\(amount) wallet"
     }
 
     private struct PerplPage: Identifiable {

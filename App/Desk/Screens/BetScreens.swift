@@ -170,7 +170,7 @@ struct BetTicketSheet: View {
         .animation(.snappy(duration: 0.18), value: amount)
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
-            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
+            Text(String(format: "$%.2f", balance)).monospacedDigit()
             Button("Add funds", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
@@ -236,9 +236,9 @@ struct BetTicketSheet: View {
     private var details: some View {
         VStack(spacing: 13) {
             detail("Size", stake > 0 ? String(format: "%.2f shares", shares) : nil)
-            detail("Payout", stake > 0 ? String(format: "%.2f AUSD", shares) : nil)
-            detail("Est. fees", stake > 0 ? String(format: "%.2f AUSD", fees) : nil)
-            detail("Profit", stake > 0 ? String(format: "%+.2f AUSD", shares - stake) : nil)
+            detail("Payout", stake > 0 ? String(format: "$%.2f", shares) : nil)
+            detail("Est. fees", stake > 0 ? String(format: "$%.2f", fees) : nil)
+            detail("Profit", stake > 0 ? signedDollarText(shares - stake) : nil)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 16)
@@ -340,7 +340,7 @@ struct BetTicketSheet: View {
                 .symbolEffect(.bounce, value: filled)
             Text("Bet placed").font(.system(size: 28, weight: .bold, design: .rounded))
             Text(filled
-                 ? String(format: "%.2f shares of %@ · pays %.2f AUSD if %@ wins", held(bet), name, held(bet), name)
+                 ? String(format: "%.2f shares of %@ · pays $%.2f if %@ wins", held(bet), name, held(bet), name)
                  : String(format: "%@ at about %@ · filling…", name, UpDownScreen.cents(bet.price ?? picked.price)))
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -531,7 +531,7 @@ struct YourBets: View {
         Task {
             do {
                 let arrived = try await account.cashOut(bet, model: app) { working = $0 }
-                announce(String(format: "Sold. %.2f AUSD is in your balance", arrived ?? bet.value ?? 0))
+                announce(String(format: "Sold. $%.2f is in your balance", arrived ?? bet.value ?? 0))
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
             }
@@ -549,7 +549,7 @@ struct YourBets: View {
             do {
                 let total = won.reduce(0) { $0 + ($1.payout ?? $1.value ?? 0) }
                 let arrived = try await account.collectAll(model: app) { working = $0 }
-                announce(String(format: "Collected. %.2f AUSD is in your balance", arrived ?? total))
+                announce(String(format: "Collected. $%.2f is in your balance", arrived ?? total))
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
             }
@@ -611,8 +611,8 @@ struct PredictionsTopUpSheet: View {
                     .disabled(progress != nil)
                 }
                 Section {
-                    if trading.isZero { LabeledContent("Wallet", value: "\(wallet.display()) AUSD") }
-                    LabeledContent("Predictions balance", value: String(format: "%.2f AUSD", account.dollars))
+                    if trading.isZero { LabeledContent("Wallet", value: "$\(wallet.display())") }
+                    LabeledContent("Predictions balance", value: String(format: "$%.2f", account.dollars))
                 } footer: {
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
@@ -658,7 +658,7 @@ struct PredictionsTopUpSheet: View {
     private var buttonTitle: String {
         if lacksGas { return "Moving trading money needs a little MON" }
         if tooMuch { return available.isZero ? "Nothing to add from \(source == .wallet ? "your wallet" : "trading")" : "More than you have in \(source == .wallet ? "your wallet" : "trading")" }
-        return "Add \(requested?.display() ?? "") AUSD"
+        return "Add $\(requested?.display() ?? "")"
     }
 
     private var footer: String {
@@ -666,7 +666,7 @@ struct PredictionsTopUpSheet: View {
             ? "Comes out of trading into your wallet first (one Face ID), then on to predictions (another). About 20 seconds."
             : "Arrives in about 10 seconds. Desk pays the network fee."
         if firstTime, let fuel = account.overview?.fuel {
-            text += String(format: " Your first bet uses %.2f AUSD of this once, to set the balance up.", fuel)
+            text += String(format: " Your first bet uses $%.2f of this once, to set the balance up.", fuel)
         }
         return text
     }
@@ -725,10 +725,10 @@ struct PredictionsCashOutSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Predictions balance", value: String(format: "%.2f AUSD", account.dollars))
+                    LabeledContent("Predictions balance", value: String(format: "$%.2f", account.dollars))
                     if finished {
                         Label {
-                            Text(arrived.map { String(format: "%.2f AUSD is in your wallet", $0) } ?? "Sent to your wallet")
+                            Text(arrived.map { String(format: "$%.2f is in your wallet", $0) } ?? "Sent to your wallet")
                         } icon: {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(DeskColor.rise.color)
                         }
@@ -737,7 +737,7 @@ struct PredictionsCashOutSheet: View {
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(DeskColor.fall.color)
                     } else if !finished {
-                        Text("All of it goes back to your wallet as AUSD, in a few seconds. About 0.3% is lost to the conversion on the way."
+                        Text("All of it goes back to your wallet as dollars, in a few seconds. About 0.3% is lost to the conversion on the way."
                              + (openBets > 0 ? " Your \(openBets == 1 ? "open bet stays" : "\(openBets) open bets stay") in place." : ""))
                     }
                 }
@@ -752,7 +752,7 @@ struct PredictionsCashOutSheet: View {
                 Button(action: finished ? { dismiss() } : cashOut) {
                     HStack(spacing: 8) {
                         if progress != nil { ProgressView().controlSize(.small) }
-                        Text(progress ?? (finished ? "Done" : String(format: "Cash out %.2f AUSD", account.dollars)))
+                        Text(progress ?? (finished ? "Done" : String(format: "Cash out $%.2f", account.dollars)))
                     }
                     .frame(maxWidth: .infinity)
                 }

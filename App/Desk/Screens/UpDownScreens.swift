@@ -874,7 +874,7 @@ struct UpDownScreen: View {
                 Spacer()
                 // Leftover from a top-up waits here for the next bet; it can go back any time.
                 if winnings == 0, account.dollars >= 1 {
-                    Button(String(format: "%.2f AUSD to wallet", account.dollars), systemImage: "arrow.down.to.line") { showsCashOut = true }
+                    Button(String(format: "$%.2f to wallet", account.dollars), systemImage: "arrow.down.to.line") { showsCashOut = true }
                         .deskSecondaryButton()
                         .controlSize(.small)
                         .monospacedDigit()

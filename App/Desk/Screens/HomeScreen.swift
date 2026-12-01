@@ -82,7 +82,7 @@ struct HomeScreen: View {
 
     private var totalPrimary: String {
         guard let total, DisplayCurrency.shared.code != "USD" else { return totalInCurrency }
-        return total.display() + " AUSD"
+        return total.dollars
     }
 
     private var totalLocal: String? {
@@ -542,13 +542,13 @@ struct HomeScreen: View {
 
     private var scrubbedBalance: String? {
         guard chartMode == .balance, let scrubbed, let money = Self.money(scrubbed.value) else { return nil }
-        return DisplayCurrency.shared.code != "USD" ? money.display() + " AUSD" : DisplayCurrency.shared.format(money)
+        return DisplayCurrency.shared.code != "USD" ? money.dollars : DisplayCurrency.shared.format(money)
     }
 
     /// AUSD, like the total above it, unless the display currency is USD.
     private func captionMoney(_ money: Money) -> String {
         guard DisplayCurrency.shared.code != "USD" else { return DisplayCurrency.shared.format(money, signed: true) }
-        return (money.isNegative ? "" : "+") + money.display() + " AUSD"
+        return money.signedDollars
     }
 
     private var portfolioCaption: some View {
@@ -568,7 +568,7 @@ struct HomeScreen: View {
                 Text(chartMode == .pnl ? "P&L · \(range.caption)" : "balance · \(range.caption)")
                     .foregroundStyle(DeskColor.nightMuted.color)
             } else {
-                Text(model.network.holdsRealFunds ? "AUSD" : "AUSD · Testnet").foregroundStyle(DeskColor.nightMuted.color)
+                Text(model.network.holdsRealFunds ? "Dollars" : "Test dollars").foregroundStyle(DeskColor.nightMuted.color)
             }
         }
         .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -651,7 +651,7 @@ struct HomeScreen: View {
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                     Text(returning ? "Your Perpl account is still there. One Face ID adds a key for this phone."
-                         : mainnet ? "Add AUSD, then one Face ID opens it."
+                         : mainnet ? "Add dollars, then one Face ID opens it."
                          : "Get free test funds, then open your Perpl account.")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(DeskColor.nightMuted.color)
@@ -808,7 +808,7 @@ struct HomeScreen: View {
                     mark: { MarketTokenLogo(symbol: position.market.symbol, size: 40, venue: true) },
                     title: "\(position.figures.side == .long ? "Long" : "Short") \(position.market.symbol) · \(position.figures.leverageHundredths / 100)×",
                     subtitle: positionSubtitle(position.figures),
-                    value: hidesBalance ? "•••••" : (position.figures.unrealisedPnL.isNegative ? "" : "+") + position.figures.unrealisedPnL.display() + " AUSD",
+                    value: hidesBalance ? "•••••" : position.figures.unrealisedPnL.signedDollars,
                     detail: Self.percent(position.figures.returnOnMarginMicros) + " on margin",
                     tint: position.figures.isProfit ? DeskColor.rise : DeskColor.fall) {
                         market.select(position.market)
@@ -832,7 +832,7 @@ struct HomeScreen: View {
                     mark: { MarketTokenLogo(symbol: position.market, size: 40, jupiter: true) },
                     title: "\(position.isLong ? "Long" : "Short") \(position.market) · \(Int(position.leverage.rounded()))×",
                     subtitle: solanaSubtitle(position),
-                    value: hidesBalance ? "•••••" : String(format: "%+.2f AUSD", position.pnl),
+                    value: hidesBalance ? "•••••" : signedDollarText(position.pnl),
                     detail: String(format: "%+.1f%% on margin", position.pnlPercent),
                     tint: position.pnl >= 0 ? DeskColor.rise : DeskColor.fall) {
                         openSolanaPerp = position.market
@@ -877,7 +877,7 @@ struct HomeScreen: View {
                     mark: { MarketTokenLogo(symbol: symbol, size: 40) },
                     title: "\(trade.isLong ? "Long" : "Short") \(symbol) · \(trade.leverageHundredths / 100)×",
                     subtitle: "Closed " + trade.closedAt.formatted(.dateTime.day().month(.abbreviated)),
-                    value: hidesBalance ? "•••••" : pnl.map { ($0.isNegative ? "" : "+") + $0.display() + " AUSD" } ?? Unavailable.text,
+                    value: hidesBalance ? "•••••" : pnl.map { $0.signedDollars } ?? Unavailable.text,
                     detail: nil,
                     tint: (pnl?.isNegative ?? false) ? DeskColor.fall : DeskColor.rise,
                     chevron: expanded ? .up : .down) {

@@ -58,7 +58,7 @@ struct USDCSwapSheet: View {
         HStack(spacing: 12) {
             TokenLogo(asset: .ausd, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Swap USDC for AUSD").font(.system(size: 22, weight: .heavy, design: .rounded))
+                Text("Swap USDC for dollars").font(.system(size: 22, weight: .heavy, design: .rounded))
                 Text("On Monad through 0x · lands in your wallet")
                     .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
@@ -101,8 +101,8 @@ struct USDCSwapSheet: View {
 
     private var receipt: some View {
         VStack(spacing: 9) {
-            row("You receive", value: flow.quoted.map { "≈ \($0.receive.amount ?? "—") AUSD" }, emphasised: true)
-            row("At least", value: flow.quoted.map { "\($0.receive.minimum ?? "—") AUSD" })
+            row("You receive", value: flow.quoted.map { "≈ \($0.receive.amount ?? "—") dollars" }, emphasised: true)
+            row("At least", value: flow.quoted.map { "\($0.receive.minimum ?? "—") dollars" })
             row("Network fee", value: flow.quoted.map { "\($0.feeMON ?? "—") MON" })
             row("Arrives in", value: flow.quoted.map { _ in "This block" })
         }
@@ -127,11 +127,11 @@ struct USDCSwapSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             step("Signed with Face ID", state: flow.phase.stepState(0))
             step("Approved USDC for exactly this swap", state: flow.phase.stepState(1))
-            step("Swapped for AUSD on Monad", state: flow.phase.stepState(2))
+            step("Swapped for dollars on Monad", state: flow.phase.stepState(2))
             switch flow.phase {
             case .done(let receipt):
                 TradeReceiptCard(
-                    title: "Swapped for \(receipt.received.display()) AUSD",
+                    title: "Swapped for $\(receipt.received.display())",
                     rows: [("Paid", "\(amount) USDC"), ("On", "Monad mainnet"), ("Network fee", flow.quoted.map { "\($0.feeMON ?? "—") MON" } ?? "—")],
                     hash: receipt.hash, link: model.network.explorer.appending(path: "tx/\(receipt.hash)"))
                     .padding(.top, 4)

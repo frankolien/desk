@@ -43,7 +43,7 @@ final class GestureTests: XCTestCase {
 
     func testSwapSheetDismissesFromItsMiddle() {
         let app = launch(["-stage", "market", "-open-swap"])
-        let marker = app.buttons["MON → AUSD"]
+        let marker = app.buttons["MON → dollars"]
         XCTAssertTrue(marker.waitForExistence(timeout: 25), "the swap sheet never appeared")
         flickDown(app)
         assertGone(marker, "the swap sheet")

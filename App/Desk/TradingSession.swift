@@ -92,7 +92,7 @@ final class TradingSession {
               let filled = market.size(fill.filledRaw) else { return "Filled" }
         let decimals = market.config.priceDecimals
         let price = market.price(fill.priceRaw).map { " at \($0.display(fractionDigits: decimals))" } ?? ""
-        let fee = Money(raw: fill.feeRaw).map { " · fee \($0.display()) AUSD" } ?? ""
+        let fee = Money(raw: fill.feeRaw).map { " · fee $\($0.display())" } ?? ""
         let amount = filled.display(fractionDigits: filled.decimals)
         let verb = fill.isClose ? "Closed" : "Filled"
         guard fill.isPartial, let asked = market.size(fill.originalRaw) else {

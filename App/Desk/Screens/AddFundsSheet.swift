@@ -47,12 +47,12 @@ struct AddFundsSheet: View {
                         }
                     } else {
                         NavigationLink(value: DepositNetwork.monad) {
-                            way("Receive test AUSD", detail: "Send test AUSD to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
+                            way("Receive test dollars", detail: "Send test dollars to this wallet", icon: DepositIcon(symbol: "qrcode", color: .indigo, bounce: appeared))
                         }
                     }
                     if model.network.hasFaucet {
                         Button { Task { await model.fundWallet() } } label: {
-                            way(model.isWorking ? "Sending test funds…" : "Get test AUSD", detail: "Free test funds from the faucet", icon: DepositIcon(symbol: "sparkles", color: .orange, bounce: appeared))
+                            way(model.isWorking ? "Sending test funds…" : "Get test dollars", detail: "Free test funds from the faucet", icon: DepositIcon(symbol: "sparkles", color: .orange, bounce: appeared))
                         }
                         .disabled(model.isWorking)
                     }
@@ -96,7 +96,7 @@ struct AddFundsSheet: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
                         Text("Add funds").font(.headline)
-                        Text("\(wallet.display()) AUSD").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("$\(wallet.display())").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
@@ -194,7 +194,7 @@ struct AddFundsSheet: View {
                 Label(sentence, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
             }
             if case .sent = model.deposit {
-                Label("AUSD is now available to trade.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Your money is now available to trade.", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
             if let sentence = model.fundingStatus ?? model.openingStep.map(FundScreen.stepSentence) {
                 Label(sentence, systemImage: "hourglass").foregroundStyle(.secondary)
@@ -207,14 +207,14 @@ struct AddFundsSheet: View {
         if model.hasTradingAccount, wallet.isZero {
             EmptyView()
         } else if model.hasTradingAccount {
-            action(model.deposit.isBusy ? "Moving AUSD…" : "Move \(wallet.display()) AUSD to trading",
+            action(model.deposit.isBusy ? "Moving dollars…" : "Move $\(wallet.display()) to trading",
                    enabled: wallet != .zero && !model.deposit.isBusy, busy: model.deposit.isBusy) {
                 Task { await model.depositAUSD(wallet) }
             }
         } else if let short = model.ausdShortfall {
             VStack(spacing: 6) {
                 action("Open desk", enabled: false, busy: false) {}
-                Text("Perpl opens a desk from \(model.minimumToOpenDesk.display(fractionDigits: 0)) AUSD. \(short.display()) more to go.")
+                Text("Perpl opens a desk from $\(model.minimumToOpenDesk.display(fractionDigits: 0)). \(short.display()) more to go.")
                     .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -228,7 +228,7 @@ struct AddFundsSheet: View {
         } else {
             action(model.hasDesk.value == true
                    ? (model.isWorking ? "Reconnecting your desk…" : "Reconnect your desk")
-                   : (model.isWorking ? "Opening your desk…" : "Open desk with \(wallet.display()) AUSD"),
+                   : (model.isWorking ? "Opening your desk…" : "Open desk with $\(wallet.display())"),
                    enabled: !model.isWorking, busy: model.isWorking) {
                 Task { await model.openDesk() }
             }
@@ -394,7 +394,7 @@ private struct DepositNetworkList: View {
                     }
                 }
             } footer: {
-                Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
+                Text("Pick the network the money is on now. Whatever you send turns into dollars in your balance.")
             }
         }
         .fitsSheet(DepositNetwork.choose.rawValue, into: $heights)
@@ -459,7 +459,7 @@ private struct DepositNetworkPicker: View {
                         .buttonStyle(.plain)
                     }
                 } footer: {
-                    Text("Pick the network the money is on now. Whatever you send turns into AUSD in your balance.")
+                    Text("Pick the network the money is on now. Whatever you send turns into dollars in your balance.")
                 }
             }
             .navigationTitle("Select network")
@@ -538,10 +538,10 @@ private struct CashDepositView: View {
     }
 
     private var summary: String {
-        guard isBank else { return value > 0 ? "You get about \(String(format: "%.2f", value)) AUSD, before fees" : "Arrives as AUSD in your balance" }
+        guard isBank else { return value > 0 ? "You get about $\(String(format: "%.2f", value)), before fees" : "Arrives as dollars in your balance" }
         if let limit { return limit }
-        guard let rate = bank.rate, let get = bank.usdc(for: naira) else { return "Arrives as AUSD in your balance" }
-        return "You get about \(String(format: "%.2f", get)) AUSD · \(Naira.text(rate.rounded())) per dollar"
+        guard let rate = bank.rate, let get = bank.usdc(for: naira) else { return "Arrives as dollars in your balance" }
+        return "You get about $\(String(format: "%.2f", get)) · \(Naira.text(rate.rounded())) per dollar"
     }
 
     private func getBankDetails() {

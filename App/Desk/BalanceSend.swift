@@ -58,7 +58,7 @@ enum BalanceSend {
                 let transaction = try PredictionsAccount.read(step.transaction)
                 switch step.step {
                 case "swap":
-                    await progress("Getting your dollars ready…")
+                    await progress("Getting your money ready…")
                     let signed = try transaction.signed(by: solana, allowing: SolanaPrograms.quotedSwap)
                     try await BetsAPI.sendFuel(signed, request: step.request ?? "")
                     try? await Task.sleep(for: .seconds(3))
@@ -78,7 +78,7 @@ enum BalanceSend {
                     throw BetsAPI.Failure(sentence: "This send didn't check out. Nothing was signed.", reason: "mismatch")
                 }
             }
-            throw BetsAPI.Failure(sentence: "Your dollars weren't ready in time. Try again in a moment.", reason: "slow")
+            throw BetsAPI.Failure(sentence: "Your money wasn't ready in time. Try again in a moment.", reason: "slow")
         }
     }
 
@@ -88,7 +88,7 @@ enum BalanceSend {
         components.queryItems = [.init(name: "view", value: "bet-cash-status"), .init(name: "id", value: request)]
         let (data, _) = try await URLSession.shared.data(from: components.url!)
         let status = try JSONDecoder().decode(Status.self, from: data).status
-        if status == "failed" { throw BetsAPI.Failure(sentence: "Relay couldn't deliver it, so the dollars came back to your balance.", reason: "refunded") }
+        if status == "failed" { throw BetsAPI.Failure(sentence: "Relay couldn't deliver it, so the money came back to your balance.", reason: "refunded") }
         return status == "filled"
     }
 

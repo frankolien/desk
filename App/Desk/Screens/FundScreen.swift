@@ -169,7 +169,7 @@ struct FundScreen: View {
                             .font(.system(size: 25, weight: .bold, design: .rounded))
                             .foregroundStyle(DeskColor.nightText.color)
                             .monospacedDigit()
-                        Text("AUSD")
+                        Text("USD")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundStyle(DeskColor.nightMuted.color)
                     }
@@ -208,7 +208,7 @@ struct FundScreen: View {
                     model.copyAddress()
                     didCopyForDeposit = true
                 } label: {
-                    Text(didCopyForDeposit ? "Address copied" : "Or copy address to receive AUSD")
+                    Text(didCopyForDeposit ? "Address copied" : "Or copy address to receive dollars")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
                         .frame(maxWidth: .infinity)
@@ -220,10 +220,10 @@ struct FundScreen: View {
             }
             if needsFunds {
                 Text(model.network.hasFaucet
-                     ? "Free test MON for fees and test AUSD, sent straight to this wallet."
+                     ? "Free test MON for fees and test dollars, sent straight to this wallet."
                      : canSwapForCollateral
-                        ? "Your MON becomes AUSD here, then opens your desk. At least \(minimum.display(fractionDigits: 0)) AUSD to start."
-                        : "Send at least \(minimum.display(fractionDigits: 0)) AUSD, or MON to swap here, to this address on Monad mainnet. Balances update on their own.")
+                        ? "Your MON becomes dollars here, then opens your desk. At least $\(minimum.display(fractionDigits: 0)) to start."
+                        : "Send at least $\(minimum.display(fractionDigits: 0)), or MON to swap here, to this address on Monad mainnet. Balances update on their own.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(DeskColor.nightMuted.color.opacity(0.78))
             }
@@ -244,7 +244,7 @@ struct FundScreen: View {
         case (true, true): "Funding your wallet…"
         case (true, false):
             model.network.hasFaucet ? "Fund my wallet"
-                : canSwapForCollateral ? "Swap MON for AUSD"
+                : canSwapForCollateral ? "Swap MON for dollars"
                 : (didCopyForDeposit ? "Address copied" : "Copy address to deposit")
         case (false, true): "Checking…"
         case (false, false): "Open my desk"
@@ -253,7 +253,7 @@ struct FundScreen: View {
     private var ausdBalanceText: String { model.walletAUSD.value.map { $0.display() } ?? "—" }
     private var ausdDetail: String {
         guard let value = model.walletAUSD.value else { return "Checking balance…" }
-        return "\(value.display()) AUSD"
+        return "$\(value.display())"
     }
     private var monDetail: String {
         guard let value = model.walletMON.value else { return "Checking balance…" }

@@ -48,7 +48,7 @@ struct OpenPositionCard: View {
 
                 VStack(alignment: .trailing, spacing: 4) {
                     Text((figures.unrealisedPnL.isNegative ? "" : "+")
-                         + figures.unrealisedPnL.display() + " AUSD")
+                         + figures.unrealisedPnL.dollars)
                         .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(tint.color)
                         .lineLimit(1)
@@ -101,7 +101,7 @@ struct OpenPositionCard: View {
 
     private var pnl: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text((figures.unrealisedPnL.isNegative ? "" : "+") + figures.unrealisedPnL.display() + " AUSD")
+            Text(figures.unrealisedPnL.signedDollars)
                 .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(tint.color)
                 .contentTransition(.numericText())

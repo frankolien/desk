@@ -329,7 +329,7 @@ struct HolderPositionSheet: View {
             rows: [
                 (PositionCardMetric(label: "Value", value: TraderFormat.dollars(holder.value, signed: false)),
                  PositionCardMetric(label: "PnL",
-                                    value: (holder.isProfit ? "+" : "") + holder.pnl + " AUSD",
+                                    value: (holder.isProfit ? "+" : "") + holder.pnl,
                                     detail: holder.pnlPercent.map { String(format: "%@%.2f%% on margin", $0 >= 0 ? "+" : "−", abs($0)) },
                                     tint: holder.isProfit ? DeskColor.rise : DeskColor.fall)),
                 (PositionCardMetric(label: "Entry / Mark", value: "\(TraderFormat.price(holder.entry)) / \(TraderFormat.price(holder.mark))"),
@@ -338,7 +338,7 @@ struct HolderPositionSheet: View {
                                     detail: liquidationDistance,
                                     tint: liquidation == nil ? DeskColor.nightText : DeskColor.action)),
                 (PositionCardMetric(label: "Size", value: "\(TraderFormat.price(holder.size)) \(holder.market)"),
-                 PositionCardMetric(label: "Collateral", value: TraderFormat.price(holder.collateral) + " AUSD")),
+                 PositionCardMetric(label: "Collateral", value: "$" + TraderFormat.price(holder.collateral))),
             ]) {
             ShareLink(item: shareText) {
                 Image(systemName: "square.and.arrow.up")

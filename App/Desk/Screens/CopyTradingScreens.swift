@@ -59,7 +59,7 @@ private struct CopyRulesSections: View {
         GlassSection("Size", footer: sizeFooter) {
             GlassRow(rules.sizing == .conviction ? "Base margin" : "Margin per trade") {
                 Picker("Margin per trade", selection: $rules.marginPerTrade) {
-                    ForEach(Self.options([5, 10, 25, 50, 100, 250], including: rules.marginPerTrade), id: \.self) { Text("\($0) AUSD").tag($0) }
+                    ForEach(Self.options([5, 10, 25, 50, 100, 250], including: rules.marginPerTrade), id: \.self) { Text("$\($0)").tag($0) }
                 }
                 .labelsHidden()
             }
@@ -72,7 +72,7 @@ private struct CopyRulesSections: View {
                     .labelsHidden()
             }
             GlassRow("Largest position",
-                     value: "\(rules.marginPerTrade * rules.maxLeverage * (rules.sizing == .conviction ? 2 : 1)) AUSD")
+                     value: "$\(rules.marginPerTrade * rules.maxLeverage * (rules.sizing == .conviction ? 2 : 1))")
         }
 
         GlassSection("Protection", footer: protectionFooter) {
@@ -108,7 +108,7 @@ private struct CopyRulesSections: View {
 
         if rules.mode == .live && network.holdsRealFunds {
             GlassSection {
-                Label("Live copies on mainnet use real AUSD.", systemImage: "exclamationmark.triangle.fill")
+                Label("Live copies on mainnet use real money.", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
         }
@@ -116,7 +116,7 @@ private struct CopyRulesSections: View {
 
     private var strategyFooter: String {
         let mode = rules.mode == .shadow
-            ? "Shadow sends nothing: each copy fills at the live mainnet price with fees, against a 1,000 AUSD paper balance, and is liquidated where the venue would liquidate it."
+            ? "Shadow sends nothing: each copy fills at the live mainnet price with fees, against a $1,000 paper balance, and is liquidated where the venue would liquidate it."
             : "Live sends real orders to your Perpl \(network.shortName.lowercased()) account, signed on this iPhone."
         let direction = rules.direction == .fade ? " Fade takes the opposite side of every trade they make." : ""
         return mode + direction + " Their past results don't predict yours."
@@ -330,7 +330,7 @@ struct AutoCopyButton: View {
 
     private var summary: String {
         guard let rules else { return idleSummary }
-        var parts = ["\(rules.marginPerTrade) AUSD", "up to \(rules.maxLeverage)×"]
+        var parts = ["$\(rules.marginPerTrade)", "up to \(rules.maxLeverage)×"]
         if rules.sizing == .conviction { parts.append("conviction") }
         if let stop = rules.stopLossPercent { parts.append("stop −\(stop)%") }
         return parts.joined(separator: " · ")
@@ -516,7 +516,7 @@ struct CopyActivityScreen: View {
                                 .background(DeskColor.rise.color.opacity(0.16), in: Circle())
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Token copy limits")
-                                Text(spot.limits.map { "Up to \($0.perTrade) AUSD a buy · \($0.perDay) a day" } ?? "Limits, pause and what the copies hold")
+                                Text(spot.limits.map { "Up to $\($0.perTrade) a buy · $\($0.perDay) a day" } ?? "Limits, pause and what the copies hold")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -649,7 +649,7 @@ struct CopyActivityScreen: View {
             Button("Keep Shadow", role: .cancel) { goingLive = nil }
         } message: {
             if let trader = goingLive {
-                Text("Real AUSD: \(trader.rules.marginPerTrade) margin per copy at up to \(trader.rules.maxLeverage)×, sent to your Perpl \(copier.network.shortName.lowercased()) account.")
+                Text("Real money: $\(trader.rules.marginPerTrade) margin per copy at up to \(trader.rules.maxLeverage)×, sent to your Perpl \(copier.network.shortName.lowercased()) account.")
             }
         }
         // Opens on the mode with money in it; the person can still flip the switch.
@@ -800,7 +800,7 @@ struct CopyActivityScreen: View {
             TraderAvatar(address: trader.address, size: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(directory.name(for: trader.address)).lineLimit(1)
-                Text("\(trader.rules.mode == .shadow ? "Shadow" : "Live")\(trader.rules.direction == .fade ? " · Fade" : "") · \(trader.rules.marginPerTrade) AUSD · \(trader.rules.maxLeverage)×")
+                Text("\(trader.rules.mode == .shadow ? "Shadow" : "Live")\(trader.rules.direction == .fade ? " · Fade" : "") · $\(trader.rules.marginPerTrade) · \(trader.rules.maxLeverage)×")
                     .font(.caption)
                     .foregroundStyle(trader.rules.mode == .shadow ? AnyShapeStyle(.secondary) : AnyShapeStyle(DeskColor.rise.color))
             }
@@ -859,13 +859,13 @@ struct CopySettingsSheet: View {
                     }
                     GlassRow("Daily loss limit") {
                         Picker("Daily loss limit", selection: guardBinding(\.dailyLossLimit)) {
-                            ForEach([25, 50, 100, 250], id: \.self) { Text("\($0) AUSD").tag($0) }
+                            ForEach([25, 50, 100, 250], id: \.self) { Text("$\($0)").tag($0) }
                         }
                         .labelsHidden()
                     }
                     GlassRow("Max per market") {
                         Picker("Max per market", selection: guardBinding(\.maxMarketExposure)) {
-                            ForEach([100, 250, 500, 1000], id: \.self) { Text("\($0) AUSD").tag($0) }
+                            ForEach([100, 250, 500, 1000], id: \.self) { Text("$\($0)").tag($0) }
                         }
                         .labelsHidden()
                     }
@@ -925,8 +925,8 @@ struct CopySettingsSheet: View {
                 GlassRow("Status", value: server.isPaused ? "Paused" : "Copying")
                 GlassRow("Last checked", value: Self.ago(server.checkedAt))
                 if let caps = server.caps {
-                    GlassRow("Most per copy", value: "\(caps.maxMarginPerTrade) AUSD · \(caps.maxLeverage)×")
-                    GlassRow("Daily loss cap", value: "\(caps.maxDailyLoss) AUSD")
+                    GlassRow("Most per copy", value: "$\(caps.maxMarginPerTrade) · \(caps.maxLeverage)×")
+                    GlassRow("Daily loss cap", value: "$\(caps.maxDailyLoss)")
                 }
                 Button("Turn Off Server Copying", role: .destructive) { confirmsTurnOff = true }
             }
@@ -1102,6 +1102,6 @@ struct SpotLeaderRef: Identifiable, Hashable {
 
 private func spotRulesLine(_ rules: SpotCopyProtocol.Rules?) -> String {
     guard let rules else { return "Token trades" }
-    let size = rules.sizing == .fixed ? "\(Int(rules.amount)) AUSD a buy" : "Their size, up to \(Int(rules.maxPerBuy)) AUSD"
+    let size = rules.sizing == .fixed ? "$\(Int(rules.amount)) a buy" : "Their size, up to $\(Int(rules.maxPerBuy))"
     return size + (rules.copySells ? " · sells with them" : "")
 }

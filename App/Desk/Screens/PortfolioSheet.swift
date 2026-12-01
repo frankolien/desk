@@ -145,7 +145,7 @@ struct PortfolioSheet: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(hidesBalance ? "•••••" : (position.figures.unrealisedPnL.isNegative ? "" : "+") + position.figures.unrealisedPnL.display() + " AUSD")
+                    Text(hidesBalance ? "•••••" : position.figures.unrealisedPnL.signedDollars)
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle((position.figures.isProfit ? DeskColor.rise : DeskColor.fall).color)
                         .lineLimit(1)

@@ -201,7 +201,7 @@ struct PhoenixPositionRow: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(String(format: "%.2f AUSD", max(0, position.value ?? 0)))
+                Text(String(format: "$%.2f", max(0, position.value ?? 0)))
                     .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
                 Text(String(format: "%+.2f", position.pnl))
                     .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
@@ -401,7 +401,7 @@ struct PhoenixPerpScreen: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(String(format: "%+.2f AUSD", position.pnl))
+                    Text(signedDollarText(position.pnl))
                         .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(tint)
                     if let percent = position.pnlPercent {
@@ -424,7 +424,7 @@ struct PhoenixPerpScreen: View {
                 if let working {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text(working) }
                 } else {
-                    Text(String(format: "Close · %.2f AUSD back", max(0, position.value ?? 0)))
+                    Text(String(format: "Close · $%.2f back", max(0, position.value ?? 0)))
                 }
             }
             .deskSecondaryButton()
@@ -497,7 +497,7 @@ struct PhoenixPerpScreen: View {
             do {
                 let back = try await perps.close(position, model: app) { working = $0 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                withAnimation(.snappy) { said = String(format: "%.2f AUSD back in your balance", back ?? position.value ?? 0) }
+                withAnimation(.snappy) { said = String(format: "$%.2f back in your balance", back ?? position.value ?? 0) }
                 Task { try? await Task.sleep(for: .seconds(4)); withAnimation(.easeOut) { said = nil } }
             } catch {
                 problem = PredictionsAccount.sentence(for: error)
@@ -622,7 +622,7 @@ struct PhoenixTicketSheet: View {
         .animation(.snappy(duration: 0.18), value: amount)
         HStack(spacing: 8) {
             Image(systemName: "wallet.bifold.fill")
-            Text(String(format: "%.2f AUSD", balance)).monospacedDigit()
+            Text(String(format: "$%.2f", balance)).monospacedDigit()
             Button("Add funds", systemImage: "plus") { showsFunds = true }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 13, weight: .bold))
@@ -700,9 +700,9 @@ struct PhoenixTicketSheet: View {
         VStack(spacing: 12) {
             detail("Position", quote.map { String(format: "$%.2f", $0.size) })
             detail("Liquidation", quote?.liquidation.map { "≈ " + PhoenixFormat.price($0) }, tint: DeskColor.fall.color)
-            detail("Fees", quote.map { String(format: "%.2f AUSD", $0.fees) })
+            detail("Fees", quote.map { String(format: "$%.2f", $0.fees) })
             if (perps.account?.setUp ?? 0) > 0 && stake > 0 {
-                detail("First-trade setup", String(format: "≈ %.2f AUSD", perps.account?.setUp ?? 0))
+                detail("First-trade setup", String(format: "≈ $%.2f", perps.account?.setUp ?? 0))
             }
             if coverable {
                 Divider().overlay(Color.white.opacity(0.08))
