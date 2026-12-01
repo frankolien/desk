@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { follow, graph, isDeskUser, list, mutual, openSession, sessionMessage, suggested, whoseToken } from "../api/_follows.mjs";
+import { carryAllAlertFollows, follow, graph, isDeskUser, list, mutual, openSession, sessionMessage, suggested, whoseToken } from "../api/_follows.mjs";
 import { memoryStore } from "../api/_store.mjs";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
@@ -97,4 +97,20 @@ test("lists show profiles, whether the viewer follows each, and can be searched"
   assert.ok(!ideas.includes(bob.address.toLowerCase()));
   assert.ok(ideas.includes(alice.address.toLowerCase()));
   assert.ok(b);
+});
+
+test("follows made for trade alerts before the graph existed count as follows of Desk users", async () => {
+  const store = memoryStore();
+  await signIn(store, bob);
+  const stranger = "0x00000000000000000000000000000000000000aa";
+  // Alice's phone follows Bob (on Desk) and a stranger (not on Desk) for alerts.
+  await store.sadd("alerts:subs", "phone-a");
+  await store.set("alerts:sub:phone-a", JSON.stringify({ me: { address: alice.address.toLowerCase(), networks: ["mainnet"] }, traders: [bob.address.toLowerCase(), stranger] }));
+  // A phone that never said whose it is can't be counted.
+  await store.sadd("alerts:subs", "phone-x");
+  await store.set("alerts:sub:phone-x", JSON.stringify({ me: null, traders: [bob.address.toLowerCase()] }));
+  const g = (await graph(store, { address: bob.address, viewer: alice.address })).body;
+  assert.deepEqual([g.followers, g.viewerFollows], [1, true]);
+  assert.equal((await graph(store, { address: stranger })).body.followers, 0, "only Desk users are carried over");
+  assert.equal(await carryAllAlertFollows(store), 0, "it runs once");
 });

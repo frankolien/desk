@@ -109,6 +109,41 @@ export async function follow(store, { token, target, on }, now = Date.now()) {
   return { status: 200, body: { following: on !== false, followers } };
 }
 
+/// Before Desk users could follow each other, following someone meant getting their trade
+/// alerts, kept in each phone's alert subscription (`traders`, with the phone's own wallet in
+/// `me`). Those follows of Desk users count here too. Only adds: unfollowing stays a choice made
+/// on the profile.
+export async function carryAlertFollows(store, record, now = Date.now()) {
+  const me = record?.me?.address;
+  if (!evm(me) || !Array.isArray(record.traders)) return 0;
+  let added = 0;
+  for (const target of record.traders) {
+    const them = lower(target);
+    if (!evm(them) || them === lower(me)) continue;
+    if ((await store.zscore(KEYS.following(me), them)) != null) continue;
+    if (!(await isDeskUser(store, them))) continue;
+    await store.zadd(KEYS.following(me), now, them);
+    await store.zadd(KEYS.followers(them), now, lower(me));
+    await store.zadd(KEYS.popular, Number(await store.zcard(KEYS.followers(them))), them);
+    added += 1;
+  }
+  return added;
+}
+
+/// Once per deployment of this rule: every stored alert subscription's follows, carried over.
+export async function carryAllAlertFollows(store, now = Date.now()) {
+  if (!(await store.set("fl:carried:1", String(now), { nx: true }))) return 0;
+  const ids = (await store.smembers("alerts:subs")) ?? [];
+  let added = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const records = await store.mget(ids.slice(i, i + 100).map((id) => `alerts:sub:${id}`));
+    for (const text of records ?? []) {
+      try { if (text) added += await carryAlertFollows(store, JSON.parse(text), now); } catch {}
+    }
+  }
+  return added;
+}
+
 export async function follows(store, a, b) {
   if (!evm(a) || !evm(b)) return false;
   return (await store.zscore(KEYS.following(a), lower(b))) != null;
@@ -122,6 +157,7 @@ export async function mutual(store, a, b) {
 
 export async function graph(store, { address, viewer }) {
   if (!evm(address)) return { status: 400, body: { error: "A wallet address is required." } };
+  await carryAllAlertFollows(store).catch(() => 0);
   const [followers, following, viewerFollows, followsViewer, onDesk] = await Promise.all([
     store.zcard(KEYS.followers(address)),
     store.zcard(KEYS.following(address)),

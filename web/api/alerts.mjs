@@ -17,6 +17,7 @@ import { isSolanaAddress } from "./_chains.mjs";
 import { parseWebSubscription, vapidFromEnv, webPayload, webPushClient } from "./_webpush.mjs";
 import { chainReader, describePosition, noAccount, openMarkets, perpIdsFromBitmap } from "./traders.mjs";
 import { createCopyHandler } from "./_copy.mjs";
+import { carryAlertFollows } from "./_follows.mjs";
 import { solanaRpc } from "./_solana.mjs";
 import { monadClients, spotReads } from "../copyd/spot-node.mjs";
 
@@ -764,6 +765,7 @@ export function createHandler(resolve) {
     const holdings = carryTold(record.holdings, safeJSON(known)?.holdings);
     await store.set(subscriptionKey(id), JSON.stringify({ ...record, holdings, environment }), { ex: SUBSCRIPTION_TTL });
     await store.sadd(SUBSCRIPTIONS, id);
+    await carryAlertFollows(store, record).catch(() => 0);
     for (const wallet of record.wallets) {
       await store.sadd(TRACKED_KEY, wallet.address);
       await store.sadd(URGENT_KEY, wallet.address);
