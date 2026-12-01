@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BUILDER, EMBER, EMBER_AUTHORITY, FLIGHT, PHOENIX, close, handlePhoenix, kindOf, open, phoenixRefusal, quote, summarizeMarket } from "../api/_phoenix.mjs";
+import { BUILDER, EMBER, EMBER_AUTHORITY, FLIGHT, PHOENIX, aboutMarket, close, handlePhoenix, kindOf, marketTraders, open, phoenixRefusal, poolOf, quote, summarizeMarket, weekByMarket } from "../api/_phoenix.mjs";
 import { compileTransaction } from "../api/_solana-tx.mjs";
 
 const OWNER = "9VvSdwH2HaHgjMfwkXRU8AvY1Ax9FzHShtRfbrP3zx8K";
@@ -132,4 +132,59 @@ test("the route answers GETs and POSTs only where each belongs", async () => {
   assert.equal(res.code, 405);
   await handlePhoenix({ method: "GET", query: { view: "phx-markets" } }, res, { fetchImpl: api.fetchImpl });
   assert.deepEqual([res.code, res.body.markets[0].symbol, res.body.minimum], [200, "SOL", 5]);
+});
+
+// TSLA as Phoenix listed it on 1 Dec 2026.
+const TSLA = {
+  symbol: "TSLA", marketStatus: "active", baseLotsDecimals: 3, takerFee: 0.00035, makerFee: 0.00005, fundingIntervalSeconds: 3600,
+  openInterestCapBaseLots: "13602112", commodityMetadata: { isAfterHours: false },
+  metadata: { name: "Tesla", assetClass: "equities", description: "TSLA-PERP tracks the value of 1 share of common stock in Tesla, Inc.", calendar: { nextMarketTransitionUtc: "2026-12-05T01:00:00Z" } },
+  leverageTiers: [{ maxLeverage: 20, maxSizeBaseLots: 13602112 }, { maxLeverage: 1, maxSizeBaseLots: 13602113 }], riskFactors: { maintenanceBps: 5000 },
+};
+
+test("a market's page says what it is, how it is priced and what holding it costs", () => {
+  const about = aboutMarket(TSLA, { mark_price: 423.16, oracle_price: 423.08, open_interest: 524.947, day_volume_usd: 152_745.7, current_funding_rate: 0.0007, eight_hour_funding_rate: 0.0056, annualized_funding_rate: 6.21 });
+  assert.deepEqual([about.kind, about.name, about.maxLeverage, about.maintenance, about.makerFee, about.deskFee], ["stock", "Tesla", 20, 0.025, 0.00005, 0.0006]);
+  assert.match(about.pricing, /24\/5/);
+  assert.equal(about.openInterest, Math.round(524.947 * 423.16));
+  assert.equal(about.openInterestCap, Math.round(13602.112 * 423.16));
+  assert.equal(about.nextSession, Date.parse("2026-12-05T01:00:00Z"));
+  assert.deepEqual(about.funding, { hourly: 0.0007, eightHours: 0.0056, yearly: 6.21 });
+  // Phoenix allows 100x on EURUSD; Desk caps it at 50 and says what Phoenix allows.
+  const fx = aboutMarket({ ...TSLA, symbol: "EURUSD", metadata: { classifications: ["fx"] }, leverageTiers: [{ maxLeverage: 100 }] }, { mark_price: 1.087 });
+  assert.deepEqual([fx.kind, fx.maxLeverage, fx.phoenixMaxLeverage, fx.nextSession], ["fx", 50, 100, null]);
+});
+
+test("each market's week is ranked from the busiest traders' own fills", () => {
+  const ui = (n) => ({ ui: String(n) });
+  const entries = [
+    { userPubkey: OWNER, pnl7d: ui(500), volume30d: ui(10) },
+    { userPubkey: OTHER, pnl7d: ui(-5), volume30d: ui(9_000_000) },
+    { userPubkey: "not-a-wallet", pnl7d: ui(9_999), volume30d: ui(9_999) },
+  ];
+  assert.deepEqual(poolOf(entries, { each: 1 }).sort(), [OTHER, OWNER].sort());
+
+  const now = Date.parse("2026-12-01T22:00:00Z");
+  const fill = (symbol, pnl, fees, quote, at = "2026-11-30T10:00:00Z") => ({ marketSymbol: symbol, realizedPnl: String(pnl), fees: String(fees), virtualQuoteLotsDelta: String(quote), timestamp: at });
+  const markets = weekByMarket([
+    [OWNER, [fill("SOL", 100, 2, -5000), fill("SOL", 0, 1, 2500), fill("TSLA", 40, 0.5, 900), fill("SOL", 999, 0, 1, "2026-11-20T10:00:00Z")]],
+    [OTHER, [fill("SOL", 300, 3, 12_000)]],
+  ], { now });
+  assert.deepEqual(markets.SOL.map((t) => [t.owner, t.pnl, t.volume, t.fills]), [[OTHER, 297, 12_000, 1], [OWNER, 97, 7_500, 2]]);
+  assert.deepEqual(markets.TSLA.map((t) => [t.owner, t.pnl]), [[OWNER, 39.5]]);
+});
+
+test("a market's traders are built once in the background, then read from what was kept", async () => {
+  const kv = new Map();
+  const store = { get: async (k) => kv.get(k) ?? null, set: async (k, v, o) => (o?.nx && kv.has(k) ? null : (kv.set(k, v), "OK")), del: async (k) => kv.delete(k) };
+  const started = [];
+  const first = await marketTraders({ store, symbol: "SOL", background: (work) => started.push(work), fetchImpl: async () => ({ ok: false, status: 500, json: async () => null }) });
+  assert.deepEqual([first.building, started.length], [true, 1]);
+  const again = await marketTraders({ store, symbol: "SOL", background: (work) => started.push(work) });
+  assert.deepEqual([again.building, started.length], [true, 1], "one build at a time");
+  await Promise.allSettled(started);
+  kv.set("swr:phx-market-boards:1", JSON.stringify({ at: Date.now(), value: { at: 1, read: 70, markets: { SOL: [{ owner: OWNER, pnl: 5, volume: 10, fills: 1 }] } } }));
+  const read = await marketTraders({ store, symbol: "SOL", background: () => {} });
+  assert.deepEqual([read.building, read.traders.length, read.basis.traders], [false, 1, 70]);
+  assert.deepEqual((await marketTraders({ store, symbol: "TSLA", background: () => {} })).traders, []);
 });

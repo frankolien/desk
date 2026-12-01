@@ -17,6 +17,8 @@
 ///   POST view=phx-send   { owner, step, transaction }              → sent
 ///   GET  view=phx-cover&symbol=&side=&usd=&leverage=   liquidation cover at Phoenix's liquidation price
 ///   GET  view=phx-leaders                  Phoenix's best traders this week
+///   GET  view=phx-market&symbol=           one market: what it is, how it is priced, its costs
+///   GET  view=phx-market-traders&symbol=   the week's best traders on one market
 
 import { createPhoenixClient } from "@ellipsis-labs/rise";
 
@@ -24,7 +26,10 @@ import { COVER_COINS, cover } from "./_cover.mjs";
 import { SOL, USDC, holdings, swapQuote } from "./_jupiter.mjs";
 import { compileTransaction, inspectTransaction } from "./_solana-tx.mjs";
 import { solanaRpc } from "./_solana.mjs";
+import { redisStore } from "./_store.mjs";
+import { lastGood } from "./_swr.mjs";
 import { expect, landed } from "./_usage.mjs";
+import { waitUntil } from "@vercel/functions";
 
 export const API = "https://perp-api.phoenix.trade";
 export const PHOENIX = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
@@ -376,6 +381,144 @@ export async function candles({ fetchImpl = fetch, symbol, interval = "1h", coun
   return json.bars.map((b) => ({ t: Math.floor(b.time / 1000), o: b.markOpen ?? b.open, h: b.markHigh ?? b.high, l: b.markLow ?? b.low, c: b.markClose ?? b.close, v: b.volumeQuote ?? 0 }));
 }
 
+// ---------- one market's page ----------
+
+const PRICING = {
+  crypto: "Priced from the coin's spot markets by Phoenix's oracle, around the clock.",
+  stock: "Priced from US equity sessions 24/5, Sunday 8 PM to Friday 8 PM ET (pre-market, market, post-market and overnight). Outside those hours the price moves only with Phoenix's own order book.",
+  commodity: "Priced from spot and futures markets on the commodity calendar, with a daily break from 5 to 6 PM ET. While markets are closed the price moves only with Phoenix's own order book.",
+  fx: "Priced from the currency markets Sunday 5 PM to Friday 5 PM ET. While they are closed the price moves only with Phoenix's own order book, within 1% of the last market price.",
+};
+
+/// What a market is and what it costs to hold, in the figures its page shows.
+export function aboutMarket(market, stats) {
+  const kind = kindOf(market);
+  const tier = market.leverageTiers?.[0] ?? {};
+  const mark = num(stats?.mark_price);
+  const lots = 10 ** (num(market.baseLotsDecimals) ?? 0);
+  const maxLeverage = num(tier.maxLeverage) ?? 1;
+  const maintenanceShare = ((num(market.riskFactors?.maintenanceBps) ?? 5000) / 10_000) / maxLeverage;
+  const openInterest = num(stats?.open_interest);
+  const capBase = num(market.openInterestCapBaseLots);
+  return {
+    symbol: market.symbol,
+    name: market.metadata?.name || market.symbol,
+    kind,
+    description: String(market.metadata?.description ?? "").trim() || null,
+    pricing: PRICING[kind],
+    afterHours: Boolean(market.commodityMetadata?.isAfterHours),
+    nextSession: market.metadata?.calendar?.nextMarketTransitionUtc ? Date.parse(market.metadata.calendar.nextMarketTransitionUtc) || null : null,
+    mark,
+    oracle: num(stats?.oracle_price),
+    volume: num(stats?.day_volume_usd),
+    openInterest: mark && openInterest != null ? Math.round(openInterest * mark) : null,
+    openInterestCap: mark && capBase ? Math.round((capBase / lots) * mark) : null,
+    // Phoenix quotes funding as a percent per period.
+    funding: { hourly: num(stats?.current_funding_rate), eightHours: num(stats?.eight_hour_funding_rate), yearly: num(stats?.annualized_funding_rate) },
+    maxLeverage: Math.min(MAX_LEVERAGE, maxLeverage),
+    phoenixMaxLeverage: maxLeverage,
+    // Past this size the first tier's leverage no longer applies.
+    maxPosition: mark && num(tier.maxSizeBaseLots) ? Math.round((num(tier.maxSizeBaseLots) / lots) * mark) : null,
+    maintenance: maintenanceShare,
+    takerFee: num(market.takerFee) ?? 0.00035,
+    makerFee: num(market.makerFee) ?? 0.00005,
+    deskFee: BUILDER.feeBps / 10_000,
+    fundingEverySeconds: num(market.fundingIntervalSeconds),
+    minimum: MIN_USD,
+    open: market.marketStatus === "active",
+  };
+}
+
+const aboutCache = new Map();
+export async function marketDetail({ fetchImpl = fetch, symbol, now = Date.now() }) {
+  const held = aboutCache.get(symbol);
+  if (held && now - held.at < 15_000) return held.value;
+  const path = encodeURIComponent(symbol);
+  const [market, stats] = await Promise.all([call(fetchImpl, `/v1/view/exchange/market/${path}`), call(fetchImpl, `/v1/market/${path}/stats/latest`)]);
+  if (!market.ok || market.json?.symbol !== symbol) return null;
+  const value = aboutMarket(market.json, stats.ok ? stats.json : null);
+  aboutCache.set(symbol, { at: now, value });
+  return value;
+}
+
+const WEEK_MS = 7 * 86_400_000;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/// One trader's fills, honouring Phoenix's Retry-After: its anonymous limits are low.
+async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const response = await fetchImpl(`${API}/v1/trader/${wallet}/trades-history?limit=1000`, { signal: AbortSignal.timeout(15_000), headers: { accept: "application/json" } });
+    if (response.status === 429) { await sleep((Number(response.headers?.get?.("retry-after")) || 2) * 1000 + 250); continue; }
+    if (!response.ok) return null;
+    const body = await response.json().catch(() => null);
+    return Array.isArray(body?.data) ? body.data : null;
+  }
+  return null;
+}
+
+/// Phoenix ranks traders across the whole exchange, never per market, and its market fills
+/// don't say who traded. So each market's week is worked out from the busiest traders' own
+/// fills: the top 40 by the week's profit and the top 40 by the month's volume.
+export function poolOf(entries, { each = 40 } = {}) {
+  const usd = (x) => num(x?.ui) ?? 0;
+  const rows = (Array.isArray(entries) ? entries : []).filter((e) => solanaAddress(e?.userPubkey));
+  const best = [...rows].sort((a, b) => usd(b.pnl7d) - usd(a.pnl7d)).slice(0, each);
+  const busiest = [...rows].sort((a, b) => usd(b.volume30d) - usd(a.volume30d)).slice(0, each);
+  return [...new Set([...best, ...busiest].map((e) => e.userPubkey))];
+}
+
+/// Each market's traders over the week: profit taken net of fees, and dollars traded.
+export function weekByMarket(histories, { now = Date.now() } = {}) {
+  const markets = {};
+  for (const [wallet, fills] of histories) {
+    const mine = {};
+    for (const fill of fills ?? []) {
+      if (!(Date.parse(fill.timestamp) >= now - WEEK_MS) || !fill.marketSymbol) continue;
+      const row = (mine[fill.marketSymbol] ??= { owner: wallet, pnl: 0, volume: 0, fills: 0 });
+      row.pnl += (num(fill.realizedPnl) ?? 0) - (num(fill.fees) ?? 0);
+      row.volume += Math.abs(num(fill.virtualQuoteLotsDelta) ?? 0);
+      row.fills += 1;
+    }
+    for (const [symbol, row] of Object.entries(mine)) (markets[symbol] ??= []).push({ ...row, pnl: Math.round(row.pnl * 100) / 100, volume: Math.round(row.volume) });
+  }
+  for (const symbol of Object.keys(markets)) markets[symbol] = markets[symbol].sort((a, b) => b.pnl - a.pnl).slice(0, 25);
+  return markets;
+}
+
+export async function marketBoards({ fetchImpl = fetch, now = Date.now(), sleep = wait } = {}) {
+  const { ok, json } = await call(fetchImpl, `/v1/exchange/leaderboard?sortBy=pnl7d`, { timeoutMs: 30_000 });
+  if (!ok || !Array.isArray(json?.entries)) throw new Error("phoenix leaderboard");
+  const pool = poolOf(json.entries);
+  const histories = [];
+  for (const wallet of pool) {
+    const fills = await historyOf(fetchImpl, wallet, { sleep });
+    if (fills) histories.push([wallet, fills]);
+    await sleep(400);
+  }
+  if (!histories.length) throw new Error("phoenix histories");
+  return { at: now, traders: pool.length, read: histories.length, markets: weekByMarket(histories, { now }) };
+}
+
+const BOARDS_KEY = "swr:phx-market-boards:1";
+
+/// The week's best traders on one market. Built in the background (about two minutes of
+/// paced reads), so the first ask answers `building` and the page asks again.
+export async function marketTraders({ fetchImpl = fetch, store, symbol, background = waitUntil }) {
+  if (!store) return { building: false, traders: [], basis: null };
+  const held = await store.get(BOARDS_KEY).catch(() => null);
+  if (!held && !(await store.get(`${BOARDS_KEY}:first`).catch(() => null))) {
+    if (await store.set(`${BOARDS_KEY}:first`, "1", { nx: true, ex: 600 }).catch(() => false)) {
+      const work = lastGood(store, BOARDS_KEY, { freshMs: 30 * 60_000, keepS: 2 * 86_400, background }, () => marketBoards({ fetchImpl }))
+        .catch(() => {}).finally(() => store.del(`${BOARDS_KEY}:first`).catch(() => {}));
+      try { background(work); } catch {}
+    }
+    return { building: true, traders: [], basis: null };
+  }
+  if (!held) return { building: true, traders: [], basis: null };
+  const { value } = await lastGood(store, BOARDS_KEY, { freshMs: 30 * 60_000, keepS: 2 * 86_400, background }, () => marketBoards({ fetchImpl }));
+  return { building: false, traders: value?.markets?.[symbol] ?? [], basis: { traders: value?.read ?? 0, at: value?.at ?? null } };
+}
+
 export async function leaders({ fetchImpl = fetch, limit = 25 } = {}) {
   const { ok, json } = await call(fetchImpl, `/v1/exchange/leaderboard?limit=200`);
   if (!ok || !Array.isArray(json?.entries)) throw new Error("phoenix leaderboard");
@@ -406,6 +549,14 @@ export async function handlePhoenix(req, res, { fetchImpl = fetch, afterwards = 
     } else if (view === "phx-cover") {
       res.setHeader("Cache-Control", "no-store");
       out = await phoenixCover({ fetchImpl, symbol: String(req.query.symbol ?? ""), side: req.query.side, usd: req.query.usd, leverage: req.query.leverage });
+    } else if (view === "phx-market") {
+      res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=60");
+      const about = await marketDetail({ fetchImpl, symbol: String(req.query.symbol ?? "") });
+      out = about ? { status: 200, body: about } : refusal(404, "That market isn't on Phoenix.", "missing");
+    } else if (view === "phx-market-traders") {
+      const board = await marketTraders({ fetchImpl, store: redisStore(), symbol: String(req.query.symbol ?? "") });
+      res.setHeader("Cache-Control", board.building ? "no-store" : "public, s-maxage=120, stale-while-revalidate=900");
+      out = { status: 200, body: board };
     } else if (view === "phx-leaders") {
       res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=1800");
       out = { status: 200, body: { traders: await leaders({ fetchImpl }) } };
