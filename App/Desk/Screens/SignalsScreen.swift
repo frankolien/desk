@@ -150,6 +150,11 @@ struct SignalsScreen: View {
                 section = .top
                 opensTop = false
             }
+            .onChange(of: DeskMenuLinks.shared.opensFollowing, initial: true) { _, open in
+                guard open else { return }
+                DeskMenuLinks.shared.opensFollowing = false
+                section = .traders
+            }
             #if DEBUG
             .task {
                 let arguments = ProcessInfo.processInfo.arguments

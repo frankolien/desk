@@ -18,6 +18,7 @@ struct MarketScreen: View {
     var onOpenTopTraders: () -> Void = {}
     var onFund: () -> Void = {}
     var onOpenPerps: () -> Void = {}
+    var onMenu: () -> Void = {}
 
     @State fileprivate var showsMarket = false
     @State private var openPhoenix: String?
@@ -141,6 +142,11 @@ struct MarketScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
+            .onChange(of: DeskMenuLinks.shared.opensUpDown, initial: true) { _, open in
+                guard open else { return }
+                DeskMenuLinks.shared.opensUpDown = false
+                showsUpDown = true
+            }
             .navigationDestination(item: $openPhoenix) { symbol in PerpMarketHost(app: model, venue: .phoenix, symbol: symbol, elsewhere: openFromPerp) }
             .navigationDestination(item: $openJupiter) { symbol in PerpMarketHost(app: model, venue: .jupiter, symbol: symbol, elsewhere: openFromPerp) }
             .task {
@@ -259,8 +265,13 @@ struct MarketScreen: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            DeskBrandMark(size: 28)
-                .frame(height: 36, alignment: .leading)
+            Button(action: onMenu) {
+                DeskBrandMark(size: 28)
+                    .frame(width: 36, height: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DeskPressStyle())
+            .accessibilityLabel("Menu")
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.hasTradingAccount {

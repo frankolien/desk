@@ -14,6 +14,7 @@ struct TradingShell: View {
     private var session: TradingSession { model.trading }
     @State private var tab: Destination
     @State private var showsAccount = false
+    @State private var showsMenu = false
     @State private var showsFunding = false
     @State private var showsSetup = false
     @State private var showsWithdraw = false
@@ -55,7 +56,8 @@ struct TradingShell: View {
                     onOpenTraders: { tab = .signals },
                     onOpenTopTraders: { opensTopTraders = true; tab = .signals },
                     onFund: { if model.hasTradingAccount { showsFunding = true } else { showsSetup = true } },
-                    onOpenPerps: { MarketsSegmentRequest.shared.pending = .perps; tab = .markets })
+                    onOpenPerps: { MarketsSegmentRequest.shared.pending = .perps; tab = .markets },
+                    onMenu: { showsMenu = true })
             }
 
             Tab("Markets", image: TabGlyph.markets.name(selected: tab == .markets), value: .markets) {
@@ -103,6 +105,7 @@ struct TradingShell: View {
             }
         }
         .modifier(SearchOpensOnSelection())
+        .overlay { DeskMenuDrawer(model: model, isOpen: $showsMenu, onAction: menuAction) }
         .tint(.white)
         .onChange(of: tab) { _, _ in Haptics.selection() }
         .onChange(of: TokenOpenRequest.shared.pending) { _, target in if target != nil { tab = .search } }
@@ -124,6 +127,15 @@ struct TradingShell: View {
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("-open-activity") { showsActivity = true }
             if arguments.contains("-open-settings") { showsAccount = true }
+            if arguments.contains("-open-menu") { showsMenu = true }
+            if let index = arguments.firstIndex(of: "-menu-pick"), index + 1 < arguments.count {
+                let picks: [String: DeskMenuAction] = ["profile": .profile, "top": .topTraders, "copy": .copyTrading, "perps": .perps,
+                                                       "predictions": .predictions, "updown": .upDown, "activity": .activity, "settings": .settings]
+                if let pick = picks[arguments[index + 1]] {
+                    try? await Task.sleep(for: .seconds(3))
+                    menuAction(pick)
+                }
+            }
             if arguments.contains("-open-withdraw") { showsWithdraw = true }
             if arguments.contains("-open-funds") { showsFunding = true }
             if arguments.contains("-open-receive") { showsReceive = true }
@@ -257,6 +269,22 @@ struct TradingShell: View {
             return Image(uiImage: face)
         }
         return Image(TabGlyph.person.name(selected: tab == .home))
+    }
+
+    private func menuAction(_ action: DeskMenuAction) {
+        switch action {
+        case .profile: tab = .home
+        case .topTraders: opensTopTraders = true; tab = .signals
+        case .copyTrading: DeskMenuLinks.shared.opensFollowing = true; tab = .signals
+        case .perps: MarketsSegmentRequest.shared.pending = .perps; tab = .markets
+        case .predictions: MarketsSegmentRequest.shared.pending = .predict; tab = .markets
+        case .upDown: DeskMenuLinks.shared.opensUpDown = true; tab = .perps
+        case .messages: DeskMenuLinks.shared.messages?()
+        case .activity: showsActivity = true
+        case .settings: showsAccount = true
+        case .support:
+            if let url = URL(string: "mailto:olien@frankolien.com") { UIApplication.shared.open(url) }
+        }
     }
 
     private func closeSheets() {
