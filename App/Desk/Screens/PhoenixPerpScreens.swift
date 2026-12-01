@@ -263,6 +263,14 @@ struct PhoenixPerpScreen: View {
     @State private var scrubbing = false
     @State private var readout = ChartReadout()
     @ChartModeChoice(default: .candles) private var mode
+    @State private var tab: Tab = .book
+    @State private var book = PhoenixBook()
+    @State private var detail: PhoenixMarketDetail?
+    @State private var board: PhoenixMarketTraders?
+    @State private var openTrader: String?
+
+    /// Where Jupiter's page has its pool: Phoenix is an order book.
+    private enum Tab: String, CaseIterable { case book = "Order book", traders = "Top traders", about = "About" }
 
     private var perps: PhoenixPerps { .shared }
     private var market: PhoenixMarket? { perps.market(symbol) }
@@ -271,6 +279,7 @@ struct PhoenixPerpScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            ScrollViewReader { scroller in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
@@ -297,11 +306,22 @@ struct PhoenixPerpScreen: View {
                             .foregroundStyle(DeskColor.fall.color)
                             .padding(.top, 10)
                     }
-                    about.padding(.top, 26)
+                    tabs.padding(.top, 26).id("tabs")
+                    tabContent.padding(.top, 16)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+            }
+            #if DEBUG
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("-phoenix-scroll-tabs") else { return }
+                for _ in 0..<3 {
+                    try? await Task.sleep(for: .seconds(2))
+                    withAnimation { scroller.scrollTo("tabs", anchor: .top) }
+                }
+            }
+            #endif
             }
             .refreshable { await perps.refresh(); await chart.load(symbol: symbol) }
             .safeAreaInset(edge: .bottom, spacing: 0) { tradeBar }
@@ -313,10 +333,32 @@ struct PhoenixPerpScreen: View {
         .task(id: chart.series) { await chart.run(symbol: symbol) }
         .task { await perps.keepFresh(wallet: app.address?.checksummed, every: 6) }
         .task { await PhoenixLive.shared.watch() }
+        .task(id: tab) { if tab == .book { await book.run(symbol: symbol) } }
+        .task {
+            while !Task.isCancelled {
+                if let fresh = try? await PhoenixAPI.detail(symbol: symbol), fresh != detail { withAnimation(.snappy) { detail = fresh } }
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if let fresh = try? await PhoenixAPI.traders(symbol: symbol), fresh != board { withAnimation(.snappy) { board = fresh } }
+                try? await Task.sleep(for: .seconds(board?.building == false ? 300 : 15))
+            }
+        }
+        .navigationDestination(item: $openTrader) { address in
+            TrackedWalletProfile(address: address, model: app)
+                .toolbar(.hidden, for: .navigationBar)
+        }
         .sheet(item: Binding(get: { ticket.map(SideChoice.init) }, set: { ticket = $0?.long })) { choice in
             PhoenixTicketSheet(app: app, symbol: symbol, long: choice.long)
         }
         #if DEBUG
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-phoenix-tab-traders") { tab = .traders }
+            if arguments.contains("-phoenix-tab-about") { tab = .about }
+        }
         .task {
             if ProcessInfo.processInfo.arguments.contains("-phoenix-ticket") {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -451,18 +493,31 @@ struct PhoenixPerpScreen: View {
         .font(.system(size: 14, weight: .medium, design: .rounded))
     }
 
-    private var about: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ValueRow(label: "24h volume", value: market?.volume.map { TraderFormat.compact($0) } ?? "—")
-            ValueRow(label: "Open interest", value: market?.openInterest.map { TraderFormat.compact($0) } ?? "—")
-            ValueRow(label: "Funding, 8 hours", value: market?.funding.map { String(format: "%.4f%%", $0) } ?? "—")
-            ValueRow(label: "Leverage", value: market.map { "Up to \(Int($0.maxLeverage))x, isolated" } ?? "—")
-            ValueRow(label: "Fees", value: market.map { String(format: "%.3f%% Phoenix + %.2f%% Desk", $0.takerFee * 100, $0.builderFee * 100) } ?? "—")
-            ValueRow(label: "Smallest trade", value: "$\(Int(perps.minimum))")
-            ValueRow(label: "Venue", value: "Phoenix, on Solana")
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(Tab.allCases, id: \.self) { item in
+                Button { withAnimation(.snappy(duration: 0.22)) { tab = item } } label: {
+                    VStack(spacing: 10) {
+                        Text(item.rawValue)
+                            .font(.system(size: 15, weight: tab == item ? .bold : .medium, design: .rounded))
+                            .foregroundStyle(tab == item ? .white : Color.white.opacity(0.45))
+                        Rectangle().fill(tab == item ? Color.white : .clear).frame(height: 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(16)
-        .deskGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5) }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case .book: PhoenixBookView(book: book, symbol: symbol)
+        case .traders: PhoenixTradersView(board: board) { openTrader = $0 }
+        case .about: PhoenixAboutView(detail: detail, minimum: perps.minimum)
+        }
     }
 
     private var tradeBar: some View {

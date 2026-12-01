@@ -211,6 +211,14 @@ enum PhoenixAPI {
         return body.candles.map { ChartCandle(open: $0.o, high: $0.h, low: $0.l, close: $0.c, volume: $0.v, time: $0.t) }
     }
 
+    static func detail(symbol: String) async throws -> PhoenixMarketDetail {
+        try await call("phx-market", query: [.init(name: "symbol", value: symbol)])
+    }
+
+    static func traders(symbol: String) async throws -> PhoenixMarketTraders {
+        try await call("phx-market-traders", query: [.init(name: "symbol", value: symbol)])
+    }
+
     static func cover(symbol: String, long: Bool, usd: Double, leverage: Double) async throws -> SolanaPerpProtection {
         try await call("phx-cover", query: [.init(name: "symbol", value: symbol), .init(name: "side", value: long ? "long" : "short"),
                                              .init(name: "usd", value: String(usd)), .init(name: "leverage", value: String(leverage))])
