@@ -2,6 +2,7 @@ import { verifyMessage } from "viem";
 
 import { hiddenProfiles } from "./_moderation.mjs";
 export const MAX_NAME = 24;
+export const MAX_BIO = 160;
 export const MAX_IMAGE_BASE64 = 120_000;
 export const SIGNATURE_WINDOW_MS = 10 * 60_000;
 const SAVE_GAP_SECONDS = 20;
@@ -83,6 +84,12 @@ export function cleanName(value) {
   return name.length > MAX_NAME ? name.slice(0, MAX_NAME).trim() : name;
 }
 
+/// A short bio: one paragraph, no control characters, at most MAX_BIO characters.
+export function cleanBio(value) {
+  const bio = String(value ?? "").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e]/g, " ").replace(/\s+/g, " ").trim();
+  return bio.length > MAX_BIO ? bio.slice(0, MAX_BIO).trim() : bio;
+}
+
 export function imageType(base64) {
   if (!/^[A-Za-z0-9+\/]+=*$/.test(base64)) return null;
   const head = Buffer.from(base64.slice(0, 16), "base64");
@@ -100,6 +107,7 @@ export function publicProfile(address, stored) {
   return {
     name: stored.name ?? null,
     tag: stored.tag ?? null,
+    bio: stored.bio ?? null,
     avatar: stored.image ? avatarURL(address, stored.updatedAt) : null,
     updatedAt: stored.updatedAt,
   };
@@ -155,7 +163,9 @@ export async function saveProfile(store, body, { now = Date.now(), verify = veri
   const wantsTag = body?.tag !== undefined && body?.tag !== null;
   const cleanedTag = wantsTag ? cleanTag(body.tag) : { tag: undefined };
   if (cleanedTag.error) return { status: 400, body: { error: cleanedTag.error } };
-  if (!name && !image && !cleanedTag.tag) return { status: 400, body: { error: "Give the profile a name, a tag or a picture." } };
+  // A missing bio keeps the one already there; an empty string clears it.
+  const bio = body?.bio === undefined || body?.bio === null ? undefined : cleanBio(body.bio);
+  if (!name && !image && !cleanedTag.tag && !bio) return { status: 400, body: { error: "Give the profile a name, a tag or a picture." } };
 
   let valid = false;
   try {
@@ -180,6 +190,7 @@ export async function saveProfile(store, body, { now = Date.now(), verify = veri
   const stored = {
     name: name || null,
     tag,
+    bio: bio === undefined ? (previous?.bio ?? null) : (bio || null),
     // An empty string clears the picture; a missing field keeps the one already there.
     image: image === "" ? null : (image ?? previous?.image ?? null),
     type: image === "" ? null : (type ?? previous?.type ?? null),
