@@ -5,6 +5,7 @@ import { handleBoard } from "./_board.mjs";
 import { handleTraders, TRADER_VIEWS } from "./_traders-global.mjs";
 import { handlePerps } from "./_jupiter-perps.mjs";
 import { handlePhoenix } from "./_phoenix.mjs";
+import { handlePerpsAll } from "./_perps-all.mjs";
 import { filter, headlines } from "./_news.mjs";
 import { handlePredictions } from "./_predictions.mjs";
 import { handleUsage } from "./_usage.mjs";
@@ -60,6 +61,7 @@ export default async function handler(req, res) {
   if (/^bets$|^bet-/.test(String(req.query.view))) return handleBets(req, res);
   if (/^perps$|^perp-/.test(String(req.query.view))) return handlePerps(req, res);
   if (/^phx-/.test(String(req.query.view))) return handlePhoenix(req, res);
+  if (req.query.view === "perps-all") return handlePerpsAll(req, res);
   if (/^meme-/.test(String(req.query.view))) return handleSolanaTokens(req, res);
   if (req.method !== "GET") return res.status(405).json({ error: "GET required" });
   if (["predictions", "prediction", "prediction-history", "updown"].includes(req.query.view)) return handlePredictions(req, res);
