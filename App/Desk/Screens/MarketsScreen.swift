@@ -55,6 +55,7 @@ struct MarketsScreen: View {
     @State private var openEvent: BoardEvent?
     @State private var boardPick: BoardScreen.Pick?
     @State private var showsMarket = false
+    @State private var openPhoenix: PhoenixMarket?
 
     private var balance: Double { model.spendableDollars + SolanaPerpsAccount.shared.usdc }
 
@@ -84,6 +85,7 @@ struct MarketsScreen: View {
                 SpotTokenPage(target: target, model: model).toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(item: $openUpDown) { target in UpDownScreen(app: model, coin: target.coin) }
+            .navigationDestination(item: $openPhoenix) { picked in PhoenixPerpScreen(app: model, symbol: picked.symbol) }
             .navigationDestination(isPresented: $showsMarket) {
                 PerpDetailScreen(model: model, market: market, session: session, onOrderFilled: { side, symbol in
                     showsMarket = false
@@ -114,6 +116,11 @@ struct MarketsScreen: View {
                let picked = Segment(rawValue: arguments[index + 1].capitalized) { segment = picked }
             if let index = arguments.firstIndex(of: "-markets-predict"), index + 1 < arguments.count,
                let picked = PredictPick(rawValue: arguments[index + 1].capitalized) { predictPick = picked }
+            if let index = arguments.firstIndex(of: "-phoenix-open"), index + 1 < arguments.count {
+                segment = .perps
+                await PhoenixPerps.shared.loadMarkets()
+                openPhoenix = PhoenixPerps.shared.market(arguments[index + 1])
+            }
         }
         #endif
     }
@@ -202,6 +209,8 @@ struct MarketsScreen: View {
 
     @ViewBuilder private var perps: some View {
         SolanaPerpsShelf(app: model)
+        PhoenixPerpsSection { openPhoenix = $0 }
+            .padding(.top, 6)
         HStack {
             subtitle("On Monad · Perpl")
             Spacer()
@@ -318,7 +327,7 @@ struct MarketsScreen: View {
     private func load(_ segment: Segment) async {
         switch segment {
         case .coins: await tokens.load(coinShelf)
-        case .perps: await SolanaPerpsAccount.shared.refresh()
+        case .perps: await SolanaPerpsAccount.shared.refresh(); await PhoenixPerps.shared.loadMarkets()
         case .predict:
             while !Task.isCancelled {
                 await loadPredict()

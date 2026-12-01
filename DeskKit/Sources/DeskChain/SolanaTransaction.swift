@@ -217,4 +217,32 @@ public enum SolanaPrograms {
     public static let tokenSwap: Set<String> = [computeBudget, associatedToken, tokenProgram, token2022, system, jupiterSwap, jupiterQuote, dflowRouter]
     /// Funding a Solana Auto-Copy wallet: its USDC account made if missing, then USDC moved in.
     public static let copyFunding: Set<String> = [associatedToken, tokenProgram]
+
+    public static let phoenix = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+    /// Phoenix's converter between USDC and the dollars a Phoenix account holds.
+    public static let phoenixEmber = "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy"
+    /// The only account a withdrawal may let spend the wallet's Phoenix dollars.
+    public static let phoenixEmberAuthority = "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz"
+    /// Phoenix's builder-code program, which carries Desk's fee on a routed order.
+    public static let phoenixFlight = "F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W"
+
+    /// Every Phoenix step, as web/api/_phoenix.mjs holds one (phoenixRefusal): opening the
+    /// account, moving USDC in or out, and an isolated order. The token programs may only make
+    /// an account the wallet pays for and owns, and let Ember's authority spend the wallet's
+    /// Phoenix dollars when they're withdrawn.
+    public static let phoenixStep = SolanaRule(needs: phoenix, walletPays: true) { instruction, wallet in
+        switch instruction.program {
+        case computeBudget, phoenix, phoenixEmber, phoenixFlight:
+            return true
+        case associatedToken:
+            return instruction.data.count <= 1 && (instruction.data.first ?? 0) <= 1
+                && instruction.accounts.count > 2 && instruction.accounts[0] == wallet && instruction.accounts[2] == wallet
+        case tokenProgram:
+            // Approve, for Ember's authority, on the wallet's own say.
+            return instruction.data.count == 9 && instruction.data.first == 4
+                && instruction.accounts.count > 2 && instruction.accounts[1] == phoenixEmberAuthority && instruction.accounts[2] == wallet
+        default:
+            return false
+        }
+    }
 }
