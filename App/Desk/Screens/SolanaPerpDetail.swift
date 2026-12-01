@@ -88,6 +88,7 @@ struct SolanaPerpDetailScreen: View {
     let symbol: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.perpSwitch) private var perpSwitch
     @State private var chart = SolanaPerpChart()
     @State private var ticket: Bool?
     @State private var working: String?
@@ -116,6 +117,9 @@ struct SolanaPerpDetailScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    if let perpSwitch {
+                        PerpSwitcherBar(venue: .jupiter, venueSymbol: symbol, action: perpSwitch).padding(.top, 14)
+                    }
                     priceRow.padding(.top, 24)
                     SolanaPerpChartSection(chart: chart, guides: guides, readout: readout) { active in
                         withAnimation(.easeOut(duration: 0.2)) { scrubbing = active }

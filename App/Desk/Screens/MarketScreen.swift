@@ -141,8 +141,8 @@ struct MarketScreen: View {
                     .toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(isPresented: $showsUpDown) { UpDownScreen(app: model) }
-            .navigationDestination(item: $openPhoenix) { symbol in PhoenixPerpScreen(app: model, symbol: symbol) }
-            .navigationDestination(item: $openJupiter) { symbol in SolanaPerpDetailScreen(app: model, symbol: symbol) }
+            .navigationDestination(item: $openPhoenix) { symbol in PerpMarketHost(app: model, venue: .phoenix, symbol: symbol, elsewhere: openFromPerp) }
+            .navigationDestination(item: $openJupiter) { symbol in PerpMarketHost(app: model, venue: .jupiter, symbol: symbol, elsewhere: openFromPerp) }
             .task {
                 await board.loadTop()
                 while !Task.isCancelled {
@@ -732,6 +732,16 @@ struct MarketScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// A market the perp page can't show in place: back out of it, then open it here.
+    private func openFromPerp(_ listing: PerpListing) {
+        openPhoenix = nil
+        openJupiter = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            open(listing: listing)
+        }
     }
 
     private func open(listing: PerpListing) {

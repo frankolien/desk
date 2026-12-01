@@ -486,10 +486,10 @@ struct MarketSearchScreen: View {
                 .navigationTransition(.zoom(sourceID: openedMarket, in: navigationSpace))
             }
             .fullScreenCover(item: $openJupiterPerp) { listing in
-                NavigationStack { SolanaPerpDetailScreen(app: model, symbol: listing.venueSymbol) }
+                NavigationStack { PerpMarketHost(app: model, venue: .jupiter, symbol: listing.venueSymbol) }
             }
             .fullScreenCover(item: $openPhoenixPerp) { picked in
-                NavigationStack { PhoenixPerpScreen(app: model, symbol: picked.symbol) }
+                NavigationStack { PerpMarketHost(app: model, venue: .phoenix, symbol: picked.symbol) }
             }
             .task { await PerpsAll.shared.load() }
             // A cover outlives a change of tab, so a fill or a tapped alert that moves on closes it.

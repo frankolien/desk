@@ -249,7 +249,7 @@ struct HomeScreen: View {
                 .toolbar(.hidden, for: .tabBar)
         }
         .navigationDestination(item: $openSolanaPerp) { symbol in
-            SolanaPerpDetailScreen(app: model, symbol: symbol)
+            PerpMarketHost(app: model, venue: .jupiter, symbol: symbol)
         }
         .sheet(item: $overlay, onDismiss: { if Showcase.spotTrading { Task { await spot.refresh() } } }) { overlay in
             switch overlay {

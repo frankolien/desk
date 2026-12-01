@@ -552,7 +552,7 @@ struct SolanaPerpsShelf: View {
             SolanaPerpTicketSheet(app: app, symbol: ticket.symbol, long: ticket.long)
         }
         .navigationDestination(item: $detail) { symbol in
-            SolanaPerpDetailScreen(app: app, symbol: symbol)
+            PerpMarketHost(app: app, venue: .jupiter, symbol: symbol)
         }
         #if DEBUG
         .task {

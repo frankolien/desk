@@ -88,8 +88,8 @@ struct MarketsScreen: View {
                 SpotTokenPage(target: target, model: model).toolbar(.hidden, for: .tabBar)
             }
             .navigationDestination(item: $openUpDown) { target in UpDownScreen(app: model, coin: target.coin) }
-            .navigationDestination(item: $openPhoenix) { picked in PhoenixPerpScreen(app: model, symbol: picked.symbol) }
-            .navigationDestination(item: $openJupiter) { symbol in SolanaPerpDetailScreen(app: model, symbol: symbol) }
+            .navigationDestination(item: $openPhoenix) { picked in PerpMarketHost(app: model, venue: .phoenix, symbol: picked.symbol, elsewhere: openFromPerp) }
+            .navigationDestination(item: $openJupiter) { symbol in PerpMarketHost(app: model, venue: .jupiter, symbol: symbol, elsewhere: openFromPerp) }
             .navigationDestination(isPresented: $showsMarket) {
                 PerpDetailScreen(model: model, market: market, session: session, onOrderFilled: { side, symbol in
                     showsMarket = false
@@ -329,6 +329,16 @@ struct MarketsScreen: View {
             } else {
                 PerpListingRow(listing: listing)
             }
+        }
+    }
+
+    /// A market the perp page can't show in place: back out of it, then open it here.
+    private func openFromPerp(_ listing: PerpListing) {
+        openPhoenix = nil
+        openJupiter = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            open(listing)
         }
     }
 

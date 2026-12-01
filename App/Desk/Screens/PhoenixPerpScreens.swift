@@ -255,6 +255,7 @@ struct PhoenixPerpScreen: View {
     let symbol: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.perpSwitch) private var perpSwitch
     @State private var chart = PhoenixChart()
     @State private var ticket: Bool?
     @State private var working: String?
@@ -283,6 +284,9 @@ struct PhoenixPerpScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    if let perpSwitch {
+                        PerpSwitcherBar(venue: .phoenix, venueSymbol: symbol, action: perpSwitch).padding(.top, 14)
+                    }
                     priceRow.padding(.top, 24)
                     VStack(spacing: 14) {
                         PriceChart(candles: chart.candles, mode: mode, span: chart.series.span, guides: guides,

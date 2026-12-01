@@ -74,7 +74,7 @@ struct PulseMarketSheet: View {
         } else if post.isToken, let chain = post.chainIndex, let token = post.token {
             SpotTokenPage(target: .init(chainIndex: chain, contract: token, symbol: post.symbol ?? ""), model: app)
         } else if post.isPerp, let market = post.market {
-            SolanaPerpDetailScreen(app: app, symbol: market)
+            PerpMarketHost(app: app, venue: .jupiter, symbol: market)
         }
     }
 }
