@@ -58,6 +58,19 @@ export function redisStore({
     zadd: (key, score, member) => command("ZADD", key, String(score), member),
     zcount: (key, min, max) => command("ZCOUNT", key, String(min), String(max)),
     zremrangebyscore: (key, min, max) => command("ZREMRANGEBYSCORE", key, String(min), String(max)),
+    zrem: (key, member) => command("ZREM", key, member),
+    zcard: (key) => command("ZCARD", key),
+    zscore: (key, member) => command("ZSCORE", key, member),
+    /// Members newest first (highest score first), without their scores.
+    zrevrange: (key, start, stop) => command("ZREVRANGE", key, String(start), String(stop)),
+    hset: (key, field, value) => command("HSET", key, field, value),
+    hdel: (key, field) => command("HDEL", key, field),
+    hgetall: async (key) => {
+      const flat = (await command("HGETALL", key)) ?? [];
+      const out = {};
+      for (let i = 0; i + 1 < flat.length; i += 2) out[flat[i]] = flat[i + 1];
+      return out;
+    },
     /// A Lua script, one command on Upstash's bill however much it does.
     eval: (script, keys, args) => command("EVAL", script, String(keys.length), ...keys, ...args.map(String)),
     /// Several commands in one round trip, e.g. `[["SET", k, v], ["LPUSH", k, a, b]]`. Upstash still
@@ -197,5 +210,18 @@ export function memoryStore() {
       for (const [member, score] of set) if (score >= lo && score <= hi) { set.delete(member); removed += 1; }
       return removed;
     },
+    async zrem(key, member) { return zsets.get(key)?.delete(member) ? 1 : 0; },
+    zcard: async (key) => zsets.get(key)?.size ?? 0,
+    async zscore(key, member) {
+      const score = zsets.get(key)?.get(member);
+      return score == null ? null : String(score);
+    },
+    async zrevrange(key, from, to) {
+      const sorted = [...(zsets.get(key) ?? new Map())].sort((a, b) => b[1] - a[1]).map(([member]) => member);
+      const [start, stop] = [Number(from), Number(to)];
+      return sorted.slice(start, stop < 0 ? sorted.length + stop + 1 : stop + 1);
+    },
+    async hdel(key, field) { return hashes.get(key)?.delete(field) ? 1 : 0; },
+    hgetall: async (key) => Object.fromEntries(hashes.get(key) ?? []),
   };
 }

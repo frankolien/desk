@@ -4,6 +4,9 @@ import { walletResource } from "./_wallet-resource.mjs";
 import { postMessage, readRoom } from "./_chat.mjs";
 import { comment, counts, react, readComments, share } from "./_social.mjs";
 import { verifyShare } from "./_pulse.mjs";
+import { follow, graph, list as followList, openSession, suggested } from "./_follows.mjs";
+
+const SOCIAL_GETS = new Set(["social-comments", "social-graph", "social-follows", "social-suggested"]);
 import { act, authorized, overview, report } from "./_moderation.mjs";
 import { HEARTBEAT_KEY, STABLE_SYMBOLS, ledgerKey, TRACKED_KEY, URGENT_KEY } from "./_ledger.mjs";
 import { MOVES_KEPT, movesKey } from "./_watch.mjs";
@@ -169,14 +172,20 @@ export function createHandler(fetchImpl = fetch, key = () => process.env.ETHERSC
     }
     if (/^social/.test(String(req.query.view))) {
       if (!store) return res.status(503).json({ error: "The feed's reactions are not configured." });
-      const view = String(req.query.view), body = req.body ?? {};
-      if ((view === "social-comments") !== (req.method === "GET")) return res.status(405).json({ error: "Wrong method." });
+      const view = String(req.query.view), body = req.body ?? {}, q = req.query;
+      if (SOCIAL_GETS.has(view) !== (req.method === "GET")) return res.status(405).json({ error: "Wrong method." });
+      res.setHeader("Cache-Control", "private, no-store");
       try {
         const outcome = view === "social" ? await counts(store, body)
           : view === "social-react" ? await react(store, body)
-          : view === "social-comments" ? await readComments(store, { post: req.query.post })
+          : view === "social-comments" ? await readComments(store, { post: q.post })
           : view === "social-comment" ? await comment(store, body)
           : view === "social-share" ? await share(store, body, { verify: (args) => verifyShare({ fetchImpl, ...args }) })
+          : view === "social-session" ? await openSession(store, body)
+          : view === "social-follow" ? await follow(store, body)
+          : view === "social-graph" ? await graph(store, { address: q.address, viewer: q.viewer })
+          : view === "social-follows" ? await followList(store, { address: q.address, list: q.list, q: q.q, viewer: q.viewer })
+          : view === "social-suggested" ? await suggested(store, { viewer: q.viewer })
           : { status: 404, body: { error: "Not found." } };
         return res.status(outcome.status).json(outcome.body);
       } catch {
