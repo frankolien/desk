@@ -10,6 +10,7 @@ import { CURSOR_TTL_S, HYPERSYNC_URLS, RX_KEY, faucetSender, parseMe, receiptSca
 import { redisStore } from "./_store.mjs";
 import { carryTold, holdingDeliveries, parseHoldingAlerts } from "./_holding-alerts.mjs";
 import { perpDeliveries, venueReaders } from "./_perp-alerts.mjs";
+import { feedDeliveries, pulseFeed, validTimeZone } from "./_feed-push.mjs";
 import {
   DEFAULT_MIN_USD, DIGEST_WINDOW_S, MAX_WALLETS, MOVES_KEPT, MOVES_TTL_S, WALLET_PUSH_CAP, movesKey, newestMarker, seenKey,
   walletCountKey, walletDigestKey, walletEvents, walletPayload,
@@ -97,8 +98,11 @@ export function parseSubscription(body) {
       targets: wanted,
       holdings: held,
       me: own.me,
+      account: validAddress(body.account) ? body.account.toLowerCase() : null,
       solana,
       perpOwner: solana && body.perpAlerts === true ? solana : null,
+      feed: body.feedAlerts === true,
+      tz: validTimeZone(body.tz),
       moves: Number.isSafeInteger(body.moves) && body.moves > 0 ? body.moves : 0,
     },
     wantsPrices: prices === true || wanted.length > 0 || held.length > 0,
@@ -437,7 +441,7 @@ const sentCount = (results, deliveries, part) =>
 
 export async function scan({
   store, chain, apns, webpush = null, markets, quotes = [], sources = {}, skip = skipList(), receiptTimeoutMs, now = Date.now(), tokenPrices = undefined,
-  perps = null,
+  perps = null, feedPosts = null,
 }) {
   const ids = await store.smembers(SUBSCRIPTIONS);
   if (ids.length === 0) {
@@ -557,6 +561,9 @@ export async function scan({
   const perped = await perpDeliveries({ store, subscribers: everyone, readers: perps, now })
     .catch((error) => { report("perps")(error); return { deliveries: [], events: 0 }; });
   deliveries.push(...perped.deliveries);
+  const fed = await feedDeliveries({ store, subscribers: everyone, posts: feedPosts, now })
+    .catch((error) => { report("feed")(error); return { deliveries: [], events: 0 }; });
+  deliveries.push(...fed.deliveries);
 
   const results = await inBatches(deliveries, 10, ({ record, payload, collapseId, background }) =>
     sendTo({ apns, webpush }, record, payload, { collapseId, background }));
@@ -589,6 +596,7 @@ export async function scan({
     prices: { events: priced.events, sent: sentCount(results, deliveries, "prices") },
     holdings: { events: held.events, sent: sentCount(results, deliveries, "holdings") },
     perps: { events: perped.events, sent: sentCount(results, deliveries, "perps") },
+    feed: { events: fed.events, sent: sentCount(results, deliveries, "feed") },
     receipts: { events: rx.events, sent: sentCount(results, deliveries, "receipts") },
     ...(errors.length ? { errors } : {}),
   };
@@ -682,7 +690,7 @@ export function createHandler(resolve) {
           if (round > 0) await deps.sleep(ROUND_INTERVAL_MS);
           const quotes = deps.quotes ? await deps.quotes().catch(() => []) : [];
           const report = await scan({ store, chain: deps.chain, apns, webpush, markets, quotes, sources: deps.receipts, skip: deps.skip, tokenPrices: deps.tokenPrices,
-            perps: deps.perps });
+            perps: deps.perps, feedPosts: deps.feedPosts });
           reports.push(report);
           if (report.subscriptions === 0) break;
         }
@@ -735,7 +743,7 @@ export function createHandler(resolve) {
     if (record.web && !webpush?.configured) return res.status(503).json({ error: "Browser alerts aren't configured on this server." });
 
     if (record.traders.length === 0 && record.copying.length === 0 && record.wallets.length === 0 && record.targets.length === 0
-        && record.holdings.length === 0 && !wantsPrices && !record.me && !record.perpOwner) {
+        && record.holdings.length === 0 && !wantsPrices && !record.me && !record.perpOwner && !record.feed) {
       await store.del(subscriptionKey(id));
       await store.srem(SUBSCRIPTIONS, id);
       return res.status(200).json({ traders: 0 });
@@ -848,6 +856,7 @@ export default createHandler(() => (production ??= {
     };
   })(),
   perps: venueReaders(),
+  feedPosts: pulseFeed(redisStore()),
   secret: process.env.CRON_SECRET,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }));
