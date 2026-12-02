@@ -166,8 +166,34 @@ export async function account({ fetchImpl = fetch, owner }) {
   const snapshot = json.snapshot;
   const registered = snapshot.capabilities?.state !== "uninitialized" && (snapshot.subaccounts ?? []).length > 0;
   const [list, wallet] = await Promise.all([markets({ fetchImpl }).catch(() => []), holdings({ fetchImpl, owner }).catch(() => null)]);
-  const bySymbol = new Map(list.map((m) => [m.symbol, m]));
   const cross = (snapshot.subaccounts ?? []).find((s) => s.subaccountIndex === 0);
+  const positions = positionsOf(snapshot, list);
+  const sol = wallet?.sol ?? null;
+  return {
+    registered,
+    idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
+    usdc: wallet ? Math.floor(wallet.usdc * 100) / 100 : null,
+    sol,
+    // What a trade needs moved across on top of its stake: SOL for the account the first time.
+    setUp: sol != null && sol >= (registered ? SOL_TO_TRADE : SOL_TO_REGISTER) ? 0 : SETUP_USD,
+    positions,
+  };
+}
+
+/// Only the open positions, in one read of the trader's state: for the alerts round, which
+/// reads many owners and needs neither the wallet nor a retry. Without prices it fails rather
+/// than mark every position at its entry.
+export async function positions({ fetchImpl = fetch, owner }) {
+  const [state, list] = await Promise.all([
+    call(fetchImpl, `/v1/trader/state/${owner}`, { timeoutMs: 8_000 }),
+    markets({ fetchImpl }),
+  ]);
+  if (!state.ok || !state.json?.snapshot) throw new Error(`phoenix trader ${state.status}`);
+  return positionsOf(state.json.snapshot, list);
+}
+
+function positionsOf(snapshot, list) {
+  const bySymbol = new Map(list.map((m) => [m.symbol, m]));
   const positions = [];
   for (const sub of snapshot.subaccounts ?? []) {
     for (const p of sub.positions ?? []) {
@@ -189,16 +215,7 @@ export async function account({ fetchImpl = fetch, owner }) {
       });
     }
   }
-  const sol = wallet?.sol ?? null;
-  return {
-    registered,
-    idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
-    usdc: wallet ? Math.floor(wallet.usdc * 100) / 100 : null,
-    sol,
-    // What a trade needs moved across on top of its stake: SOL for the account the first time.
-    setUp: sol != null && sol >= (registered ? SOL_TO_TRADE : SOL_TO_REGISTER) ? 0 : SETUP_USD,
-    positions,
-  };
+  return positions;
 }
 
 /// SOL for the wallet, bought with its own USDC in a swap a market maker pays the fee for.

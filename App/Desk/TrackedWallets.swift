@@ -113,8 +113,28 @@ final class TokenOpenRequest {
 final class MarketOpenRequest {
     static let shared = MarketOpenRequest()
     private(set) var pending: String?
+    /// "jupiter" or "phoenix" for a Solana perp's own page; nil for a Perpl market.
+    private(set) var venue: String?
 
-    func open(_ symbol: String) { pending = symbol.uppercased() }
+    func open(_ symbol: String, venue: String? = nil) {
+        self.venue = venue
+        pending = symbol.uppercased()
+    }
+
+    func take() -> String? {
+        defer { pending = nil; venue = nil }
+        return pending
+    }
+}
+
+/// A trade from a feed push: Signals opens on the Feed with that trader.
+@MainActor
+@Observable
+final class FeedOpenRequest {
+    static let shared = FeedOpenRequest()
+    private(set) var pending: String?
+
+    func open(owner: String) { pending = owner }
 
     func take() -> String? {
         defer { pending = nil }

@@ -110,6 +110,7 @@ struct TradingShell: View {
         .onChange(of: tab) { _, _ in Haptics.selection() }
         .onChange(of: TokenOpenRequest.shared.pending) { _, target in if target != nil { tab = .search } }
         .onChange(of: MarketOpenRequest.shared.pending) { _, symbol in if symbol != nil { tab = .perps } }
+        .onChange(of: FeedOpenRequest.shared.pending, initial: true) { _, owner in if owner != nil { tab = .signals } }
         .sheet(isPresented: $showsAccount) {
             AccountScreen(model: model)
                 .presentationDetents([.large])
