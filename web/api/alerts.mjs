@@ -9,6 +9,7 @@ import { clientIp } from "./_ratelimit.mjs";
 import { CURSOR_TTL_S, HYPERSYNC_URLS, RX_KEY, faucetSender, parseMe, receiptScan, skipList } from "./_receipts.mjs";
 import { redisStore } from "./_store.mjs";
 import { carryTold, holdingDeliveries, parseHoldingAlerts } from "./_holding-alerts.mjs";
+import { perpDeliveries, venueReaders } from "./_perp-alerts.mjs";
 import {
   DEFAULT_MIN_USD, DIGEST_WINDOW_S, MAX_WALLETS, MOVES_KEPT, MOVES_TTL_S, WALLET_PUSH_CAP, movesKey, newestMarker, seenKey,
   walletCountKey, walletDigestKey, walletEvents, walletPayload,
@@ -71,6 +72,7 @@ export function parseSubscription(body) {
   if (!wanted) return { error: `Up to ${MAX_TARGETS} price targets are allowed, each with a market, a price and a direction.` };
   const held = parseHoldingAlerts(holdings);
   if (!held) return { error: "Up to 30 holding alerts are allowed, each with a chain, a token, the price paid and a step of 5, 10 or 20 percent." };
+  const solana = isSolanaAddress(body.solana) ? body.solana : null;
   const followed = [...new Set(traders.map((address) => address.toLowerCase()))];
   const copied = [...new Set((copying ?? []).map((address) => address.toLowerCase()))];
   const labels = {};
@@ -95,6 +97,8 @@ export function parseSubscription(body) {
       targets: wanted,
       holdings: held,
       me: own.me,
+      solana,
+      perpOwner: solana && body.perpAlerts === true ? solana : null,
       moves: Number.isSafeInteger(body.moves) && body.moves > 0 ? body.moves : 0,
     },
     wantsPrices: prices === true || wanted.length > 0 || held.length > 0,
@@ -433,6 +437,7 @@ const sentCount = (results, deliveries, part) =>
 
 export async function scan({
   store, chain, apns, webpush = null, markets, quotes = [], sources = {}, skip = skipList(), receiptTimeoutMs, now = Date.now(), tokenPrices = undefined,
+  perps = null,
 }) {
   const ids = await store.smembers(SUBSCRIPTIONS);
   if (ids.length === 0) {
@@ -549,6 +554,10 @@ export async function scan({
   deliveries.push(...held.deliveries);
   const rewritten = new Map([...priced.changed, ...held.changed]);
 
+  const perped = await perpDeliveries({ store, subscribers: everyone, readers: perps, now })
+    .catch((error) => { report("perps")(error); return { deliveries: [], events: 0 }; });
+  deliveries.push(...perped.deliveries);
+
   const results = await inBatches(deliveries, 10, ({ record, payload, collapseId, background }) =>
     sendTo({ apns, webpush }, record, payload, { collapseId, background }));
 
@@ -579,6 +588,7 @@ export async function scan({
     wallets: { watched: watchers.size, events: tracked.events, sent: sentCount(results, deliveries, "wallets") },
     prices: { events: priced.events, sent: sentCount(results, deliveries, "prices") },
     holdings: { events: held.events, sent: sentCount(results, deliveries, "holdings") },
+    perps: { events: perped.events, sent: sentCount(results, deliveries, "perps") },
     receipts: { events: rx.events, sent: sentCount(results, deliveries, "receipts") },
     ...(errors.length ? { errors } : {}),
   };
@@ -601,6 +611,7 @@ function confirmationAlert(record) {
   }
   if (copied) return { title: "Away copying is on", body: `Desk will wake to copy ${copied === 1 ? "your trader" : `your ${copied} traders`} while it's closed.` };
   if (record.me) return DEPOSITS_ON;
+  if (record.perpOwner) return { title: "Position alerts are on", body: "You'll hear when a market you hold moves another 2% from your entry, or nears liquidation." };
   if (tracked.length) {
     return {
       title: "Wallet alerts are on",
@@ -670,7 +681,8 @@ export function createHandler(resolve) {
         for (let round = 0; round < rounds; round += 1) {
           if (round > 0) await deps.sleep(ROUND_INTERVAL_MS);
           const quotes = deps.quotes ? await deps.quotes().catch(() => []) : [];
-          const report = await scan({ store, chain: deps.chain, apns, webpush, markets, quotes, sources: deps.receipts, skip: deps.skip, tokenPrices: deps.tokenPrices });
+          const report = await scan({ store, chain: deps.chain, apns, webpush, markets, quotes, sources: deps.receipts, skip: deps.skip, tokenPrices: deps.tokenPrices,
+            perps: deps.perps });
           reports.push(report);
           if (report.subscriptions === 0) break;
         }
@@ -723,7 +735,7 @@ export function createHandler(resolve) {
     if (record.web && !webpush?.configured) return res.status(503).json({ error: "Browser alerts aren't configured on this server." });
 
     if (record.traders.length === 0 && record.copying.length === 0 && record.wallets.length === 0 && record.targets.length === 0
-        && record.holdings.length === 0 && !wantsPrices && !record.me) {
+        && record.holdings.length === 0 && !wantsPrices && !record.me && !record.perpOwner) {
       await store.del(subscriptionKey(id));
       await store.srem(SUBSCRIPTIONS, id);
       return res.status(200).json({ traders: 0 });
@@ -835,6 +847,7 @@ export default createHandler(() => (production ??= {
       return rows.map((row) => ({ name: row.name, mark: marks[row.name] ?? row.mark, prev: row.prev }));
     };
   })(),
+  perps: venueReaders(),
   secret: process.env.CRON_SECRET,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }));
