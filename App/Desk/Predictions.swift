@@ -337,6 +337,7 @@ final class PredictionsAccount {
         let address = try await model.withSolana { $0.address }
         UserDefaults.standard.set(address, forKey: Self.key(wallet))
         owner = address
+        TradeAlerts.shared.solanaOwnerChanged()
         await refresh()
     }
 
@@ -412,6 +413,7 @@ final class PredictionsAccount {
         if owner != address {
             if let wallet { UserDefaults.standard.set(address, forKey: Self.key(wallet)) }
             owner = address
+            TradeAlerts.shared.solanaOwnerChanged()
         }
         await refresh()
     }

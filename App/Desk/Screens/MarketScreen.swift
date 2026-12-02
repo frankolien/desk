@@ -1578,7 +1578,13 @@ private extension View {
 
 extension MarketScreen {
     fileprivate func openRequestedMarket() async {
+        let venue = MarketOpenRequest.shared.venue
         guard let symbol = MarketOpenRequest.shared.take() else { return }
+        switch venue {
+        case "jupiter": openJupiter = symbol; return
+        case "phoenix": openPhoenix = symbol; return
+        default: break
+        }
         for _ in 0..<40 where market.allMarkets.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         guard let found = market.allMarkets.first(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame }) else { return }
         market.select(found)

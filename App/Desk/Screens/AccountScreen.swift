@@ -136,6 +136,32 @@ struct AccountScreen: View {
                             sectionDivider
 
                             SettingsRow(
+                                icon: "chart.line.uptrend.xyaxis",
+                                tint: .orange,
+                                title: "Position alerts",
+                                subtitle: TradeAlerts.shared.permission == .denied
+                                    ? "Notifications are off for Desk in Settings" : "Each 2% move on your perps, and near liquidation",
+                                toggle: Binding(
+                                    get: { TradeAlerts.shared.perpAlerts && TradeAlerts.shared.permission == .allowed },
+                                    set: { on in Task { await TradeAlerts.shared.setPerpAlerts(on) } })
+                            )
+
+                            sectionDivider
+
+                            SettingsRow(
+                                icon: "person.2.fill",
+                                tint: .blue,
+                                title: "Feed alerts",
+                                subtitle: TradeAlerts.shared.permission == .denied
+                                    ? "Notifications are off for Desk in Settings" : "A big trade or a friend's, twice a day at most",
+                                toggle: Binding(
+                                    get: { TradeAlerts.shared.feedAlerts && TradeAlerts.shared.permission == .allowed },
+                                    set: { on in Task { await TradeAlerts.shared.setFeedAlerts(on) } })
+                            )
+
+                            sectionDivider
+
+                            SettingsRow(
                                 icon: "network",
                                 tint: model.network.holdsRealFunds ? .orange : .purple,
                                 title: "Network",
