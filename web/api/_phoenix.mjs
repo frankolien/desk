@@ -157,8 +157,12 @@ const decimal = (lots, decimals) => Number(lots) / 10 ** decimals;
 /// The owner's Phoenix account: whether it exists, the dollars sitting in it outside any trade,
 /// and each isolated position with what closing it would pay.
 export async function account({ fetchImpl = fetch, owner }) {
-  const { ok, json } = await call(fetchImpl, `/v1/trader/state/${owner}`);
-  if (!ok || !json?.snapshot) throw new Error("phoenix trader");
+  let ok = false, json = null, status = 0;
+  for (let attempt = 0; attempt < 3 && !(ok && json?.snapshot); attempt++) {
+    if (attempt) await wait(400 * attempt);
+    ({ ok, json, status } = await call(fetchImpl, `/v1/trader/state/${owner}`, { timeoutMs: 8_000 }).catch((error) => ({ ok: false, json: null, status: error?.name ?? "error" })));
+  }
+  if (!ok || !json?.snapshot) throw new Error(`phoenix trader ${status}`);
   const snapshot = json.snapshot;
   const registered = snapshot.capabilities?.state !== "uninitialized" && (snapshot.subaccounts ?? []).length > 0;
   const [list, wallet] = await Promise.all([markets({ fetchImpl }).catch(() => []), holdings({ fetchImpl, owner }).catch(() => null)]);
