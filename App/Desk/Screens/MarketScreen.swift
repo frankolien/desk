@@ -157,6 +157,10 @@ struct MarketScreen: View {
                 }
             }
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
+            // The balance above counts these too; without them it is short until Profile loads them.
+            .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
+            .task(id: model.address) { await SolanaTokensAccount.shared.keepFresh(wallet: model.address?.checksummed) }
+            .task(id: model.address) { await PhoenixPerps.shared.keepAccountFresh(wallet: model.address?.checksummed) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
             .task { if Showcase.spotTrading { await discovery.run() } }
