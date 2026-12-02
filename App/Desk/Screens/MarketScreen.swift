@@ -279,11 +279,8 @@ struct MarketScreen: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.hasTradingAccount {
-                        HStack(alignment: .center, spacing: 9) {
-                            TokenLogo(asset: .ausd, size: 30)
-                            AmountText(everything.map { DisplayCurrency.shared.format($0) } ?? model.collateral.value?.display() ?? Unavailable.text, size: 38)
-                        }
-                        .frame(height: 44)
+                        AmountText(everything.map { DisplayCurrency.shared.format($0) } ?? model.collateral.value?.display() ?? Unavailable.text, size: 38)
+                            .frame(height: 44)
                         HStack(spacing: 6) {
                             if let pnl = openPnL {
                                 Text((pnl < 0 ? "▼ −" : "▲ +") + DisplayCurrency.shared.format(abs(pnl)))
