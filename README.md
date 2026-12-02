@@ -5,6 +5,8 @@ iPhone app where Face ID is the only key. One dollar balance trades 100+ perps m
 and Phoenix, bets on prediction markets, and covers a leveraged trade against liquidation in the
 same tap. No seed phrase, no wallet app, no extension.
 
+**[Get it on TestFlight](https://testflight.apple.com/join/zjQdZzMX)** · [Web app](https://trydesk.trade/app) · [trydesk.trade](https://trydesk.trade)
+
 ![Desk: Home, a perp on Jupiter with the market switcher, every market in one list, and TSLA on Phoenix](docs/images/desk.jpg)
 
 *Home, a Bitcoin perp on Jupiter, every market in one list, and Tesla on Phoenix. Real screens, live prices.*
@@ -13,9 +15,9 @@ same tap. No seed phrase, no wallet app, no extension.
 
 | What | Where |
 | --- | --- |
+| The iPhone app | [Join the TestFlight](https://testflight.apple.com/join/zjQdZzMX) |
 | The web app, same account as the phone | [trydesk.trade/app](https://trydesk.trade/app) |
 | The site | [trydesk.trade](https://trydesk.trade) |
-| The iPhone app | TestFlight, on request |
 | Every market Desk lists, and the venue it routes each to | [`/api/market-snapshot?view=perps-all`](https://web-lovat-nine-49.vercel.app/api/market-snapshot?view=perps-all) |
 | Every trade that has gone through Desk on Solana, with its signature | [`/api/market-snapshot?view=usage`](https://web-lovat-nine-49.vercel.app/api/market-snapshot?view=usage) |
 
