@@ -77,6 +77,12 @@ struct HomeScreen: View {
         return PositionContext.worth(model: model, market: market, tokensUSD: tokens)
     }
 
+    /// Dollars a trade can spend now: the Solana balance, plus anything left on the Monad side.
+    private var readyToTrade: Double {
+        let monad = (model.collateral.value ?? .zero) + (model.walletAUSD.value ?? .zero)
+        return PredictionsAccount.shared.dollars + Double(monad.raw) / 1_000_000
+    }
+
     private var totalInCurrency: String {
         total.map { DisplayCurrency.shared.format($0) } ?? Unavailable.text
     }
@@ -621,7 +627,7 @@ struct HomeScreen: View {
                     Text("Available to trade")
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
-                    Text(hidesBalance ? "•••••" : "\(model.collateral.value?.dollars ?? Unavailable.text) desk · \(model.walletAUSD.value?.dollars ?? Unavailable.text) wallet")
+                    Text(hidesBalance ? "•••••" : "\(DisplayCurrency.shared.format(readyToTrade)) in your balance")
                         .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(DeskColor.nightMuted.color)
                         .lineLimit(1)
