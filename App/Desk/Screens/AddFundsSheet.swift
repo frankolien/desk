@@ -206,7 +206,9 @@ struct AddFundsSheet: View {
     }
 
     @ViewBuilder private var primary: some View {
-        if model.hasTradingAccount, wallet.isZero {
+        // While the balance is dollars on Solana, the Monad desk's move and open steps stay out
+        // of sight; dollars still in the old Monad wallet can be moved across.
+        if !model.hasTradingAccount || wallet.raw < 10_000 {
             EmptyView()
         } else if model.hasTradingAccount {
             action(model.deposit.isBusy ? "Moving dollars…" : "Move $\(wallet.display()) to trading",
