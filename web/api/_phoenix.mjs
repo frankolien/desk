@@ -60,15 +60,26 @@ const refusal = (status, error, reason) => ({ status, body: { error, reason } })
 const num = (value) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 const ui = (amount) => num(amount?.ui ?? amount);
 
-async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 12_000 } = {}) {
-  const response = await fetchImpl(API + path, {
-    method, signal: AbortSignal.timeout(timeoutMs),
-    headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const json = await response.json().catch(() => null);
-  return { ok: response.ok, status: response.status, json };
+/// Phoenix limits requests per IP, which Desk's background jobs share with people trading, so a
+/// 429 is waited out (its Retry-After, at most 3 s) and tried again twice before it counts.
+async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 12_000, sleep = wait } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchImpl(API + path, {
+      method, signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (response.status === 429 && attempt < 2) {
+      const after = Number(response.headers?.get?.("retry-after"));
+      await sleep(Math.min(3_000, after > 0 ? after * 1_000 : 800 * (attempt + 1)));
+      continue;
+    }
+    const json = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, json };
+  }
 }
+
+const BUSY = "Phoenix is busy right now. Try again in a few seconds.";
 
 let sdk;
 const client = () => (sdk ??= createPhoenixClient({ apiUrl: API, rpcUrl: process.env.SOLANA_RPC || "https://api.mainnet-beta.solana.com", exchangeMetadata: { stream: false } }));
@@ -276,8 +287,8 @@ export function phoenixRefusal(transaction, owner, { onboarder = null } = {}) {
 }
 
 async function register({ fetchImpl, rpc, owner }) {
-  const { ok, json } = await call(fetchImpl, "/v1/exchange/build-register-ixs", { method: "POST", body: { traderAuthority: owner, txFeePayer: owner } });
-  if (!ok || !Array.isArray(json?.instructions)) return refusal(502, "Phoenix couldn't set up your account right now.", "unavailable");
+  const { ok, status, json } = await call(fetchImpl, "/v1/exchange/build-register-ixs", { method: "POST", body: { traderAuthority: owner, txFeePayer: owner } });
+  if (!ok || !Array.isArray(json?.instructions)) return refusal(status === 429 ? 503 : 502, status === 429 ? BUSY : "Phoenix couldn't set up your account right now.", status === 429 ? "busy" : "unavailable");
   const transaction = await compile({ rpc, owner, instructions: json.instructions });
   const wrong = phoenixRefusal(transaction, owner, { onboarder: json.traderOnboarder });
   if (wrong) return { status: 502, body: { error: "The setup didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } };
@@ -294,10 +305,11 @@ async function moveDollars({ rpc, owner, usdc, direction }) {
 }
 
 async function isolatedOrder({ fetchImpl, rpc, owner, body }) {
-  const { ok, json } = await call(fetchImpl, "/v1/ix/place-isolated-market-order-enhanced", {
+  const { ok, status, json } = await call(fetchImpl, "/v1/ix/place-isolated-market-order-enhanced", {
     method: "POST",
     body: { ...body, authority: owner, flightBuilderAuthority: BUILDER.authority, flightFeeCollectorTrader: BUILDER.trader },
   });
+  if (status === 429) return { refused: refusal(503, BUSY, "busy") };
   if (!ok || !Array.isArray(json?.instructions)) return { refused: refusal(ok ? 502 : 400, said(json) || "Phoenix couldn't build this trade.", "refused") };
   const transaction = await compile({ rpc, owner, instructions: json.instructions });
   const wrong = phoenixRefusal(transaction, owner);
@@ -365,7 +377,8 @@ export async function send({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetch
   const wrong = phoenixRefusal(transaction, owner, { onboarder: step === "register" ? onboarder : null });
   if (wrong) return refusal(400, "That isn't a Phoenix step for this account.", "invalid");
   if (step === "register") {
-    const { ok, json } = await call(fetchImpl, "/v1/exchange/send-register-ixs", { method: "POST", timeoutMs: 30_000, body: { traderAuthority: owner, txFeePayer: owner, transaction } });
+    const { ok, status, json } = await call(fetchImpl, "/v1/exchange/send-register-ixs", { method: "POST", timeoutMs: 30_000, body: { traderAuthority: owner, txFeePayer: owner, transaction } });
+    if (status === 429) return refusal(503, BUSY, "busy");
     if (!ok || !json?.signature) return refusal(502, said(json) || "Phoenix didn't open your account. Nothing was spent.", "rejected");
     return { status: 200, body: { signature: String(json.signature) } };
   }
