@@ -21,10 +21,12 @@ struct AddFundsSheet: View {
     @State private var heights: [String: CGFloat] = [:]
     @State private var appeared = false
 
-    private var page: String { path.last?.rawValue ?? "root" }
+    /// The first screen fits its rows; every screen pushed from it opens full height at once, so
+    /// a push is one move instead of a clipped slide followed by a jump to the measured height.
     private var fitted: PresentationDetent {
+        guard path.isEmpty else { return .large }
         let cap = UIScreen.main.bounds.height - 60
-        return .height(min(cap, max(260, heights[page] ?? cap)))
+        return .height(min(cap, max(260, heights["root"] ?? cap)))
     }
 
     private var wallet: Money { model.walletAUSD.value ?? .zero }
@@ -123,7 +125,7 @@ struct AddFundsSheet: View {
         }
         .preferredColorScheme(.dark)
         .presentationDetents([fitted])
-        .animation(.snappy, value: heights[page])
+        .animation(.snappy, value: path.isEmpty)
         .presentationDragIndicator(.visible)
         .task { await model.refreshBalances() }
         .task {
