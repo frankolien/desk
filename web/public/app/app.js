@@ -819,8 +819,8 @@ export function openPerson(address, { tab = "positions" } = {}) {
     if (!mine()) return;
     if (!jupiter && !phoenix) { personData.positions = { failed: true }; paintPersonBody(); return; }
     personData.positions = [
-      ...(jupiter?.positions ?? []).map((p) => ({ symbol: p.market, logo: MARKET_LOGOS[p.market], venue: "Jupiter", href: `/app/perps/${p.market}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
-      ...(phoenix?.positions ?? []).filter((p) => p.isolated).map((p) => ({ symbol: p.symbol, logo: p.logo ?? MARKET_LOGOS[p.symbol], venue: "Phoenix", href: `/app/phoenix/${encodeURIComponent(p.symbol)}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+      ...(jupiter?.positions ?? []).map((p) => ({ symbol: p.market, logo: MARKET_LOGOS[p.market], venue: "Jupiter", href: `/app/position/${personAddress}/jupiter/${p.market}?side=${p.side}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+      ...(phoenix?.positions ?? []).filter((p) => p.isolated).map((p) => ({ symbol: p.symbol, logo: p.logo ?? MARKET_LOGOS[p.symbol], venue: "Phoenix", href: `/app/position/${personAddress}/phoenix/${encodeURIComponent(p.symbol)}?side=${p.side}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
     ];
     paintPersonHead(); paintPersonBody();
   });
@@ -925,7 +925,7 @@ function paintPersonBody() {
   const line = m?.closes ? `<div class="meta" style="padding:6px 0 10px;font-size:11px;color:var(--muted)">30 days · ${m.closes} closed · realised <b class="${dirClass(m.pnl)}">${fmtUsd(m.pnl, { sign: true, compact: true })}</b></div>` : "";
   body.innerHTML = line + trades.map((x) => {
     const pnl = Number(x.pnl);
-    return `<a class="person-row" href="/app/perps/${esc(x.market)}" data-link>
+    return `<a class="person-row" href="/app/position/${esc(personAddress)}/jupiter/${esc(x.market)}?side=${esc(x.side)}${x.at ? `&closed=${Number(x.at) * 1000}` : ""}" data-link>
       <span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 18)}${esc(x.market)} <span class="side-chip ${x.side}">${x.side}</span></span>
       <b class="num ${dirClass(pnl)}">${fmtUsd(pnl, { sign: true })}</b>
       <span class="meta"><span>${fmtUsd(x.size, { compact: true })} at ${price(x.price)}</span>${x.at ? `<span>${ago(x.at * 1000)}</span>` : ""}${/liquidat/i.test(x.action) ? `<span class="down">liquidated</span>` : ""}</span>

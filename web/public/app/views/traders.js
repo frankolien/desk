@@ -1,4 +1,4 @@
-import { $, $$, esc, api, poll, fmtUsd, fmtPrice, fmtPct, fmtAmount, ago, short, dirClass, logo, MARKET_LOGOS, person, hydratePeople, knownIdentity, handoff, markets } from "../app.js";
+import { $, $$, esc, api, poll, fmtUsd, fmtPrice, fmtPct, fmtAmount, ago, short, dirClass, logo, MARKET_LOGOS, person, hydratePeople, knownIdentity, handoff, markets, navigate } from "../app.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 
 const STYLE = `<style>
@@ -117,7 +117,7 @@ export default async function mount(el) {
     const rows = t.positions.map((p) => {
       const d = decimalsOf(p.market);
       const pnl = Number(p.pnl);
-      return `<tr>
+      return `<tr class="link" data-href="/app/position/${esc(t.address)}/perpl/${esc(p.market)}?side=${esc(p.side)}">
         <td><span class="mkt">${logo(MARKET_LOGOS[p.market], p.market, 16)}${esc(p.market)}</span></td>
         <td>${sideChip(p.side, p.side)}</td>
         <td class="num">${fmtAmount(p.size)}</td>
@@ -131,7 +131,7 @@ export default async function mount(el) {
     return `<table class="tr-mini"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Entry</th><th>Mark</th><th>Lev</th><th>Value</th><th>PnL</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 
-  function closedHTML(history) {
+  function closedHTML(history, address) {
     if (history === undefined || history === "loading") {
       return `<table class="tr-mini"><tbody>${Array.from({ length: 3 }, () => `<tr><td><div class="skel" style="width:60px"></div></td><td><div class="skel" style="width:40px;margin-left:auto"></div></td><td><div class="skel" style="width:90px;margin-left:auto"></div></td><td><div class="skel" style="width:50px;margin-left:auto"></div></td></tr>`).join("")}</tbody></table>`;
     }
@@ -140,7 +140,7 @@ export default async function mount(el) {
     const rows = trades.map((x) => {
       const d = decimalsOf(x.market);
       const pnl = Number(x.pnl);
-      return `<tr>
+      return `<tr class="link" data-href="/app/position/${esc(address)}/perpl/${esc(x.market)}?closed=${Number(x.time) * 1000}&side=${esc(x.side)}">
         <td><span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 16)}${esc(x.market)}</span></td>
         <td>${sideChip(x.side, x.side)}</td>
         <td class="num">${fmtPrice(x.entry, d)} → ${fmtPrice(x.exit, d)}</td>
@@ -167,7 +167,7 @@ export default async function mount(el) {
     const history = histories.get(t.address);
     return `<div class="tr-panel">
       <div><div class="tr-panel-head"><span class="eyebrow">Open positions</span><span class="tr-stats">${t.positions.length} open<span class="faint">·</span>${fmtUsd(t.value, { compact: true })}</span></div>${positionsHTML(t)}</div>
-      <div><div class="tr-panel-head"><span class="eyebrow">Closed trades</span>${statsHTML(history)}</div>${closedHTML(history)}</div>
+      <div><div class="tr-panel-head"><span class="eyebrow">Closed trades</span>${statsHTML(history)}</div>${closedHTML(history, t.address)}</div>
     </div>`;
   }
 
@@ -247,6 +247,8 @@ export default async function mount(el) {
       return;
     }
     if (event.target.closest("a[data-link]")) return;
+    const position = event.target.closest("tr.link[data-href]");
+    if (position) { navigate(position.dataset.href); return; }
     const row = event.target.closest("tr.link[data-address]");
     if (!row) return;
     const address = row.dataset.address;
