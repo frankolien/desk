@@ -1,6 +1,5 @@
-import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, navigate, refreshView } from "../app.js";
+import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, identity as nameOf, navigate } from "../app.js";
 import { balances, refreshBalances } from "../balance.js";
-import { openConvert } from "../convert.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 
 const CSS = `<style>
@@ -31,8 +30,6 @@ const CSS = `<style>
 .wl-list { display: grid; }
 .wl-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px solid var(--line); color: inherit; }
 .wl-row:last-child { border-bottom: 0; }
-.wl-convert { justify-self: start; height: 22px; padding: 0 9px; margin-top: 2px; border-radius: 7px; background: var(--brand-soft); color: #b3a6ff; font-size: 12px; font-weight: 700; }
-.wl-convert:hover { background: var(--brand); color: #fff; }
 a.wl-row:hover { background: rgba(255, 255, 255, 0.025); }
 .wl-row .name { display: grid; gap: 1px; min-width: 0; }
 .wl-row .name b { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -48,11 +45,6 @@ a.wl-row:hover { background: rgba(255, 255, 255, 0.025); }
 .wl-recent { display: grid; gap: 4px; }
 .wl-recent .person { padding: 6px 4px; border-radius: 8px; }
 .wl-recent .person:hover { background: var(--chip); }
-.wl-perp { display: grid; gap: 8px; }
-.wl-perp .wl-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.wl-perp .wl-cells .num { font-size: 17px; }
-.wl-perp .about { font-size: 13px; color: var(--text-2); line-height: 1.45; }
-@media (max-width: 720px) { .wl-perp .wl-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .wl-big { font-size: 34px; } .wl-open { flex-wrap: wrap; } .wl-open .field { flex-basis: 100%; } }
 </style>`;
 
@@ -60,6 +52,8 @@ const EVM = /^0x[0-9a-fA-F]{40}$/;
 const SOL = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SOURCE_LABEL = { nad: ".nad", nadfun: "nad.fun", ens: "ENS", farcaster: "Farcaster" };
 const DAY = 86_400_000;
+const MONAD = "143";
+const DOLLARS = /^(USDC|JUPUSD|AUSD)$/i;
 const WINDOWS = [["7d", "7D", 7 * DAY], ["30d", "30D", 30 * DAY], ["all", "ALL", Infinity]];
 const RECENT_KEY = "desk.web.wallet";
 
@@ -75,7 +69,8 @@ export default async function mount(el, params) {
   // to connect. Another wallet's page is only ever reached by its own address.
   const own = !params.address;
   if (own && !connectedWallet()) return mountConnect(el);
-  const address = params.address ?? connectedWallet().address;
+  // Your own money lives at the Solana address; the other one only holds what is left from before.
+  const address = params.address ?? connectedWallet().solana ?? connectedWallet().address;
   const onWallet = () => { if (own) navigate("/app/portfolio", { replace: true }); };
   document.addEventListener("wallet", onWallet);
   const isEvm = EVM.test(address);
@@ -92,27 +87,33 @@ export default async function mount(el, params) {
     el.innerHTML = `${CSS}<div class="wl"><div class="empty">This wallet could not be read right now.</div></div>`;
     return;
   }
-  // Your own portfolio is everything the balance at the top counts. The dollars that pay for
-  // perps and bets don't sit in this wallet, so the wallet's read alone leaves them out: on
-  // 22 Nov 2026 that made $33 read as $2.93 here while the top of the page still said $33.
-  const side = own ? (balances().side ?? (await refreshBalances().catch(() => null))?.side ?? null) : null;
+  // Your own portfolio is worth what the balance at the top says, perps and bets included.
+  const mine = own ? (balances().known ? balances() : await refreshBalances().catch(() => null)) : null;
+  const ownName = own && !data.identity ? await nameOf(connectedWallet().address).catch(() => null) : null;
   if (!el.isConnected) return;
   remember(address);
 
-  const id = data.identity ?? null;
+  const id = data.identity ?? ownName ?? null;
   const name = id?.name ?? short(address);
   const ledger = data.ledger ?? { status: "unavailable" };
   const ready = ledger.status === "ready";
   const indexing = ledger.status === "indexing";
   const logos = data.logos ?? {};
-  const held = [...(data.holdings ?? [])];
-  const ausd = held.find((h) => h.symbol === "AUSD" && h.chainIndex === "143" && !h.desk);
-  if (side > 0.004) held.push({ symbol: "AUSD", chainIndex: "143", contract: ausd?.contract ?? null, chain: "", value: side, balance: side, ready: true });
-  const holdings = held.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
-  const portfolio = data.portfolio == null && !(side > 0) ? null : (data.portfolio ?? 0) + (side ?? 0);
+  // Monad's holdings, its desk and its trade record are no longer shown. Dollars on Solana are
+  // one row, with what is left on Monad folded into it for your own page.
+  const spotChain = isEvm ? null : "501";
+  const held = (data.holdings ?? []).filter((h) => h.chainIndex !== MONAD && !h.desk);
+  const cash = held.filter((h) => h.chainIndex === "501" && DOLLARS.test(h.symbol ?? ""));
+  const leftover = own && mine ? (mine.wallet ?? 0) + (mine.book ?? 0) : 0;
+  const dollars = cash.reduce((sum, h) => sum + (h.value ?? 0), 0) + leftover;
+  const holdings = [
+    ...held.filter((h) => !cash.includes(h)),
+    ...(cash.length || leftover > 0.004 ? [{ symbol: "Dollars", chainIndex: "501", contract: cash[0]?.contract ?? null, value: dollars, balance: dollars, ready: true }] : []),
+  ].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const monadValue = (data.chains ?? []).filter((c) => c.chainIndex === MONAD).reduce((sum, c) => sum + (c.value ?? 0), 0);
+  const portfolio = own ? mine?.total ?? null : data.portfolio == null ? null : data.portfolio - monadValue;
   const ledgerTokens = new Map((ledger.tokens ?? []).map((t) => [String(t.token).toLowerCase(), t]));
-  const trades = [...(ledger.trades ?? [])].sort((a, b) => b.time - a.time);
-  const explorer = isEvm ? `https://monadscan.com/address/${address}` : `https://solscan.io/account/${address}`;
+  const trades = spotChain ? [...(ledger.trades ?? [])].sort((a, b) => b.time - a.time) : [];
   const tokenLogo = (chainIndex, contract) => logos[`${chainIndex}:${contract ?? ""}`] ?? (contract ? "" : nativeLogo(chainIndex));
 
   const face = id?.avatar
@@ -124,22 +125,14 @@ export default async function mount(el, params) {
     // Someone with a name is shown by it; a bare address only stands in when there's nothing else.
     id?.name ? "" : `<span class="wl-addr">${esc(short(address))}
       <button type="button" data-copy aria-label="Copy address"><svg><use href="#i-copy"/></svg></button>
-      <a href="${esc(explorer)}" target="_blank" rel="noopener" aria-label="Open in explorer"><svg><use href="#i-ext"/></svg></a></span>`,
+      ${isEvm ? "" : `<a href="https://solscan.io/account/${esc(address)}" target="_blank" rel="noopener" aria-label="Open in explorer"><svg><use href="#i-ext"/></svg></a>`}</span>`,
   ].join("");
 
-  const chains = [...(data.chains ?? [])].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 4);
+  const chains = (data.chains ?? []).filter((c) => c.chainIndex !== MONAD).sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 4);
   const chainChips = chains.length ? `<div class="wl-chains">${chains.map((c) => `<span class="wl-chain">${logo(nativeLogo(c.chainIndex), c.chain, 16)}${fmtUsd(c.value, { compact: true })}</span>`).join("")}</div>` : "";
-  const unreal = ready ? ledger.unrealized : null;
-  const desk = data.desk ?? null;
-  const deskCells = desk && (desk.account || own) ? `<div class="wl-cells">
-        <div class="cell stat"><span class="eyebrow">In trading</span><span class="num">${fmtUsd(desk.account ? desk.collateral : null)}</span>
-          <span class="sub">${desk.account ? `Set aside for perps${desk.locked > 0 ? ` · ${fmtUsd(desk.locked)} in orders` : ""}` : "No desk yet"}</span></div>
-        <div class="cell stat"><span class="eyebrow">Wallet</span><span class="num">${fmtUsd(desk.walletAusd)}</span>
-          ${own ? `<a class="sub" href="/app" data-link>${desk.account ? "Add funds or trade" : "Open your desk on Trade"}</a>` : `<span class="sub">Ready to deposit</span>`}</div>
-        ${side > 0.004 ? `<div class="cell stat" style="grid-column:1 / -1"><span class="eyebrow">Ready for perps and bets</span><span class="num">${fmtUsd(side)}</span>
-          <span class="sub">Part of your balance, already in place so trades and bets go straight through</span></div>` : ""}
-      </div>` : "";
-  const tab0 = ["positions", "closed", "activity"].includes(params.query?.tab) ? params.query.tab : "positions";
+  const unreal = ready && spotChain ? ledger.unrealized : null;
+  const TABS = spotChain ? ["positions", "closed", "activity"] : ["positions"];
+  const tab0 = TABS.includes(params.query?.tab) ? params.query.tab : "positions";
   let window_ = WINDOWS.some(([k]) => k === params.query?.window) ? params.query.window : "7d";
 
   el.innerHTML = `${CSS}<div class="wl enter">
@@ -148,20 +141,18 @@ export default async function mount(el, params) {
       <div class="wl-who"><div class="wl-name">${esc(name)}</div><div class="wl-status">${status}</div></div>
       ${isEvm && !own ? `<button class="btn btn-line" type="button" data-follow aria-pressed="${isFollowing(address)}">${isFollowing(address) ? "Following" : "Follow"}</button>` : own ? `<span class="chip chip-brand" style="align-self:center">Your portfolio</span>` : ""}
     </div>
-    <div class="wl-perp" data-perp hidden></div>
     <div class="wl-pnl">
-      <div class="row-between"><span class="eyebrow">Spot PnL</span>
+      ${spotChain ? `<div class="row-between"><span class="eyebrow">Spot PnL</span>
         <div class="seg seg-sm" role="tablist" data-windows>${WINDOWS.map(([k, label]) => `<button type="button" role="tab" data-window="${k}" aria-selected="${k === window_}">${label}</button>`).join("")}</div></div>
-      <div data-pnl></div>
+      <div data-pnl></div>` : ""}
       <div class="wl-cells">
         <div class="cell stat"><span class="eyebrow">Portfolio value</span><span class="num">${fmtUsd(portfolio, { compact: true })}</span>${chainChips}</div>
-        <div class="cell stat"><span class="eyebrow">Unrealized</span><span class="num ${dirClass(unreal)}">${indexing ? "…" : fmtUsd(unreal, { sign: true })}</span></div>
+        ${spotChain ? `<div class="cell stat"><span class="eyebrow">Unrealized</span><span class="num ${dirClass(unreal)}">${indexing ? "…" : fmtUsd(unreal, { sign: true })}</span></div>` : ""}
       </div>
-      ${deskCells}
     </div>
     <div>
       <div class="tabs" role="tablist" data-tabs>
-        ${["positions", "closed", "activity"].map((t) => `<button type="button" role="tab" data-tab="${t}" aria-selected="${t === tab0}">${t[0].toUpperCase()}${t.slice(1)}</button>`).join("")}
+        ${TABS.map((t) => `<button type="button" role="tab" data-tab="${t}" aria-selected="${t === tab0}">${t[0].toUpperCase()}${t.slice(1)}</button>`).join("")}
       </div>
       <div class="wl-list" data-list></div>
       <div class="wl-foot" data-foot></div>
@@ -185,6 +176,7 @@ export default async function mount(el, params) {
   let chart = null;
   const pnlHost = $("[data-pnl]", el);
   function paintPnl() {
+    if (!pnlHost) return;
     if (chart) { chart.remove(); chart = null; }
     if (indexing) { pnlHost.innerHTML = reading; return; }
     const [, label, span] = WINDOWS.find(([k]) => k === window_);
@@ -241,7 +233,7 @@ export default async function mount(el, params) {
     area.setData(points);
     chart.timeScale().fitContent();
   }
-  $("[data-windows]", el).addEventListener("click", (event) => {
+  $("[data-windows]", el)?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-window]");
     if (!button) return;
     window_ = button.dataset.window;
@@ -250,38 +242,22 @@ export default async function mount(el, params) {
   });
   paintPnl();
 
-  // The Perpl record: every closed perpetual, read from the exchange's own events, so a profile
-  // link proves the trading rather than a screenshot of it.
-  if (isEvm) {
-    api(`/api/traders?view=history&address=${encodeURIComponent(address)}`, { ttl: 120_000 })
-      .then((history) => { if (el.isConnected) paintPerp($("[data-perp]", el), history); })
-      .catch(() => {});
-  }
-
   const list = $("[data-list]", el);
   const foot = $("[data-foot]", el);
-  list.addEventListener("click", (event) => {
-    if (!event.target.closest("[data-convert]")) return;
-    event.preventDefault();
-    // The wallet is read again once the swap has settled, so the MON is gone and the AUSD is there.
-    openConvert({ onDone: () => setTimeout(refreshView, 2_500) });
-  });
   const tabs = {
     positions() {
       if (!holdings.length) return [`<div class="empty">Nothing held here.</div>`, ""];
       const rows = holdings.map((h) => {
-        const lt = h.chainIndex === "143" && h.contract ? ledgerTokens.get(h.contract.toLowerCase()) : null;
+        const lt = spotChain && h.chainIndex === spotChain && h.contract && !h.ready ? ledgerTokens.get(h.contract.toLowerCase()) : null;
         const cost = lt && lt.averageCost != null && lt.holding ? lt.averageCost * lt.holding : 0;
-        const under = !h.desk && lt && cost > 0 && lt.unrealized != null
+        const under = lt && cost > 0 && lt.unrealized != null
           ? `<span class="num ${dirClass(lt.unrealized)}">${fmtPct(lt.unrealized / cost)}</span>`
-          : `<span class="muted">${h.symbol === "AUSD" ? fmtUsd(h.balance) : `${fmtAmount(h.balance)} ${esc(h.symbol)}`}</span>`;
-        const where = h.ready ? "Ready for perps and bets" : h.desk ? "Set aside for perps" : h.chain;
-        // MON left in your own wallet isn't part of the AUSD balance until it is converted.
-        const spare = own && connectedWallet()?.via === "passkey" && !h.desk && !h.contract && h.chainIndex === "143" && h.symbol === "MON" && (h.value ?? 0) >= 0.5;
+          : `<span class="muted">${h.ready ? fmtUsd(h.balance) : `${fmtAmount(h.balance)} ${esc(h.symbol)}`}</span>`;
+        const where = h.ready ? "Ready for perps and bets" : h.chain;
         const inner = `${logo(tokenLogo(h.chainIndex, h.contract), h.symbol, 36)}
-          <div class="name"><b>${h.symbol === "AUSD" ? "Dollars" : esc(h.symbol)}</b>${spare ? `<button class="wl-convert" type="button" data-convert>Add to balance</button>` : `<span>${esc(where)}</span>`}</div>
+          <div class="name"><b>${esc(h.symbol)}</b><span>${esc(where ?? "")}</span></div>
           <div class="right"><b class="num">${fmtUsd(h.value)}</b>${under}</div>`;
-        if (h.desk || h.ready) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
+        if (h.ready) return own ? `<a class="wl-row" href="/app" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
         return h.contract ? `<a class="wl-row" href="/app/token/${esc(h.chainIndex)}/${esc(h.contract)}" data-link>${inner}</a>` : `<div class="wl-row">${inner}</div>`;
       });
       return [rows.join(""), `Showing ${rows.length} of ${holdings.length} assets`];
@@ -290,9 +266,9 @@ export default async function mount(el, params) {
       if (indexing) return [reading, ""];
       const closed = (ledger.tokens ?? []).filter((t) => Math.abs(t.holding ?? 0) < 1e-9 && t.realized).sort((a, b) => Math.abs(b.realized) - Math.abs(a.realized));
       if (!closed.length) return [`<div class="empty">No closed positions on record.</div>`, ""];
-      const rows = closed.map((t) => `<a class="wl-row" href="/app/token/143/${esc(t.token)}" data-link>
-        ${logo(logos[`143:${String(t.token).toLowerCase()}`], t.symbol, 36)}
-        <div class="name"><b>${esc(t.symbol)}</b><span>Monad</span></div>
+      const rows = closed.map((t) => `<a class="wl-row" href="/app/token/${spotChain}/${esc(t.token)}" data-link>
+        ${logo(logos[`${spotChain}:${t.token}`] ?? logos[`${spotChain}:${String(t.token).toLowerCase()}`], t.symbol, 36)}
+        <div class="name"><b>${esc(t.symbol)}</b><span>Solana</span></div>
         <div class="right"><b class="num ${dirClass(t.realized)}">${fmtUsd(t.realized, { sign: true })}</b><span class="muted">Realized</span></div></a>`);
       return [rows.join(""), `Showing ${rows.length} of ${closed.length} closed positions`];
     },
@@ -322,34 +298,6 @@ export default async function mount(el, params) {
   paintTab(tab0);
 
   return () => { if (chart) chart.remove(); document.removeEventListener("wallet", onWallet); };
-}
-
-function paintPerp(host, history) {
-  const stats = history?.stats;
-  if (!host || !stats?.trades) return;
-  const since = stats.since ? new Date(stats.since * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null;
-  const sub = [`${stats.trades} closed ${stats.trades === 1 ? "trade" : "trades"}`, stats.winRate != null ? `win rate ${Math.round(stats.winRate * 100)}%` : null, since ? `since ${since}` : null].filter(Boolean).join(" · ");
-  const big = fmtUsd(stats.realised, { sign: true }).replace(/(\.\d{2})$/, "<small>$1</small>");
-  const factor = stats.profitFactor == null ? (stats.grossProfit > 0 ? "∞" : "—") : stats.profitFactor.toFixed(2);
-  const best = stats.bestMarket ? `${esc(stats.bestMarket.symbol)} <span class="up">${fmtUsd(stats.bestMarket.pnl, { sign: true, compact: true })}</span>` : "—";
-  const trades = (history.trades ?? []).slice().sort((a, b) => (b.time ?? 0) - (a.time ?? 0)).slice(0, 8);
-  const rows = trades.map((t) => `<a class="wl-row" href="/app/trade/${esc(t.market)}" data-link>
-      <span class="wl-side"><span class="side-chip ${t.side === "long" ? "long" : "short"}">${t.side === "long" ? "LONG" : "SHORT"}</span></span>
-      <div class="name"><b>${esc(t.market)}${t.leverage ? ` · ${Math.round(t.leverage)}×` : ""}</b><span>${t.entry != null && t.exit != null ? `${fmtUsd(t.entry)} → ${fmtUsd(t.exit)}` : ""}${t.liquidated ? " · liquidated" : ""}</span></div>
-      <div class="right"><b class="num ${dirClass(t.pnl)}">${fmtUsd(t.pnl, { sign: true })}</b><span class="faint">${t.time ? esc(ago(t.time * 1000)) : ""}</span></div></a>`).join("");
-  host.innerHTML = `
-    <div class="row-between"><span class="eyebrow">Perpetuals</span><span class="faint" style="font-size:12px">All time · on-chain</span></div>
-    <div class="wl-big ${dirClass(stats.realised)}">${big}</div>
-    <div class="sub">${esc(sub)}</div>
-    <div class="wl-cells">
-      <div class="cell stat"><span class="eyebrow">Profit factor</span><span class="num">${factor}</span></div>
-      <div class="cell stat"><span class="eyebrow">Max drawdown</span><span class="num">${fmtUsd(stats.maxDrawdown, { compact: true })}</span></div>
-      <div class="cell stat"><span class="eyebrow">Volume</span><span class="num">${fmtUsd(stats.volume, { compact: true })}</span></div>
-      <div class="cell stat"><span class="eyebrow">Best market</span><span class="num">${best}</span></div>
-    </div>
-    ${history.summary ? `<div class="about">${esc(history.summary)}</div>` : ""}
-    ${rows ? `<div class="wl-list">${rows}</div>` : ""}`;
-  host.hidden = false;
 }
 
 function mountConnect(el) {
