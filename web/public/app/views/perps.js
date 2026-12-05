@@ -1,4 +1,4 @@
-import { $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, head, hydratePeople, identity, knownIdentity, markets, navigate, openPerson, person, tick, toast, logo, MARKET_LOGOS } from "../app.js";
+import { $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, hydratePeople, identity, knownIdentity, markets, navigate, person, tick, toast, logo, MARKET_LOGOS } from "../app.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
@@ -275,8 +275,8 @@ export default async function mount(el, params) {
 
   // ---------- the people in the trade ----------
 
-  /// When a position was opened, from the block it was opened in.
-  const openedAt = (block) => { const h = head(); return h?.block && block ? h.time - (h.block - block) * (h.blockMs ?? 400) : null; };
+  /// A holder's position, as its own page.
+  const positionPath = (h) => `/app/position/${h.address}/jupiter/${symbol}?side=${h.side}`;
   const lev = (x) => (Number.isFinite(Number(x)) ? `${Number(x) >= 10 ? Math.round(Number(x)) : Number(Number(x).toFixed(1))}×` : "");
 
   function faceHTML(address, size) {
@@ -292,7 +292,7 @@ export default async function mount(el, params) {
     const first = state.bars[0]?.time, seconds = barSeconds();
     const dots = [];
     for (const h of rows) {
-      const at = openedAt(h.entryBlock);
+      const at = h.openedAt;
       if (!at) continue;
       const time = local(Math.floor(at / 1000 / seconds) * seconds);
       if (first == null || time < first) continue;
@@ -315,9 +315,9 @@ export default async function mount(el, params) {
     const h = state.holders?.rows.find((x) => x.address === address);
     const tip = q("[data-tip]");
     if (!h || !tip) return;
-    const pnl = Number(h.pnl), at = openedAt(h.entryBlock);
+    const pnl = Number(h.pnl), at = h.openedAt;
     tip.innerHTML = `<b>${esc(knownIdentity(address)?.name ?? short(address))}</b>
-      <span><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i> ${fmtUsd(Number(h.value), { compact: true })}</span>
+      <span><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i> ${fmtUsd(Number(h.size), { compact: true })}</span>
       <span class="muted">Opened at ${price(Number(h.entry))}${at ? ` · ${ago(at)}` : ""}</span>
       <span class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${fmtUsd(pnl, { sign: true })}${h.pnlPercent == null ? "" : ` (${h.pnlPercent >= 0 ? "+" : ""}${Number(h.pnlPercent).toFixed(1)}%)`}</span>`;
     tip.hidden = false;
@@ -329,8 +329,8 @@ export default async function mount(el, params) {
 
   async function loadHolders() {
     try {
-      const out = await api(`/api/traders?view=holders&market=${symbol}`, { ttl: 8_000 });
-      const rows = (out.holders ?? []).filter((h) => /^0x[0-9a-fA-F]{40}$/.test(h.address ?? "")).sort((a, b) => Number(b.value) - Number(a.value));
+      const out = await api(`/api/market-snapshot?view=perp-holders&market=${symbol}`, { ttl: 8_000 });
+      const rows = (out.holders ?? []).filter((h) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h.address ?? "")).sort((a, b) => Number(b.size) - Number(a.size));
       state.holders = { count: out.count ?? rows.length, rows };
       // Names and pictures arrive a moment after the positions do.
       Promise.all(rows.slice(0, FACES_MAX + 8).map((h) => identity(h.address))).then(() => placeFaces());
@@ -342,15 +342,15 @@ export default async function mount(el, params) {
 
   function holderRows(rows, latest) {
     return `<table class="table rows-tall"><thead><tr><th class="left">Trader</th><th class="left">Side</th><th>Position</th><th>Profit</th><th>Entry</th><th>${latest ? "Opened" : "Held for"}</th><th></th></tr></thead><tbody>${rows.map((h) => {
-      const pnl = Number(h.pnl), at = openedAt(h.entryBlock);
-      return `<tr>
-        <td class="left">${person(h.address, undefined, { size: 32, via: false })}</td>
+      const pnl = Number(h.pnl), at = h.openedAt;
+      return `<tr class="link" data-href="${esc(positionPath(h))}">
+        <td class="left">${person(h.address, undefined, { size: 32, via: false, link: false })}</td>
         <td class="left"><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i></td>
-        <td>${fmtUsd(Number(h.value))}<small>${Number(h.size).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${symbol}</small></td>
+        <td>${fmtUsd(Number(h.size))}<small>${h.units == null ? "" : `${Number(h.units).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${symbol}`}</small></td>
         <td class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${fmtUsd(pnl, { sign: true })}<small class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${h.pnlPercent == null ? "" : `${h.pnlPercent >= 0 ? "▲" : "▼"} ${Math.abs(Number(h.pnlPercent)).toFixed(2)}%`}</small></td>
         <td>${price(Number(h.entry))}</td>
         <td class="muted">${at ? ago(at, { suffix: latest }) : "—"}</td>
-        <td><button class="btn btn-ghost btn-xs" type="button" data-follow="${esc(h.address)}">${isFollowing(h.address) ? "Following" : "Follow"}</button></td></tr>`;
+        <td><a class="btn btn-ghost btn-xs" href="${esc(positionPath(h))}" data-link>Trades</a></td></tr>`;
     }).join("")}</tbody></table>`;
   }
 
@@ -362,11 +362,11 @@ export default async function mount(el, params) {
     const hint = q("[data-hint]");
     if (state.tab === "holders" || state.tab === "latest") {
       const latest = state.tab === "latest";
-      hint.textContent = latest ? "Newest positions first" : "Open positions, largest first";
+      hint.textContent = latest ? "This week's top traders · newest positions first" : "This week's top traders · open positions, largest first";
       const all = state.holders?.rows;
       if (!all) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
-      if (!all.length) { host.innerHTML = `<div class="bnote">No one is holding ${symbol} right now.</div>`; return; }
-      const rows = latest ? [...all].sort((a, b) => (b.entryBlock ?? 0) - (a.entryBlock ?? 0)).slice(0, 30) : all.slice(0, 40);
+      if (!all.length) { host.innerHTML = `<div class="bnote">None of this week's top ${symbol} traders hold it right now.</div>`; return; }
+      const rows = latest ? [...all].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).slice(0, 30) : all.slice(0, 40);
       const top = host.scrollTop;
       host.innerHTML = holderRows(rows, latest);
       host.scrollTop = top;
@@ -510,7 +510,9 @@ export default async function mount(el, params) {
     const follow = event.target.closest("[data-follow]");
     if (follow) { toggleFollow(follow.dataset.follow, knownIdentity(follow.dataset.follow)?.name ?? null); follow.textContent = isFollowing(follow.dataset.follow) ? "Following" : "Follow"; return; }
     const face = event.target.closest("[data-face]");
-    if (face) { openPerson(face.dataset.face); return; }
+    if (face) { const h = state.holders?.rows.find((x) => x.address === face.dataset.face); if (h) navigate(positionPath(h)); return; }
+    const row = event.target.closest("tr.link[data-href]");
+    if (row && !event.target.closest("a")) { navigate(row.dataset.href); return; }
     const faces = event.target.closest("[data-faces]");
     if (faces) {
       state.faces = !state.faces;
