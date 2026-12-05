@@ -11,6 +11,8 @@
 ///   GET  view=social-graph&address=&viewer=                         counts and who follows whom
 ///   GET  view=social-follows&address=&list=followers|following&q=   a list, with profiles
 ///   GET  view=social-suggested&viewer=                              Desk users worth following
+///   POST view=social-tracked   { token, list? }                     the Following list in Signals,
+///                                                                   saved when `list` is sent
 
 import crypto from "node:crypto";
 import { verifyMessage } from "viem";
@@ -34,7 +36,47 @@ export const KEYS = {
   users: "fl:users",
   popular: "fl:popular",
   rate: (kind, who) => `fl:rate:${kind}:${who}`,
+  tracked: (address) => `fl:tracked:${lower(address)}`,
 };
+
+export const MAX_TRACKED = 25;
+const solana = (value) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(value ?? ""));
+
+/// The wallets someone watches in Signals, with their own names and alert settings. Private:
+/// only the owner's token reads or writes it. Rows that can't be read are dropped, not refused.
+export function parseTracked(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [], seen = new Set();
+  for (const row of list.slice(0, MAX_TRACKED)) {
+    const raw = String(row?.address ?? "");
+    const address = evm(raw) ? lower(raw) : solana(raw) ? raw : null;
+    if (!address || seen.has(address)) continue;
+    seen.add(address);
+    const minUsd = Number(row.minUsd);
+    out.push({
+      address,
+      name: String(row.name ?? "").slice(0, 24),
+      minUsd: Number.isFinite(minUsd) && minUsd >= 0 && minUsd <= 1e9 ? minUsd : 250,
+      firstBuysOnly: row.firstBuysOnly === true,
+    });
+  }
+  return out;
+}
+
+export async function tracked(store, { token, list }, now = Date.now()) {
+  const me = await whoseToken(store, token);
+  if (!me) return { status: 401, body: { error: "Sign in to keep your list.", reason: "session" } };
+  if (list !== undefined) {
+    const rows = parseTracked(list);
+    if (!rows) return { status: 400, body: { error: "A list is required." } };
+    if (await limited(store, "follow", me)) return { status: 429, body: { error: "Slow down a little." } };
+    await store.set(KEYS.tracked(me), JSON.stringify({ list: rows, at: now }));
+    return { status: 200, body: { list: rows, at: now } };
+  }
+  let saved = null;
+  try { saved = JSON.parse((await store.get(KEYS.tracked(me))) ?? "null"); } catch { saved = null; }
+  return { status: 200, body: { list: saved?.list ?? [], at: saved?.at ?? null } };
+}
 
 export function sessionMessage(address, timestamp) {
   return `Desk social\n${lower(address)}\n${timestamp}`;

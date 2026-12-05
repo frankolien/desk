@@ -4,7 +4,7 @@ import { walletResource } from "./_wallet-resource.mjs";
 import { postMessage, readRoom } from "./_chat.mjs";
 import { comment, counts, react, readComments, share } from "./_social.mjs";
 import { verifyShare } from "./_pulse.mjs";
-import { follow, graph, list as followList, openSession, suggested } from "./_follows.mjs";
+import { follow, graph, list as followList, openSession, suggested, tracked } from "./_follows.mjs";
 
 import { block, device, inbox, pusher, reportMessage, send as sendMessage, thread } from "./_dm.mjs";
 import { apnsClient } from "./_apns.mjs";
@@ -189,6 +189,7 @@ export function createHandler(fetchImpl = fetch, key = () => process.env.ETHERSC
           : view === "social-share" ? await share(store, body, { verify: (args) => verifyShare({ fetchImpl, ...args }) })
           : view === "social-session" ? await openSession(store, body)
           : view === "social-follow" ? await follow(store, body)
+          : view === "social-tracked" ? await tracked(store, body)
           : view === "social-graph" ? await graph(store, { address: q.address, viewer: q.viewer })
           : view === "social-follows" ? await followList(store, { address: q.address, list: q.list, q: q.q, viewer: q.viewer })
           : view === "social-suggested" ? await suggested(store, { viewer: q.viewer })

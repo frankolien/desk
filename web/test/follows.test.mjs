@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { carryAllAlertFollows, follow, graph, isDeskUser, list, mutual, openSession, sessionMessage, suggested, whoseToken } from "../api/_follows.mjs";
+import { carryAllAlertFollows, follow, graph, isDeskUser, list, mutual, openSession, sessionMessage, suggested, tracked, whoseToken } from "../api/_follows.mjs";
 import { memoryStore } from "../api/_store.mjs";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
@@ -113,4 +113,27 @@ test("follows made for trade alerts before the graph existed count as follows of
   assert.deepEqual([g.followers, g.viewerFollows], [1, true]);
   assert.equal((await graph(store, { address: stranger })).body.followers, 0, "only Desk users are carried over");
   assert.equal(await carryAllAlertFollows(store), 0, "it runs once");
+});
+
+test("the Following list is kept per account and only its owner reads it", async () => {
+  const store = memoryStore();
+  const mine = await signIn(store, alice);
+  const theirs = await signIn(store, bob);
+  const sol = "DTyR54C98jtA2CVqZtSXN8afQasGyYMkdnJt2KNQoHYb";
+  assert.deepEqual((await tracked(store, { token: mine })).body.list, [], "nothing saved yet");
+  const saved = await tracked(store, { token: mine, list: [
+    { address: "0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD", name: "whale", minUsd: 500, firstBuysOnly: true },
+    { address: sol, name: "x".repeat(40), minUsd: -3 },
+    { address: sol },
+    { address: "not an address" },
+  ] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.list, [
+    { address: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd", name: "whale", minUsd: 500, firstBuysOnly: true },
+    { address: sol, name: "x".repeat(24), minUsd: 250, firstBuysOnly: false },
+  ]);
+  assert.equal((await tracked(store, { token: mine })).body.list.length, 2, "read back on a new install");
+  assert.deepEqual((await tracked(store, { token: theirs })).body.list, [], "someone else's token sees their own list");
+  assert.equal((await tracked(store, { token: "f".repeat(64) })).status, 401);
+  assert.equal((await tracked(store, { token: mine, list: "nope" })).status, 400);
 });
