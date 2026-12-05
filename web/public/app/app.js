@@ -521,6 +521,7 @@ const ROUTES = [
   { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
   { pattern: /^\/app\/messages\/?$/, view: "messages", section: "messages", params: () => ({}) },
   { pattern: /^\/app\/messages\/(0x[0-9a-fA-F]{40})\/?$/, view: "messages", section: "messages", params: (m) => ({ address: m[1] }) },
+  { pattern: /^\/app\/position\/([A-Za-z0-9]{20,64})\/([a-z0-9]{1,16})\/([A-Za-z0-9:]{1,64})\/?$/, view: "position", section: "trade", params: (m) => ({ address: m[1], venue: m[2], asset: m[3] }) },
   // trydesk.trade/@frank: the link on a share card's QR. Resolved to the wallet page.
   { pattern: /^\/@([A-Za-z][A-Za-z0-9_]{2,19})\/?$/, view: "tag", section: "portfolio", params: (m) => ({ tag: m[1].toLowerCase() }) },
 ];
