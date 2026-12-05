@@ -949,6 +949,8 @@ function startPerson() {
       paintPersonFollow();
       return;
     }
+    // Message went to the conversation (the bar navigates first); the drawer leaves with it.
+    if (event.target.closest("[data-soc-message]") && location.pathname.startsWith("/app/messages/")) { closePerson(); return; }
     const follow = event.target.closest("[data-soc-follow]");
     if (follow) {
       const row = personData.list?.rows?.find((r) => r.address === follow.dataset.socFollow);
