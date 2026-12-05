@@ -23,18 +23,20 @@ const money = (n) => (n == null ? "—" : `$${Number(n).toLocaleString("en-US", 
 
 async function readOpen(who) {
   const evm = /^0x[0-9a-fA-F]{40}$/.test(who.address ?? "");
-  const [side, book, bets, held] = await Promise.all([
+  const [side, phoenix, book, bets, held] = await Promise.all([
     who.solana ? api(`/api/market-snapshot?view=perps&owner=${who.solana}`, { ttl: 3_000 }).catch(() => null) : null,
+    who.solana ? api(`/api/market-snapshot?view=phx-account&owner=${who.solana}`, { ttl: 3_000 }).catch(() => null) : null,
     evm ? api(`/api/traders?view=trader&address=${who.address}`, { ttl: 6_000 }).catch(() => null) : null,
     who.solana ? api(`/api/market-snapshot?view=bets&owner=${who.solana}`, { ttl: 3_000 }).catch(() => null) : null,
     who.solana ? api(`/api/market-snapshot?view=meme-holdings&owner=${who.solana}`, { ttl: 10_000 }).catch(() => null) : null,
   ]);
   const rows = [];
   for (const p of side?.positions ?? []) rows.push({ kind: "perps", id: `side:${p.id}`, href: `/app/perps/${p.market}`, symbol: p.market, logo: MARKET_LOGOS[p.market], side: p.side, leverage: p.leverage, size: p.size, entry: p.entry, liquidation: p.liquidation, mark: p.mark, pnl: p.pnl, pnlPercent: p.pnlPercent, value: p.value, collateral: p.collateral, close: p.id });
+  for (const p of (phoenix?.positions ?? []).filter((x) => x.isolated)) rows.push({ kind: "perps", id: `phx:${p.symbol}:${p.subaccount}`, href: `/app/phoenix/${encodeURIComponent(p.symbol)}`, venue: "Phoenix", symbol: p.symbol, logo: p.logo ?? MARKET_LOGOS[p.symbol], side: p.side, leverage: p.leverage, size: p.size * (p.mark ?? 0), entry: p.entry, liquidation: p.liquidation, mark: p.mark, pnl: p.pnl ?? 0, pnlPercent: p.pnlPercent, value: p.value });
   for (const p of book?.traders?.[0]?.positions ?? []) rows.push({ kind: "perps", id: `book:${p.market}`, href: `/app/trade/${p.market}`, symbol: p.market, logo: MARKET_LOGOS[p.market], side: p.side, leverage: Number(p.leverage), size: Number(p.value), entry: Number(p.entry), pnl: Number(p.pnl), pnlPercent: p.pnlPercent, value: Number(p.collateral) + Number(p.pnl) });
   for (const b of (bets?.bets ?? []).filter((x) => !x.claimed)) rows.push({ kind: "bets", id: `bet:${b.id}`, href: "/app/predict", bet: b });
   for (const t of held?.tokens ?? []) rows.push({ kind: "tokens", id: `token:${t.id}`, href: `/app/token/${t.chainIndex}/${t.contract}`, symbol: t.symbol, logo: t.logoURL, amount: t.amount, value: t.value, change: t.change });
-  return { rows, read: [side, book, bets, held].some(Boolean) };
+  return { rows, read: [side, phoenix, book, bets, held].some(Boolean) };
 }
 
 async function readClosed(who) {
@@ -78,6 +80,12 @@ function openRow(raw, working) {
     </a>`;
   }
   const p = marked(raw);
+  if (p.venue === "Phoenix") {
+    return `<a class="mrow" href="${p.href}" data-link>${logo(p.logo, p.symbol, 32)}
+      <span class="dn"><b><span>${p.side === "long" ? "Long" : "Short"} ${esc(p.symbol)}${p.leverage ? ` · ${Math.round(p.leverage)}×` : ""}</span></b><small>Liq. ${p.liquidation ? money(p.liquidation) : "—"} · Phoenix</small></span>
+      <span class="dv"><b class="${dir(p.pnl)}">${signed(p.pnl)}</b><small class="${dir(p.pnl)}">${p.pnlPercent == null ? "" : `${p.pnlPercent >= 0 ? "+" : ""}${Number(p.pnlPercent).toFixed(1)}%`}</small></span>
+    </a>`;
+  }
   return `<a class="mrow" href="${p.href}" data-link>${logo(p.logo, p.symbol, 32)}
     <span class="dn"><b><span>${esc(p.symbol)}</span><i class="badge-side ${p.side}">${Math.round(p.leverage) || ""}× ${p.side === "long" ? "Long" : "Short"}</i></b><small>${fmtUsd(p.size, { compact: true })}${p.entry ? ` · entry ${money(p.entry)}` : ""}</small></span>
     <span class="dv"><b class="${dir(p.pnl)}">${signed(p.pnl)}</b><small class="${dir(p.pnl)}">${p.pnlPercent == null ? "" : `${p.pnlPercent >= 0 ? "+" : ""}${Number(p.pnlPercent).toFixed(1)}%`}</small></span>
