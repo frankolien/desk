@@ -210,9 +210,9 @@ export default async function mount(el, params) {
     let html;
     if (pos.kind === "perp") {
       const path = venue === "jupiter" || (venue === "hyperliquid" && MAJORS.includes(symbol)) ? `/app/perps/${symbol}`
+        : venue === "phoenix" ? `/app/phoenix/${encodeURIComponent(symbol)}`
         : book && markets().some((m) => m.name === symbol) ? `/app/trade/${symbol}` : null;
       html = path ? `<a class="btn btn-primary" href="${path}" data-link>Trade ${esc(symbol)} on Desk</a>`
-        : venue === "phoenix" ? `<button class="btn btn-primary" type="button" data-app>Trade ${esc(symbol)} in the Desk app</button>`
         : `<span class="sub">Desk doesn't list ${esc(symbol)} perps yet.</span>`;
     } else {
       html = pos.chainIndex ? `<a class="btn btn-primary" href="/app/token/${esc(pos.chainIndex)}/${esc(pos.asset)}" data-link>Trade ${esc(symbol)}</a>` : `<span class="sub">Desk can't trade tokens on ${esc(pos.venue)} yet.</span>`;
