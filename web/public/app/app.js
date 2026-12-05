@@ -5,7 +5,7 @@ import { deriveSolanaKey } from "./keys.js";
 import { startDiscover, showTab } from "./discover.js";
 import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
 import { startBalances } from "./balance.js";
-import { followDeskUser, isMe, list as socialList, socialBar } from "./social.js";
+import { followDeskUser, isMe, list as socialList, socialBar, startUnread } from "./social.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -519,6 +519,8 @@ const ROUTES = [
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
   { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
+  { pattern: /^\/app\/messages\/?$/, view: "messages", section: "messages", params: () => ({}) },
+  { pattern: /^\/app\/messages\/(0x[0-9a-fA-F]{40})\/?$/, view: "messages", section: "messages", params: (m) => ({ address: m[1] }) },
   // trydesk.trade/@frank: the link on a share card's QR. Resolved to the wallet page.
   { pattern: /^\/@([A-Za-z][A-Za-z0-9_]{2,19})\/?$/, view: "tag", section: "portfolio", params: (m) => ({ tag: m[1].toLowerCase() }) },
 ];
@@ -966,5 +968,6 @@ function startPerson() {
 }
 startPerson();
 startFollows();
+startUnread();
 // The first paint comes last: a ?person= link opens the drawer, whose state is declared above.
 render();

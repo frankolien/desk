@@ -122,6 +122,24 @@ document.addEventListener("wallet", () => {
   lastMe = now;
 });
 
+/// The unread count beside Messages in the top bar. Read only with a token already held, so
+/// it never asks for the passkey.
+export function startUnread() {
+  const paint = (count) => {
+    const badge = document.getElementById("msg-badge");
+    if (!badge) return;
+    badge.hidden = !count;
+    badge.textContent = count > 9 ? "9+" : String(count);
+  };
+  const read = async () => {
+    if (!me() || !storedToken()) { paint(0); return; }
+    try { paint((await inbox()).unread ?? 0); } catch { paint(0); }
+  };
+  read();
+  setInterval(() => { if (!document.hidden) read(); }, 30_000);
+  for (const event of ["wallet", "session", "route"]) document.addEventListener(event, read);
+}
+
 const quiet = (error) => error?.reason === "signin" || error?.reason === "locked";
 
 /// Follows or unfollows a Desk user on Desk's graph; following also turns their trade alerts

@@ -98,6 +98,8 @@ html { scrollbar-width: thin; scrollbar-color: #2a2a2a transparent; }
 .top-nav a { font-size: 14px; font-weight: 600; color: var(--faint); transition: color 0.15s var(--ease); }
 .top-nav a:hover { color: var(--text-2); }
 .top-nav a[aria-current="page"] { color: var(--text); }
+.top-nav .nav-badge { display: inline-block; min-width: 16px; height: 16px; margin-left: 5px; padding: 0 4px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 10px; font-weight: 700; font-style: normal; line-height: 16px; text-align: center; vertical-align: 1px; }
+.top-nav .nav-badge[hidden] { display: none; }
 .icon-btn.disc-open { flex: none; border: 0; background: none; width: 32px; height: 32px; margin-right: -10px; color: var(--muted); }
 .app[data-disc="on"] .icon-btn.disc-open { color: var(--text-2); }
 .top-search { min-width: 0; }
