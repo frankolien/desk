@@ -410,6 +410,7 @@ function startWallet() {
       // read them without the passkey. Its key is wiped at once.
       const solanaKey = deriveSolanaKey(prf);
       const solana = solanaKey.address;
+      linkSolana(current, solanaKey);
       solanaKey.seed.fill(0);
       prf.fill(0);
       // Unlocking the account already on screen stays on the page; a new account lands on its portfolio.
@@ -425,6 +426,19 @@ function startWallet() {
       note.textContent = error instanceof PasskeyError ? error.message : "The passkey step didn't finish.";
       sheet.hidden = false;
     }
+  }
+  /// Once per Solana address: both keys sign, so the account's Desk name shows on its Solana
+  /// address too. Signed while the seed is still here; the post goes on in the background.
+  function linkSolana(current, solanaKey) {
+    const evm = current.address.toLowerCase(), solana = solanaKey.address, stored = `desk.link.${solana}`;
+    try { if (localStorage.getItem(stored) === evm) return; } catch { return; }
+    const timestamp = Date.now();
+    const message = `Desk link\n${evm}\n${solana}\n${timestamp}`;
+    const solanaSignature = btoa(String.fromCharCode(...solanaKey.sign(new TextEncoder().encode(message))));
+    current.wallet.account.signMessage({ message })
+      .then((signature) => fetch("/api/traders?view=link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: evm, solana, timestamp, signature, solanaSignature }) }))
+      .then((response) => { if (response.ok) localStorage.setItem(stored, evm); })
+      .catch(() => {});
   }
   document.addEventListener("click", (event) => { if (!sheet.hidden && !event.target.closest("#connect-sheet, #connect")) close(); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) close(); });
