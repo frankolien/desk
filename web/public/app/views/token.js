@@ -169,6 +169,8 @@ const flash = (node, text, dir) => {
 
 export default async function mount(el, { chainIndex, address, query = {} }) {
   const key = `${chainIndex}:${address}`;
+  // The launch read (bundlers, snipers, insiders) only exists for Monad tokens.
+  const shownTabs = String(chainIndex) === "143" ? TABS : TABS.filter(([id]) => !EARLY_TABS.includes(id));
   const aborter = new AbortController();
   const signal = aborter.signal;
   let dead = false;
@@ -201,7 +203,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         <div class="cbody"><div class="cchart tk-chart" id="tk-chart"><div class="tk-faces" id="tk-faces"></div><div class="card tk-tip" id="tk-tip" hidden></div></div></div>
       </section>
       <section class="pane bpane">
-        <div class="bhead" id="tk-tabs">${TABS.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
+        <div class="bhead" id="tk-tabs">${shownTabs.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
         <div class="bbody table-wrap" id="tk-table">${[1, 2, 3, 4].map(() => `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`).join("")}</div>
       </section>
     </div>
@@ -334,8 +336,9 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   let solHeld = null;
   const AUSD = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
   const GAS_RESERVE = 10n ** 16n;
-  const canBuy = onMonad || onSolana || row?.buyable !== false;
-  const canSell = onMonad || onSolana;
+  // Off Solana a trade here was paid with Monad money, which the web no longer offers.
+  const canBuy = onSolana;
+  const canSell = onSolana;
   let quote = null;
   let quoteAt = 0;
   let quoteError = null;
@@ -450,7 +453,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (onSolana) {
       sub = buying ? (connectedWallet() && have != null ? `<span>Balance</span><b>${fmtUsd(have)}</b>` : "")
         : (solHeld != null ? `<span>You hold</span><b>${fmtAmount(solHeld)} ${esc(symbol)}</b>` : "");
-    } else if (signer) {
+    } else if (signer && (buying ? canBuy : canSell)) {
       sub = buying
         ? (inAUSD() ? (ausd != null ? `<span>Balance</span><b>${fmtAmount(Number(readable(ausd, 6)), 2)}</b>` : "") : (balance != null ? `<span>Balance</span><b>${fmtMON(balance)} MON</b>` : ""))
         : (held != null && decimals != null ? `<span>You hold</span><b>${fmtAmount(Number(readable(held, decimals)))} ${esc(symbol)}</b>` : "");
@@ -458,7 +461,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     q("#tk-ticket-sub").innerHTML = sub;
     q("#tk-ticket-sub").hidden = !sub;
     const pay = q("#tk-pay");
-    pay.hidden = Boolean(trade) || !onMonad || !signer;
+    pay.hidden = Boolean(trade) || !onMonad || !signer || !(buying ? canBuy : canSell);
     q("#tk-pay-label").textContent = buying ? "Pay with" : "Receive";
     $$("[data-pay]", pay).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.pay === currency())));
     q("#tk-chips").innerHTML = buying
@@ -925,7 +928,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     Promise.all(fresh.map((a) => identity(a))).then((ids) => { if (!dead && ids.some(Boolean)) then(); });
   };
 
-  const TAB_IDS = TABS.map(([id]) => id);
+  const TAB_IDS = shownTabs.map(([id]) => id);
   let tab = TAB_IDS.includes(query.tab) ? query.tab : "trades";
   $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
   let trades = [];
@@ -1033,12 +1036,12 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         ? (reasons.length ? reasons.map((x) => `<div class="line ${esc(x.severity ?? "info")}"><i></i><span>${esc(x.text)}</span></div>`).join("") : `<div class="line"><i></i><span>Nothing stood out.</span></div>`)
           + facts.map((f) => `<div class="line muted"><i></i><span>${esc(f.text)}</span></div>`).join("")
         : `<div class="line muted"><i></i><span>No checks ran for this token.</span></div>`}</div>
-      ${r ? `<div class="checked">Checked${r.checkedAt ? ` ${ago(r.checkedAt)}` : ""} · OKX, nad.fun, on-chain</div>` : ""}`;
+      ${r ? `<div class="checked">Checked${r.checkedAt ? ` ${ago(r.checkedAt)}` : ""} · ${String(chainIndex) === "143" ? "OKX, nad.fun, on-chain" : "OKX, on-chain"}</div>` : ""}`;
   };
 
   const earlyLine = () => {
     const s = early.status;
-    const text = s === "unsupported" ? "Read on Monad only for now."
+    const text = s === "unsupported" ? "Not read for this token."
       : s === "indexing" || s === "loading" ? "Reading the launch from the chain…"
       : s === "stale" ? "The launch is still being read. Try again in a minute."
       : "The launch could not be read right now.";
