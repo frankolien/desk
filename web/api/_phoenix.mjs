@@ -479,7 +479,7 @@ const WEEK_MS = 7 * 86_400_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /// One trader's fills, honouring Phoenix's Retry-After: its anonymous limits are low.
-async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
+export async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const response = await fetchImpl(`${API}/v1/trader/${wallet}/trades-history?limit=1000`, { signal: AbortSignal.timeout(15_000), headers: { accept: "application/json" } });
     if (response.status === 429) { await sleep((Number(response.headers?.get?.("retry-after")) || 2) * 1000 + 250); continue; }
@@ -488,6 +488,39 @@ async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
     return Array.isArray(body?.data) ? body.data : null;
   }
   return null;
+}
+
+/// A trader's fills as positions, one market and sub-account at a time: a position opens on the
+/// fill from flat and closes on the one back to flat, and a flip closes one and opens the next.
+export function phoenixCycles(fills) {
+  const closed = [], open = new Map();
+  const ordered = (Array.isArray(fills) ? fills : []).filter((f) => f?.marketSymbol && Date.parse(f.timestamp)).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const f of ordered) {
+    const before = num(f.baseLotsBefore) ?? 0, after = num(f.baseLotsAfter) ?? 0, at = Date.parse(f.timestamp);
+    const key = `${f.marketSymbol}:${f.subaccountIndex ?? 0}`, usd = Math.abs(num(f.virtualQuoteLotsDelta) ?? 0), price = num(f.price);
+    const flips = before !== 0 && after !== 0 && Math.sign(after) !== Math.sign(before);
+    let cycle = open.get(key);
+    if (!cycle) {
+      cycle = { market: f.marketSymbol, subaccount: f.subaccountIndex ?? 0, side: (before === 0 ? after : before) > 0 ? "long" : "short", openedAt: before === 0 ? at : null, closedAt: null, pnl: 0, peak: 0, fills: [] };
+      open.set(key, cycle);
+    }
+    // A flip's dollars are split between the close and the open, by lots.
+    const share = flips ? Math.abs(before) / Math.abs(after - before) : 1;
+    cycle.pnl += (num(f.realizedPnl) ?? 0) - (num(f.fees) ?? 0);
+    const unit = price ?? (Math.abs(after - before) ? usd / Math.abs(after - before) : 0);
+    cycle.peak = Math.max(cycle.peak, Math.abs(before) * unit, Math.abs(after) * unit);
+    const label = before === 0 ? "Opened" : after === 0 || flips ? "Closed" : Math.abs(after) > Math.abs(before) ? "Added" : "Reduced";
+    const side = after > before ? "buy" : "sell";
+    cycle.fills.push({ at, label, side, usd: Math.round(usd * share * 100) / 100, price, tx: f.signature ? String(f.signature) : null });
+    if (after === 0 || flips) {
+      cycle.closedAt = at;
+      cycle.pnl = Math.round(cycle.pnl * 100) / 100;
+      closed.push(cycle);
+      open.delete(key);
+      if (flips) open.set(key, { market: f.marketSymbol, subaccount: f.subaccountIndex ?? 0, side: after > 0 ? "long" : "short", openedAt: at, closedAt: null, pnl: 0, peak: Math.abs(after) * unit, fills: [{ at, label: "Opened", side, usd: Math.round(usd * (1 - share) * 100) / 100, price, tx: null }] });
+    }
+  }
+  return { closed, open: [...open.values()] };
 }
 
 /// Phoenix ranks traders across the whole exchange, never per market, and its market fills

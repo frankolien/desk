@@ -287,3 +287,40 @@ test("a master's profile holds its builder-dex positions and its sub-accounts', 
   const page = await traderPosition({ fetchImpl, address: master, kind: "perp", chain: "hyperliquid", asset: "xyz:TSLA", now: NOW });
   assert.deepEqual([page.position.symbol, page.position.venue, page.position.value], ["TSLA", "Hyperliquid · xyz", 3_800]);
 });
+
+const SOLANA = "5PWMTAimR3Gp8jf6zhVaXugA5YrWfZfsCTPqr539uVec";
+const json = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body, headers: { get: () => null } });
+
+test("a Jupiter position is read from the wallet's trades on the market, open or closed, with the coin's price", async () => {
+  const s = (ms) => Math.floor(ms / 1000);
+  const trade = (action, size, at, pnl = "0") => ({ mint: "So11111111111111111111111111111111111111112", positionName: "SOL-PERP", side: "long", action, size: String(size), price: "140", pnl, createdTime: s(at), txHash: `t${at}`, positionPubkey: "POS" });
+  const trades = [trade("Increase", 500, NOW - DAY), trade("Decrease", 1_000, NOW - 3 * DAY, "80"), trade("Increase", 1_000, NOW - 4 * DAY)];
+  const fetchImpl = async (url, init = {}) => {
+    const text = String(url);
+    if (text.includes("/trades?")) return json({ dataList: trades });
+    if (text.includes("/positions?")) return json({ dataList: [{ positionPubkey: "POS", marketMint: "So11111111111111111111111111111111111111112", side: "long", size: "500", value: "60", entryPrice: "140", leverage: "8", pnlAfterFeesUsd: "-4", pnlChangePctAfterFees: "-6.5" }] });
+    if (text.includes("api.hyperliquid.xyz") && JSON.parse(init.body).type === "candleSnapshot") return json([{ t: NOW - 2 * DAY, c: "141" }, { t: NOW, c: "139" }]);
+    return json({}, false);
+  };
+  const open = await traderPosition({ fetchImpl, address: SOLANA, kind: "perp", chain: "jupiter", asset: "SOL", now: NOW });
+  assert.deepEqual([open.position.venue, open.position.value, open.position.pnl, open.position.leverage, open.position.openedAt, open.price], ["Jupiter", 500, -4, 8, s(NOW - DAY) * 1000, 139]);
+  assert.deepEqual(open.fills.map((f) => f.label), ["Opened"]);
+  const closed = await traderPosition({ fetchImpl, address: SOLANA, kind: "perp", chain: "jupiter", asset: "SOL", closed: s(NOW - 3 * DAY) * 1000, now: NOW });
+  assert.deepEqual([closed.position.pnl, closed.position.value, closed.position.closedAt != null], [80, 1_000, true]);
+  assert.deepEqual(closed.fills.map((f) => [f.label, f.side]), [["Closed", "sell"], ["Opened", "buy"]]);
+  assert.equal(await traderPosition({ fetchImpl, address: SOLANA, kind: "perp", chain: "jupiter", asset: "DOGE", now: NOW }), null);
+});
+
+test("a Phoenix position is read from the wallet's fills on the market, and Phoenix's candles", async () => {
+  const fill = (at, before, after, quote) => ({ marketSymbol: "TSLA", subaccountIndex: 1, timestamp: new Date(at).toISOString(), baseLotsBefore: String(before), baseLotsAfter: String(after), virtualQuoteLotsDelta: String(quote), price: "400", realizedPnl: "0", fees: "0.5", signature: `s${at}` });
+  const fetchImpl = async (url) => {
+    const text = String(url);
+    if (text.includes("/trades-history")) return json({ data: [fill(NOW - 2 * DAY, 0, -3, 1_200), fill(NOW - DAY, -3, -5, 800)] });
+    if (text.includes("/candles_v2/TSLA")) return json({ bars: [{ time: NOW - 2 * DAY, close: 400 }, { time: NOW - 1_000, close: 390 }] });
+    return json({}, false);
+  };
+  const out = await traderPosition({ fetchImpl, address: SOLANA, kind: "perp", chain: "phoenix", asset: "TSLA", now: NOW });
+  assert.deepEqual([out.position.venue, out.position.side, out.position.openedAt, out.position.closedAt, out.price], ["Phoenix", "short", NOW - 2 * DAY, null, 390]);
+  assert.deepEqual(out.fills.map((f) => [f.label, f.side, f.usd]), [["Added", "sell", 800], ["Opened", "sell", 1_200]]);
+  assert.equal(out.marks.length, 2);
+});

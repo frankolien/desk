@@ -284,6 +284,7 @@ export function tradeRow(t) {
     pnl: num(t?.pnl),
     at: num(t?.createdTime),
     tx: t?.txHash ? String(t.txHash) : null,
+    position: t?.positionPubkey ? String(t.positionPubkey) : null,
   };
 }
 
@@ -364,6 +365,58 @@ export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now()
       since: trades.length ? trades.at(-1).at : null,
     },
   };
+}
+
+/// A wallet's trades on one market, newest first, as far back as five pages reach. Null when
+/// the first page can't be read.
+export async function marketHistory({ fetchImpl = fetch, owner, market, pages = 5 }) {
+  if (!solanaAddress(owner)) return null;
+  const out = [];
+  for (let start = 0; start < pages * 100; start += 100) {
+    const { ok, json } = await call(fetchImpl, `/trades?walletAddress=${owner}&start=${start}&end=${start + 100}`).catch(() => ({ ok: false }));
+    if (!ok) { if (start === 0) return null; break; }
+    const page = Array.isArray(json?.dataList) ? json.dataList.map(tradeRow) : [];
+    out.push(...page.filter((t) => t.market === market));
+    if (page.length < 100) break;
+  }
+  return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+
+/// Jupiter's trades as positions. A position account is reused for every trade on a market and
+/// side, and a trade only says how much it added or took away, so positions are read back from
+/// now: from the size open today (or none), each trade undone in turn, and a position began at
+/// the add that leaves nothing before it. Only the oldest may have begun before the history read.
+export function jupiterCycles(trades, live = []) {
+  const groups = new Map();
+  for (const t of trades) {
+    if (!t?.at || !(t.size > 0)) continue;
+    const key = t.position ?? `${t.market}:${t.side}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)).push(t);
+  }
+  const cycles = [];
+  for (const [key, list] of groups) {
+    list.sort((a, b) => b.at - a.at);
+    const { market, side } = list[0];
+    const now = live.find((p) => p.id === key) ?? live.find((p) => p.market === market && p.side === side && !groups.has(p.id));
+    let size = now?.size ?? 0;
+    const peak = Math.max(size, ...list.map((t) => t.size));
+    const flat = (n) => n <= Math.max(1, peak * 0.002);
+    let cycle = size > 0 ? { market, side, position: key, openedAt: null, closedAt: null, pnl: 0, peak: size, fills: [] } : null;
+    for (const t of list) {
+      const adds = t.action === "Increase";
+      const before = Math.max(0, adds ? size - t.size : size + t.size);
+      cycle ??= { market, side, position: key, openedAt: null, closedAt: t.at * 1000, pnl: 0, peak: 0, fills: [] };
+      const label = adds ? (flat(before) ? "Opened" : "Added") : /liquidat/i.test(t.action) ? "Liquidated" : flat(size) ? "Closed" : "Reduced";
+      const buy = adds === (side === "long");
+      cycle.fills.push({ at: t.at * 1000, label, side: buy ? "buy" : "sell", usd: Math.round(t.size * 100) / 100, price: t.price, tx: t.tx });
+      cycle.pnl += adds ? 0 : t.pnl ?? 0;
+      cycle.peak = Math.max(cycle.peak, before, size);
+      size = before;
+      if (adds && flat(before)) { cycle.openedAt = t.at * 1000; cycles.push(cycle); cycle = null; size = 0; }
+    }
+    if (cycle) cycles.push(cycle);
+  }
+  return cycles.map((c) => ({ ...c, pnl: Math.round(c.pnl * 100) / 100 }));
 }
 
 /// The open positions on one market among the week's top traders on it: Jupiter keeps no list

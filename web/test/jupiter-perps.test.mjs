@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, leaders, marketDetail, marketHolders, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, jupiterCycles, leaders, marketDetail, marketHolders, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -208,6 +208,22 @@ test("a history Jupiter wouldn't hand over is an error, not a trader with no tra
   const retried = await traderProfile({ fetchImpl: once, owner: OWNER, retryMs: 0 });
   assert.equal(retried.status, 200);
   assert.equal(retried.body.week.closes, 1);
+});
+
+test("trades become positions read back from what is open now: opened, added, reduced, closed", () => {
+  const t = (action, size, at, pnl = null, position = "P1", side = "long") => ({ market: "SOL", side, action, size, price: 50, pnl, at, tx: `tx${at}`, position });
+  // Newest first, as Jupiter lists them: a long open now at $300, and an earlier one closed.
+  const trades = [t("Increase", 100, 900), t("Increase", 200, 800), t("Decrease", 150, 500, 30), t("Decrease", 50, 400, -10), t("Increase", 200, 300)];
+  const cycles = jupiterCycles(trades, [{ id: "P1", market: "SOL", side: "long", size: 300 }]);
+  const open = cycles.find((c) => c.closedAt == null), closed = cycles.find((c) => c.closedAt != null);
+  assert.deepEqual(open.fills.map((f) => f.label), ["Added", "Opened"]);
+  assert.equal(open.openedAt, 800_000);
+  assert.deepEqual(closed.fills.map((f) => [f.label, f.side]), [["Closed", "sell"], ["Reduced", "sell"], ["Opened", "buy"]]);
+  assert.deepEqual([closed.openedAt, closed.closedAt, closed.pnl, closed.peak], [300_000, 500_000, 20, 200]);
+  // A short adds with sells; one whose history starts part-way has no opening time.
+  const short = jupiterCycles([t("Decrease", 80, 700, 5, "P2", "short"), t("Increase", 30, 600, null, "P2", "short")], []);
+  assert.deepEqual(short[0].fills.map((f) => [f.label, f.side]), [["Closed", "buy"], ["Added", "sell"]]);
+  assert.equal(short[0].openedAt, null);
 });
 
 test("a market's holders are its top traders' open positions there, largest first, with when each opened", async () => {
