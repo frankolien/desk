@@ -557,6 +557,6 @@ export default async function mount(el, params) {
     stops.forEach((stop) => stop()); stopPositions();
     document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet);
     document.removeEventListener("balances", onBalances); document.removeEventListener("keydown", onKey);
-    state.legend?.remove(); state.chart?.remove(); state.chart = null;
+    state.legend?.remove(); state.chart?.remove(); state.chart = null; state.series = null;
   };
 }
