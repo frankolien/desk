@@ -75,7 +75,25 @@ export async function tracked(store, { token, list }, now = Date.now()) {
   }
   let saved = null;
   try { saved = JSON.parse((await store.get(KEYS.tracked(me))) ?? "null"); } catch { saved = null; }
-  return { status: 200, body: { list: saved?.list ?? [], at: saved?.at ?? null } };
+  if (saved) return { status: 200, body: { list: saved.list ?? [], at: saved.at ?? null } };
+  return { status: 200, body: { list: await trackedFromAlerts(store, me), at: null } };
+}
+
+/// Before the list was kept here, each install sent it with its alert subscription
+/// (`alerts:sub:<id>`, `wallets`, with the phone's own wallet in `me`). Those that are still
+/// stored are the list a reinstall gets back the first time.
+export async function trackedFromAlerts(store, me) {
+  const ids = (await store.smembers("alerts:subs")) ?? [];
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const records = await store.mget(ids.slice(i, i + 100).map((id) => `alerts:sub:${id}`));
+    for (const text of records ?? []) {
+      let record = null;
+      try { record = text ? JSON.parse(text) : null; } catch { record = null; }
+      if (record && lower(record.me?.address ?? "") === me && Array.isArray(record.wallets)) rows.push(...record.wallets);
+    }
+  }
+  return parseTracked(rows) ?? [];
 }
 
 export function sessionMessage(address, timestamp) {
