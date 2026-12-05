@@ -119,10 +119,10 @@ export default async function mount(el, params) {
     ? `<span class="logo logo-68"><img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback></span>`
     : `<span class="logo logo-68" style="background:linear-gradient(135deg,hsl(${hue(address)} 60% 45%),hsl(${(hue(address) + 40) % 360} 60% 30%))"></span>`;
   const status = [
-    id?.name && id?.source ? `<span class="via">${esc(SOURCE_LABEL[id.source] ?? id.source)}</span>` : "",
-    id?.perplAccount ? `<span class="chip chip-brand">Trader #${esc(id.perplAccount)}</span>` : "",
+    id?.name && SOURCE_LABEL[id.source] ? `<span class="via">${esc(SOURCE_LABEL[id.source])}</span>` : "",
     ...(data.labels ?? []).filter((l) => l.code !== "perpl").map((l) => `<span class="chip">${esc(l.text)}</span>`),
-    `<span class="wl-addr">${esc(short(address))}
+    // Someone with a name is shown by it; a bare address only stands in when there's nothing else.
+    id?.name ? "" : `<span class="wl-addr">${esc(short(address))}
       <button type="button" data-copy aria-label="Copy address"><svg><use href="#i-copy"/></svg></button>
       <a href="${esc(explorer)}" target="_blank" rel="noopener" aria-label="Open in explorer"><svg><use href="#i-ext"/></svg></a></span>`,
   ].join("");
@@ -168,7 +168,7 @@ export default async function mount(el, params) {
     </div>
   </div>`;
 
-  $("[data-copy]", el).addEventListener("click", async (event) => {
+  $("[data-copy]", el)?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
     try { await navigator.clipboard.writeText(address); } catch { return; }
     button.innerHTML = `<svg><use href="#i-check"/></svg>`;
