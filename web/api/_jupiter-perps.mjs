@@ -11,6 +11,7 @@
 ///   POST view=perp-send         { transaction, action } → sent
 ///   GET  view=perp-market&market=   the pool behind a market (who's long, who's short, rates)
 ///                               and this week's top traders on it
+///   GET  view=perp-holders&market=   open positions on a market among its top traders this week
 ///   GET  view=perp-leaders       this week's best Jupiter Perps traders across BTC, ETH and SOL
 ///   GET  view=perp-trader&owner=   a wallet's Jupiter Perps record: 7 and 30 day profit, win
 ///                               rate and volume from its closes, recent trades, open positions
@@ -365,6 +366,28 @@ export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now()
   };
 }
 
+/// The open positions on one market among the week's top traders on it: Jupiter keeps no list
+/// of everyone holding a market, so the people its own boards name stand in.
+export async function marketHolders({ fetchImpl = fetch, market, now = Date.now(), owners = 20 }) {
+  const symbol = String(market ?? "").toUpperCase();
+  const m = MARKETS[symbol];
+  if (!m) return refusal(400, "A market is required.", "invalid");
+  const year = new Date(now).getUTCFullYear();
+  const { ok, json } = await call(fetchImpl, `/top-traders?marketMint=${m.mint}&year=${year}&week=current`).catch(() => ({ ok: false }));
+  if (!ok) return refusal(502, "Jupiter couldn't be reached right now.", "unavailable");
+  const names = [...new Set([...(json?.topTradersByPnl ?? []), ...(json?.topTradersByVolume ?? [])].map((t) => String(t?.owner ?? "")).filter(solanaAddress))].slice(0, owners);
+  const read = [];
+  for (let i = 0; i < names.length; i += 5) {
+    read.push(...await Promise.all(names.slice(i, i + 5).map((owner) => openPositions({ fetchImpl, owner }).then((list) => list && { owner, list }).catch(() => null))));
+  }
+  const holders = read.filter(Boolean).flatMap(({ owner, list }) => list.filter((p) => p.market === symbol).map((p) => ({
+    address: owner, side: p.side, size: p.size, units: p.entry > 0 ? p.size / p.entry : null, value: p.value, collateral: p.collateral,
+    leverage: p.leverage, entry: p.entry, mark: p.mark, liquidation: p.liquidation, pnl: p.pnl, pnlPercent: p.pnlPercent,
+    openedAt: p.opened ? p.opened * 1000 : null,
+  }))).sort((a, b) => b.size - a.size);
+  return { status: 200, body: { market: symbol, read: read.filter(Boolean).length, count: holders.length, holders } };
+}
+
 /// Below this, a dollar of protection pays back too little to be worth selling to anyone.
 export const PROTECTION_FLOOR = 1.15;
 
@@ -432,6 +455,9 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     }
     else if (view === "perp-market") {
       out = await marketDetail({ fetchImpl, market: req.query.market });
+      if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    } else if (view === "perp-holders") {
+      out = await marketHolders({ fetchImpl, market: req.query.market });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
     } else if (view === "perp-leaders") {
       out = await leaders({ fetchImpl });

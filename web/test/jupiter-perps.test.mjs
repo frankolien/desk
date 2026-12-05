@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, leaders, marketDetail, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, leaders, marketDetail, marketHolders, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -208,4 +208,22 @@ test("a history Jupiter wouldn't hand over is an error, not a trader with no tra
   const retried = await traderProfile({ fetchImpl: once, owner: OWNER, retryMs: 0 });
   assert.equal(retried.status, 200);
   assert.equal(retried.body.week.closes, 1);
+});
+
+test("a market's holders are its top traders' open positions there, largest first, with when each opened", async () => {
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (url.includes("/top-traders")) return reply({ topTradersByPnl: [{ owner: OWNER }, { owner: "bad" }], topTradersByVolume: [{ owner: OTHER }, { owner: OWNER }] });
+    if (url.includes(`walletAddress=${OWNER}`)) return reply({ dataList: [{ positionPubkey: "A", marketMint: MARKETS.SOL.mint, side: "short", size: "1000", entryPrice: "50", collateral: "100", leverage: "10", pnlAfterFeesUsd: "12", createdTime: 1796000000 }, { positionPubkey: "B", marketMint: MARKETS.BTC.mint, side: "long", size: "9000" }] });
+    if (url.includes(`walletAddress=${OTHER}`)) return reply({ dataList: [{ positionPubkey: "C", marketMint: MARKETS.SOL.mint, side: "long", size: "5000", entryPrice: "40" }] });
+    return reply({}, 404);
+  };
+  const out = await marketHolders({ fetchImpl, market: "sol", now: Date.parse("2026-12-05T00:00:00Z") });
+  assert.equal(out.status, 200);
+  assert.equal(asked.filter((u) => u.includes("/positions?")).length, 2, "each trader once");
+  assert.deepEqual(out.body.holders.map((h) => [h.address, h.side, h.size, h.units]), [[OTHER, "long", 5000, 125], [OWNER, "short", 1000, 20]]);
+  assert.equal(out.body.holders[1].openedAt, 1796000000000);
+  assert.equal((await marketHolders({ fetchImpl, market: "DOGE" })).status, 400);
+  assert.equal((await marketHolders({ fetchImpl: async () => reply({}, 500), market: "SOL" })).status, 502);
 });
