@@ -7,6 +7,8 @@ import { describeWallet, walletBalances } from "./_wallet.mjs";
 import { EXCHANGE_VIEWS } from "./_perpl-abi.mjs";
 import { DEFAULT_WINDOW, WINDOWS, cachedSignals } from "./_signals.mjs";
 import { redisStore } from "./_store.mjs";
+import { saveLink } from "./_link.mjs";
+import { clientIp, rateLimit } from "./_ratelimit.mjs";
 import { deleteProfile, publicProfile, readProfile, saveProfile, tagAvailability } from "./_profile.mjs";
 import { isProfileHidden, report } from "./_moderation.mjs";
 import { cleanLabel, nameStatus, namesOf, registerRequest, setPrimaryCalldata, setRecordsCalldata } from "./_nad.mjs";
@@ -272,6 +274,14 @@ export function createHandler({ chain = chainReader(), fetchImpl = fetch, store 
       if (await isProfileHidden(store, address)) return res.status(200).json({ profile: null });
       return res.status(200).json({ profile: publicProfile(address, await readProfile(store, address)) });
     }
+    if (view === "link") {
+      if (req.method !== "POST") return res.status(405).json({ error: "POST required" });
+      res.setHeader("Cache-Control", "private, no-store");
+      const limit = await rateLimit({ store, tier: "expensive", ip: clientIp(req.headers ?? {}) });
+      if (!limit.allowed) return res.status(429).json({ error: "Too many requests. Try again shortly." });
+      const outcome = await saveLink(store, req.body ?? {});
+      return res.status(outcome.status).json(outcome.body);
+    }
     if (view === "profile-report") {
       if (req.method !== "POST") return res.status(405).json({ error: "POST required" });
       res.setHeader("Cache-Control", "private, no-store");
@@ -374,7 +384,7 @@ export function createHandler({ chain = chainReader(), fetchImpl = fetch, store 
         identity.source = first.source;
       }
       res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=3600");
-      return res.status(200).json({ query, address: first.address, via: first.source, identity, ...many });
+      return res.status(200).json({ query, address: first.address, via: first.source, ...(first.solana ? { solana: first.solana } : {}), identity, ...many });
     }
 
     if (view === "identity") {

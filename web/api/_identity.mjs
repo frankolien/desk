@@ -3,6 +3,7 @@ import { mainnet } from "viem/chains";
 
 import { cleanTag, deskProfiles, tagOwner } from "./_profile.mjs";
 import { kolNames } from "./_kols.mjs";
+import { linkedEvm, linkedSolana } from "./_link.mjs";
 
 export const MAX_ADDRESSES = 50;
 export class NameLookupUnavailable extends Error {}
@@ -168,8 +169,10 @@ export async function resolveIdentities(addresses, { fetchImpl = fetch, chain = 
 
   const evm = missing.filter(evmAddress);
   const solana = missing.filter(solanaAddress);
+  // A Solana address a passkey proved is its own carries that account's Desk profile.
+  const [solanaLinks, evmLinks] = await Promise.all([linkedEvm(store, solana), linkedSolana(store, evm)]);
   const [desks, nad, sns, casts, funs, enses, perpls, kols] = await Promise.all([
-    deskProfiles(store, missing),
+    deskProfiles(store, [...new Set([...missing, ...solanaLinks.values()])]),
     nadNames(evm, fetchImpl),
     snsPrimary(solana, fetchImpl),
     farcaster(missing, fetchImpl, neynarKey),
@@ -183,9 +186,12 @@ export async function resolveIdentities(addresses, { fetchImpl = fetch, chain = 
   ]);
 
   missing.forEach((address, index) => {
+    const linked = solanaLinks.get(address);
     const identity = describeIdentity(address, {
-      desk: desks.get(address), kol: kols.get(address), nad: nad.get(address), fun: funs[index], ens: enses[index], sns: sns.get(address), cast: casts.get(address), perpl: perpls[index],
+      desk: desks.get(address) ?? (linked ? desks.get(linked) : undefined), kol: kols.get(address), nad: nad.get(address), fun: funs[index], ens: enses[index], sns: sns.get(address), cast: casts.get(address), perpl: perpls[index],
     });
+    if (linked) identity.evm = linked;
+    if (evmLinks.has(address)) identity.solana = evmLinks.get(address);
     identities[address] = identity;
     if (store) store.set(cacheKey(address), JSON.stringify(identity), { ex: TTL_SECONDS }).catch(() => {});
   });
@@ -201,7 +207,10 @@ export async function lookupName(query, { fetchImpl = fetch, ensAddress = null, 
   if (store) {
     const { tag } = cleanTag(lower);
     const owner = tag ? await tagOwner(store, tag) : null;
-    if (owner) return { address: owner, source: "desk", name: `@${tag}` };
+    if (owner) {
+      const solana = (await linkedSolana(store, [owner])).get(owner);
+      return { address: owner, source: "desk", name: `@${tag}`, ...(solana ? { solana } : {}) };
+    }
     if (lower.endsWith(".desk")) return null;
   }
   if (/\.(sol|sns|solana)$/.test(lower)) {
@@ -276,7 +285,7 @@ async function farcasterWallets(handle, fetchImpl, neynarKey) {
 export async function lookupCandidates(query, { fetchImpl = fetch, ensAddress = null, neynarKey = process.env.NEYNAR_API_KEY, store = null } = {}) {
   const text = String(query ?? "").trim(), lower = text.toLowerCase();
   const deps = { fetchImpl, ensAddress, store, neynarKey: null };
-  const candidate = (found, name) => found && { address: found.address, source: found.source, chain: found.chain ?? "evm", name: found.name ?? name ?? null };
+  const candidate = (found, name) => found && { address: found.address, source: found.source, chain: found.chain ?? "evm", name: found.name ?? name ?? null, ...(found.solana ? { solana: found.solana } : {}) };
   if (/^0x[a-fA-F0-9]{40}$/.test(text) || /\.(eth|sol|sns|solana|nad|desk)$/.test(lower)) {
     const found = await lookupName(text, deps);
     return found ? [candidate(found, found.source === "address" ? null : lower)] : [];
