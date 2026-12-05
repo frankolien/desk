@@ -184,9 +184,12 @@ let identityQueue = new Set();
 let identityTimer = null;
 const identityWaiters = [];
 
+/// EVM addresses are kept lowercase; a Solana address is case-sensitive and kept as it is.
+const identityKey = (address) => { const text = String(address ?? ""); return /^0x[0-9a-fA-F]{40}$/.test(text) ? text.toLowerCase() : text; };
+
 export function identity(address) {
-  const key = String(address ?? "").toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(key)) return Promise.resolve(null);
+  const key = identityKey(address);
+  if (!/^0x[0-9a-f]{40}$/.test(key) && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)) return Promise.resolve(null);
   if (identities.has(key)) return Promise.resolve(identities.get(key));
   identityQueue.add(key);
   return new Promise((resolve) => {
@@ -212,7 +215,7 @@ async function flushIdentities() {
   if (identityQueue.size) identityTimer = setTimeout(flushIdentities, 10);
 }
 
-export const knownIdentity = (address) => identities.get(String(address ?? "").toLowerCase()) ?? null;
+export const knownIdentity = (address) => identities.get(identityKey(address)) ?? null;
 
 export function person(address, id = knownIdentity(address), { size = 24, via = true, link = true } = {}) {
   const name = id?.name ?? short(address);
