@@ -6,6 +6,7 @@ import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpP
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, openPerp } from "../trading.js";
+import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
 const SPANS = { day: "Today", week: "This week", month: "This month" };
@@ -37,6 +38,7 @@ export default async function mount(el, params) {
   let savedBar = "15m";
   try { savedBar = localStorage.getItem(BAR_KEY) ?? "15m"; } catch {}
   const state = {
+    mode: chartMode(),
     side: query.side === "short" ? "short" : "long", leverage: LEVERAGES.includes(Number(query.leverage)) ? Number(query.leverage) : 5, bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
     positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
@@ -73,6 +75,7 @@ export default async function mount(el, params) {
         <div class="cbar">
           ${BARS.map(([b]) => `<button type="button" data-bar="${b}" aria-selected="${b === state.bar}">${b}</button>`).join("")}
           <span class="gap"></span>
+          ${modeButtons(state.mode)}
           <button type="button" data-faces aria-pressed="${state.faces}" title="Show traders where they opened, on the candles">Traders</button>
           <button type="button" data-full aria-label="Full screen" title="Full screen">${icon("i-expand")}</button>
         </div>
@@ -213,7 +216,7 @@ export default async function mount(el, params) {
     const host = q("[data-lw]");
     state.chart = LW.createChart(host, chartOptions(LW, { autoSize: true }));
     const add = (kind, legacy, options) => (state.chart.addSeries ? state.chart.addSeries(LW[kind], options) : state.chart[legacy](options));
-    state.series = add("CandlestickSeries", "addCandlestickSeries", candleOptions({ priceFormat: { type: "price", precision: symbol === "SOL" ? 3 : 2, minMove: symbol === "SOL" ? 0.001 : 0.01 } }));
+    state.series = priceSeries(state.chart, LW, state.mode, { type: "price", precision: symbol === "SOL" ? 3 : 2, minMove: symbol === "SOL" ? 0.001 : 0.01 }, state.bars);
     state.volume = add("HistogramSeries", "addHistogramSeries", { priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
     state.chart.priceScale("").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     state.legend = chartLegend(q("[data-chart]"), { title: NAMES[symbol], bar: state.bar, format: (n) => price(n).slice(1) });
@@ -236,7 +239,7 @@ export default async function mount(el, params) {
       if (load !== state.loads || !state.series) return;
       const ratio = perpRatio(symbol);
       state.bars = (rows ?? []).map((c) => ({ time: local(Math.floor(c.t / 1000)), open: c.o * ratio, high: c.h * ratio, low: c.l * ratio, close: c.c * ratio, volume: Number(c.v) }));
-      state.series.setData(state.bars);
+      state.series.setData(seriesData(state.bars, state.mode));
       state.volume.setData(state.bars.map((b) => ({ time: b.time, value: b.volume, color: volumeColor(b.close >= b.open) })));
       state.legend.update(state.bars.at(-1), state.bars.at(-2), bar);
       note.hidden = state.bars.length > 0;
@@ -256,7 +259,7 @@ export default async function mount(el, params) {
     const bucket = local(Math.floor(Date.now() / 1000 / barSeconds()) * barSeconds());
     if (bucket > last.time) state.bars.push({ time: bucket, open: last.close, high: Math.max(last.close, live), low: Math.min(last.close, live), close: live, volume: 0 });
     else { last.close = live; last.high = Math.max(last.high, live); last.low = Math.min(last.low, live); }
-    state.series.update(state.bars.at(-1));
+    state.series.update(seriesPoint(state.bars.at(-1), state.mode));
     placeFaces();
   }
 
@@ -478,6 +481,21 @@ export default async function mount(el, params) {
     const amount = event.target.closest("[data-amount]");
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
     if (event.target.closest("[data-open]")) { event.stopPropagation(); open(); return; }
+    const mode = event.target.closest("[data-mode]");
+    if (mode) {
+      if (mode.dataset.mode === state.mode) return;
+      state.mode = mode.dataset.mode;
+      setChartMode(state.mode);
+      $$("[data-mode]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
+      if (state.chart && state.series) {
+        state.chart.removeSeries(state.series);
+        state.lines = [];
+        state.series = priceSeries(state.chart, window.LightweightCharts, state.mode, { type: "price", precision: symbol === "SOL" ? 3 : 2, minMove: symbol === "SOL" ? 0.001 : 0.01 }, state.bars);
+        state.series.setData(seriesData(state.bars, state.mode));
+        drawLines();
+      }
+      return;
+    }
     const bar = event.target.closest("[data-bar]");
     if (bar) {
       state.bar = bar.dataset.bar;

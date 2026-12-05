@@ -5,6 +5,7 @@ import { isWatching, toggleWatching } from "../discover.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, closePhoenix, openPhoenix } from "../trading.js";
+import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 // A Phoenix perps market: the phone's PerpMarketHost for venue .phoenix. Every trade is an
 // isolated position, its steps signed in the browser with the passkey (trading.js).
@@ -39,6 +40,7 @@ export default async function mount(el, params) {
   let savedBar = "15m";
   try { savedBar = localStorage.getItem(BAR_KEY) ?? "15m"; } catch {}
   const state = {
+    mode: chartMode(),
     market: null, detail: null, missing: false, side: query.side === "short" ? "short" : "long", leverage: Number(query.leverage) || 5,
     bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m", account: null, traders: null, tab: "position",
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], loads: 0,
@@ -74,6 +76,7 @@ export default async function mount(el, params) {
         <div class="cbar">
           ${BARS.map(([b]) => `<button type="button" data-bar="${b}" aria-selected="${b === state.bar}">${b}</button>`).join("")}
           <span class="gap"></span>
+          ${modeButtons(state.mode)}
           <button type="button" data-full aria-label="Full screen" title="Full screen">${icon("i-expand")}</button>
         </div>
         <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
@@ -207,9 +210,10 @@ export default async function mount(el, params) {
     if (!LW || state.chart) return;
     const host = q("[data-lw]");
     const p = state.market?.price ?? 1, precision = Math.min(6, digits(p));
+    state.format = { type: "price", precision, minMove: 10 ** -precision };
     state.chart = LW.createChart(host, chartOptions(LW, { autoSize: true }));
     const add = (kind, legacy, options) => (state.chart.addSeries ? state.chart.addSeries(LW[kind], options) : state.chart[legacy](options));
-    state.series = add("CandlestickSeries", "addCandlestickSeries", candleOptions({ priceFormat: { type: "price", precision, minMove: 10 ** -precision } }));
+    state.series = priceSeries(state.chart, LW, state.mode, state.format, state.bars);
     state.volume = add("HistogramSeries", "addHistogramSeries", { priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
     state.chart.priceScale("").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     state.legend = chartLegend(q("[data-chart]"), { title: state.market?.name ?? symbol, bar: state.bar, format: (n) => price(n).slice(1) });
@@ -229,7 +233,7 @@ export default async function mount(el, params) {
       const out = await api(`/api/market-snapshot?view=phx-candles&symbol=${encodeURIComponent(symbol)}&interval=${bar}&count=300`, { ttl: 10_000 });
       if (load !== state.loads || !state.series) return;
       state.bars = (out.candles ?? []).map((c) => ({ time: local(c.t), open: c.o, high: c.h, low: c.l, close: c.c, volume: Number(c.v ?? 0) }));
-      state.series.setData(state.bars);
+      state.series.setData(seriesData(state.bars, state.mode));
       state.volume.setData(state.bars.map((b) => ({ time: b.time, value: b.volume, color: volumeColor(b.close >= b.open) })));
       state.legend.update(state.bars.at(-1), state.bars.at(-2), bar);
       note.hidden = state.bars.length > 0;
@@ -246,7 +250,7 @@ export default async function mount(el, params) {
     const bucket = local(Math.floor(Date.now() / 1000 / barSeconds()) * barSeconds());
     if (bucket > last.time) state.bars.push({ time: bucket, open: last.close, high: Math.max(last.close, live), low: Math.min(last.close, live), close: live, volume: 0 });
     else { last.close = live; last.high = Math.max(last.high, live); last.low = Math.min(last.low, live); }
-    state.series.update(state.bars.at(-1));
+    state.series.update(seriesPoint(state.bars.at(-1), state.mode));
   }
 
   function drawLines() {
@@ -421,6 +425,21 @@ export default async function mount(el, params) {
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
     if (event.target.closest("[data-open]")) { event.stopPropagation(); open(); return; }
     if (event.target.closest("[data-close]")) { event.stopPropagation(); close(); return; }
+    const mode = event.target.closest("[data-mode]");
+    if (mode) {
+      if (mode.dataset.mode === state.mode) return;
+      state.mode = mode.dataset.mode;
+      setChartMode(state.mode);
+      $$("[data-mode]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
+      if (state.chart && state.series) {
+        state.chart.removeSeries(state.series);
+        state.lines = [];
+        state.series = priceSeries(state.chart, window.LightweightCharts, state.mode, state.format, state.bars);
+        state.series.setData(seriesData(state.bars, state.mode));
+        drawLines();
+      }
+      return;
+    }
     const bar = event.target.closest("[data-bar]");
     if (bar) {
       state.bar = bar.dataset.bar;

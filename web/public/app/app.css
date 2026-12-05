@@ -718,3 +718,5 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 
 .about { padding: 14px 16px; display: grid; gap: 10px; max-width: 680px; }
 .about p { margin: 0; line-height: 1.5; }
+.cmode { display: inline-flex; gap: 2px; padding: 2px; margin-right: 4px; border-radius: 10px; background: rgba(255,255,255,0.04); }
+.cmode button { height: 24px; }
