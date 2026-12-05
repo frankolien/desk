@@ -2,7 +2,7 @@ import { $, $$, esc, api, poll, ago, connectedWallet, fmtUsd, logo, MARKET_LOGOS
 import { refreshBalances } from "./balance.js";
 import { perpPrice } from "./live.js";
 import { isUnlocked } from "./session.js";
-import { Refused, claimBet, closePerp } from "./trading.js";
+import { Refused, claimBet, closePerp, closePhoenix } from "./trading.js";
 
 // "Your positions": everything the account holds, under the ticket on every trading page.
 // Perps on either venue, tokens and Up or Down bets are one list; a row opens its page.
@@ -84,6 +84,7 @@ function openRow(raw, working) {
     return `<a class="mrow" href="${p.href}" data-link>${logo(p.logo, p.symbol, 32)}
       <span class="dn"><b><span>${p.side === "long" ? "Long" : "Short"} ${esc(p.symbol)}${p.leverage ? ` · ${Math.round(p.leverage)}×` : ""}</span></b><small>Liq. ${p.liquidation ? money(p.liquidation) : "—"} · Phoenix</small></span>
       <span class="dv"><b class="${dir(p.pnl)}">${signed(p.pnl)}</b><small class="${dir(p.pnl)}">${p.pnlPercent == null ? "" : `${p.pnlPercent >= 0 ? "+" : ""}${Number(p.pnlPercent).toFixed(1)}%`}</small></span>
+      <button class="btn btn-ghost btn-xs" type="button" data-close-phx="${esc(p.symbol)}" ${working ? "disabled" : ""}>Close</button>
     </a>`;
   }
   return `<a class="mrow" href="${p.href}" data-link>${logo(p.logo, p.symbol, 32)}
@@ -178,6 +179,13 @@ export function mountPositions(host) {
     if (closing) {
       event.preventDefault(); event.stopPropagation();
       act(() => closePerp(closing.dataset.closePerp), (trade) => toast({ title: `Closed ${trade.market}`, sub: trade.quote?.pnl != null ? `${signed(trade.quote.pnl)} after fees` : "Back in your balance", amount: trade.quote?.receive != null ? fmtUsd(trade.quote.receive) : "" }));
+      return;
+    }
+    const closingPhx = event.target.closest("[data-close-phx]");
+    if (closingPhx) {
+      event.preventDefault(); event.stopPropagation();
+      const symbol = closingPhx.dataset.closePhx;
+      act(() => closePhoenix({ symbol }), (back) => toast({ title: `Closed ${symbol}`, sub: back != null ? `About ${fmtUsd(back)} back in your balance` : "Back in your balance" }));
       return;
     }
     const claim = event.target.closest("[data-claim]");
