@@ -749,32 +749,57 @@ startMarkets();
 startStatus();
 startBalances();
 startSearch();
-// A trader in a drawer over the current page: who they are, what they hold on Perpl and
-// what they closed. The page underneath does not move; the full page is one tap away.
+// A trader in a drawer over the current page: who they are, what they have open on Jupiter
+// and Phoenix, and what they closed. The page underneath does not move; the full page is one tap away.
 
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let personAddress = null;
 let personTab = "positions";
-let personData = { trader: null, history: null, token: 0 };
+let personData = { positions: null, history: null, token: 0 };
 
 export function openPerson(address) {
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address ?? "")) return;
+  const evm = /^0x[0-9a-fA-F]{40}$/.test(address ?? "");
+  if (!evm && !SOLANA_ADDRESS.test(address ?? "")) return;
   personAddress = address;
   personTab = "positions";
-  personData = { trader: null, history: null, token: personData.token + 1 };
+  personData = { positions: null, history: null, token: personData.token + 1 };
   const token = personData.token;
+  const mine = () => personData.token === token;
   $("#person").hidden = false;
   $("#person-full").setAttribute("href", `/app/wallet/${address}`);
   $$("#person-tabs [data-ptab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.ptab === personTab)));
   paintPersonHead();
   paintPersonBody();
   const id = knownIdentity(address);
-  if (!id) identity(address).then(() => { if (personData.token === token) paintPersonHead(); });
-  api(`/api/traders?view=trader&address=${encodeURIComponent(address)}`, { ttl: 10_000 })
-    .then((out) => { if (personData.token !== token) return; personData.trader = out.traders?.[0] ?? { positions: [] }; paintPersonHead(); paintPersonBody(); })
-    .catch(() => { if (personData.token === token) { personData.trader = { positions: [], failed: true }; paintPersonBody(); } });
-  api(`/api/traders?view=history&address=${encodeURIComponent(address)}`, { ttl: 120_000 })
-    .then((out) => { if (personData.token !== token) return; personData.history = out ?? { trades: [] }; paintPersonHead(); if (personTab === "closed") paintPersonBody(); })
-    .catch(() => { if (personData.token === token) { personData.history = { trades: [] }; if (personTab === "closed") paintPersonBody(); } });
+  if (!id) identity(address).then(() => { if (mine()) paintPersonHead(); });
+  // Desk's perps are on Solana; an Ethereum-style address has none to show.
+  if (evm) {
+    personData.positions = [];
+    personData.history = { trades: [] };
+    paintPersonHead(); paintPersonBody();
+    return;
+  }
+  const owner = encodeURIComponent(address);
+  Promise.all([
+    api(`/api/market-snapshot?view=perps&owner=${owner}`, { ttl: 10_000 }).catch(() => null),
+    api(`/api/market-snapshot?view=phx-account&owner=${owner}`, { ttl: 10_000 }).catch(() => null),
+  ]).then(([jupiter, phoenix]) => {
+    if (!mine()) return;
+    if (!jupiter && !phoenix) { personData.positions = { failed: true }; paintPersonBody(); return; }
+    personData.positions = [
+      ...(jupiter?.positions ?? []).map((p) => ({ symbol: p.market, logo: MARKET_LOGOS[p.market], venue: "Jupiter", href: `/app/perps/${p.market}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+      ...(phoenix?.positions ?? []).filter((p) => p.isolated).map((p) => ({ symbol: p.symbol, logo: p.logo ?? MARKET_LOGOS[p.symbol], venue: "Phoenix", href: `/app/phoenix/${encodeURIComponent(p.symbol)}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+    ];
+    paintPersonHead(); paintPersonBody();
+  });
+  api(`/api/market-snapshot?view=perp-trader&owner=${owner}`, { ttl: 60_000 })
+    .then((out) => {
+      if (!mine()) return;
+      const trades = (out?.trades ?? []).filter((t) => t.pnl != null && /decrease|close|liquidat/i.test(t.action));
+      personData.history = { trades, winRate: out?.month?.winRate ?? null, month: out?.month ?? null };
+      paintPersonHead(); if (personTab === "closed") paintPersonBody();
+    })
+    .catch(() => { if (mine()) { personData.history = { trades: [], failed: true }; if (personTab === "closed") paintPersonBody(); } });
 }
 
 export function closePerson() {
@@ -785,16 +810,15 @@ export function closePerson() {
 function paintPersonHead() {
   if (!personAddress) return;
   const id = knownIdentity(personAddress);
-  const t = personData.trader;
-  const stats = personData.history?.stats;
-  $("#person-title").innerHTML = `${person(personAddress, id, { size: 44, via: true, link: false })}
-    <div class="sub">${t?.accountId != null ? `<span class="chip chip-brand" style="height:22px;font-size:11px">Perpl #${esc(t.accountId)}</span>` : ""}${id?.name ? `<span class="addr">${esc(short(personAddress))}</span>` : ""}</div>`;
-  const value = t ? t.positions.reduce((sum, p) => sum + Number(p.value || 0), 0) : null;
-  const pnl = t ? t.positions.reduce((sum, p) => sum + Number(p.pnl || 0), 0) : null;
+  const open = Array.isArray(personData.positions) ? personData.positions : null;
+  $("#person-title").innerHTML = person(personAddress, id, { size: 44, via: true, link: false });
+  const value = open ? open.reduce((sum, p) => sum + Math.max(0, Number(p.value) || 0), 0) : null;
+  const pnl = open ? open.reduce((sum, p) => sum + (Number(p.pnl) || 0), 0) : null;
+  const winRate = personData.history?.winRate;
   $("#person-stats").innerHTML = `
     <div class="person-stat"><span>Open value</span><b class="num">${value == null ? "—" : fmtUsd(value, { compact: true })}</b></div>
     <div class="person-stat"><span>Open PnL</span><b class="num ${pnl == null ? "muted" : dirClass(pnl)}">${pnl == null ? "—" : fmtUsd(pnl, { sign: true, compact: true })}</b></div>
-    <div class="person-stat"><span>Win rate</span><b class="num">${stats?.winRate == null ? "—" : fmtPct(stats.winRate, { sign: false, digits: 0 })}</b></div>`;
+    <div class="person-stat"><span>Win rate</span><b class="num">${winRate == null ? "—" : fmtPct(winRate, { sign: false, digits: 0 })}</b></div>`;
   paintPersonFollow();
 }
 
@@ -811,35 +835,36 @@ document.addEventListener("follows", () => { if (personAddress) paintPersonFollo
 function paintPersonBody() {
   const body = $("#person-body");
   if (!personAddress) return;
-  const decimals = (name) => marketsNow.find((m) => m.name === name)?.priceDecimals ?? 2;
+  const price = (n) => (n == null ? "—" : `$${fmtPrice(Number(n), Number(n) >= 1 ? 2 : 4)}`);
   if (personTab === "positions") {
-    const t = personData.trader;
-    if (!t) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
-    if (t.unreadable || t.failed) { body.innerHTML = `<div class="empty">Perpl could not be read right now.</div>`; return; }
-    if (!t.positions.length) { body.innerHTML = `<div class="empty">No open positions on Perpl.</div>`; return; }
-    body.innerHTML = [...t.positions].sort((a, b) => Number(b.value) - Number(a.value)).map((p) => {
-      const pnl = Number(p.pnl); const d = decimals(p.market);
-      return `<a class="person-row" href="/app/trade/${esc(p.market)}" data-link>
-        <span class="mkt">${logo(MARKET_LOGOS[p.market], p.market, 18)}${esc(p.market)} <span class="side-chip ${p.side}">${p.side} ${p.leverage ?? "—"}×</span></span>
+    const open = personData.positions;
+    if (!open) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
+    if (open.failed) { body.innerHTML = `<div class="empty">Positions could not be read right now.</div>`; return; }
+    if (!open.length) { body.innerHTML = `<div class="empty">No open positions.</div>`; return; }
+    body.innerHTML = [...open].sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)).map((p) => {
+      const pnl = Number(p.pnl) || 0;
+      return `<a class="person-row" href="${esc(p.href)}" data-link>
+        <span class="mkt">${logo(p.logo, p.symbol, 18)}${p.side === "long" ? "Long" : "Short"} ${esc(p.symbol)}${p.leverage ? ` · ${Math.round(p.leverage)}×` : ""}</span>
         <b class="num ${dirClass(pnl)}">${fmtUsd(pnl, { sign: true })}</b>
-        <span class="meta"><span>${fmtUsd(p.value, { compact: true })}</span><span>entry ${fmtPrice(Number(p.entry), d)}</span><span>mark ${fmtPrice(Number(p.mark), d)}</span>${p.pnlPercent == null ? "" : `<span class="${dirClass(pnl)}">${fmtPct(p.pnlPercent / 100)}</span>`}</span>
+        <span class="meta"><span>Liq. ${price(p.liquidation)} · ${p.venue}</span><span>${fmtUsd(p.value, { compact: true })}</span><span>entry ${price(p.entry)}</span>${p.pnlPercent == null ? "" : `<span class="${dirClass(pnl)}">${fmtPct(p.pnlPercent / 100)}</span>`}</span>
       </a>`;
     }).join("");
     return;
   }
   const h = personData.history;
   if (!h) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
-  const trades = (h.trades ?? []).slice(0, 20);
+  if (h.failed) { body.innerHTML = `<div class="empty">Closed trades could not be read right now.</div>`; return; }
+  const trades = h.trades.slice(0, 20);
   if (!trades.length) { body.innerHTML = `<div class="empty">No closed trades on record.</div>`; return; }
-  const s = h.stats;
-  const line = s?.trades ? `<div class="meta" style="padding:6px 0 10px;font-size:11px;color:var(--muted)">${s.trades} trades · realised <b class="${dirClass(s.realised)}">${fmtUsd(s.realised, { sign: true, compact: true })}</b>${s.liquidations ? ` · <b class="down">${s.liquidations} liquidated</b>` : ""}</div>` : "";
+  const m = h.month;
+  const line = m?.closes ? `<div class="meta" style="padding:6px 0 10px;font-size:11px;color:var(--muted)">30 days · ${m.closes} closed · realised <b class="${dirClass(m.pnl)}">${fmtUsd(m.pnl, { sign: true, compact: true })}</b></div>` : "";
   body.innerHTML = line + trades.map((x) => {
-    const pnl = Number(x.pnl); const d = decimals(x.market);
-    return `<div class="person-row">
-      <span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 18)}${esc(x.market)} <span class="side-chip ${x.side}">${x.side}${x.leverage ? ` ${Number(x.leverage).toFixed(1)}×` : ""}</span></span>
+    const pnl = Number(x.pnl);
+    return `<a class="person-row" href="/app/perps/${esc(x.market)}" data-link>
+      <span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 18)}${esc(x.market)} <span class="side-chip ${x.side}">${x.side}</span></span>
       <b class="num ${dirClass(pnl)}">${fmtUsd(pnl, { sign: true })}</b>
-      <span class="meta"><span>${fmtPrice(Number(x.entry), d)} → ${fmtPrice(Number(x.exit), d)}</span><span>${ago(Number(x.time))}</span>${x.liquidated ? `<span class="down">liquidated</span>` : ""}</span>
-    </div>`;
+      <span class="meta"><span>${fmtUsd(x.size, { compact: true })} at ${price(x.price)}</span>${x.at ? `<span>${ago(x.at * 1000)}</span>` : ""}${/liquidat/i.test(x.action) ? `<span class="down">liquidated</span>` : ""}</span>
+    </a>`;
   }).join("");
 }
 
