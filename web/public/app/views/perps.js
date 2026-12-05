@@ -29,7 +29,7 @@ export default async function mount(el, params) {
   const asked = String(params?.market ?? query.market ?? "BTC").toUpperCase();
   // A market that isn't one of the majors trades on its own page.
   if (!MAJORS.includes(asked)) {
-    navigate(markets().some((m) => m.name === asked) ? `/app/trade/${asked}` : "/app/perps/BTC", { replace: true });
+    navigate(`/app/phoenix/${asked}`, { replace: true });
     return () => {};
   }
   if (!params?.market) history.replaceState({}, "", `/app/perps/${asked}`);

@@ -1,4 +1,4 @@
-import { $, $$, esc, api, poll, fmtUsd, fmtPrice, fmtSmall, logo, MARKET_LOGOS, markets, navigate, openPerson, identity, knownIdentity, short, tick } from "./app.js";
+import { $, $$, esc, api, poll, fmtUsd, fmtPrice, fmtSmall, logo, MARKET_LOGOS, navigate, openPerson, identity, knownIdentity, short, tick } from "./app.js";
 import { MAJORS, onLive, perpLimits, perpMarkets, perpPrice } from "./live.js";
 import { closeAlerts, openAlerts } from "./follows.js";
 
@@ -18,7 +18,7 @@ const PHONE = "(max-width: 1180px)";
 
 const state = {
   tab: "perps", collapsed: false, sort: "trending", window: "5m",
-  tokens: { trending: null, crypto: null }, rounds: {}, traders: null, watchRows: null,
+  tokens: { trending: null, crypto: null }, perps: null, rounds: {}, traders: null, watchRows: null,
   scroll: {}, failed: {}, stops: [], painted: null,
 };
 
@@ -99,19 +99,32 @@ function tokenRows(list) {
   })).join("");
 }
 
-/// One row a market: the majors on the venue that pays from the balance at 50×, the rest
-/// where they trade.
+/// One row an asset, on the venue the server picked for it (view=perps-all, as the phone's
+/// one perps list): Jupiter's majors priced live, Phoenix's markets on their own page, and
+/// Perpl only for what no Solana venue lists. Before that list arrives, the majors alone.
 function perpList() {
-  const major = perpMarkets().map((m) => ({ id: `perp:${m.symbol}`, symbol: m.symbol, href: `/app/perps/${m.symbol}`, leverage: perpLimits().maxLeverage, volume: m.volume, price: perpPrice(m.symbol) ?? m.price, change: m.change, decimals: null }));
-  const taken = new Set(major.map((m) => m.symbol));
-  const rest = markets().filter((m) => m.isOpen !== false && !taken.has(m.name)).map((m) => ({ id: `perp:${m.name}`, symbol: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, volume: m.volume24h, price: m.mark, change: m.change * 100, decimals: m.priceDecimals }))
-    .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
-  return [...major, ...rest];
+  const live = (m) => perpPrice(m.symbol) ?? m.price;
+  if (state.perps?.length) {
+    return state.perps.map((m) => {
+      const symbol = m.venueSymbol ?? m.symbol;
+      const href = m.venue === "jupiter" && MAJORS.includes(symbol) ? `/app/perps/${symbol}` : m.venue === "phoenix" ? `/app/phoenix/${symbol}` : `/app/trade/${symbol}`;
+      return { id: `perp:${m.symbol}`, symbol: m.symbol, href, logo: m.logo, leverage: m.maxLeverage, volume: m.volume, price: m.venue === "jupiter" ? live(m) : m.price, change: m.change, decimals: null };
+    });
+  }
+  return perpMarkets().map((m) => ({ id: `perp:${m.symbol}`, symbol: m.symbol, href: `/app/perps/${m.symbol}`, leverage: perpLimits().maxLeverage, volume: m.volume, price: live(m), change: m.change, decimals: null }));
+}
+
+async function loadPerps() {
+  try {
+    const out = await api("/api/market-snapshot?view=perps-all", { ttl: 8_000 });
+    if (Array.isArray(out.markets) && out.markets.length) state.perps = out.markets;
+  } catch {}
+  if (state.tab === "perps") paintPerps();
 }
 
 function perpRows(list) {
   return list.map((m) => row({
-    id: m.id, href: m.href, art: logo(MARKET_LOGOS[m.symbol], m.symbol, 36), name: m.symbol,
+    id: m.id, href: m.href, art: logo(MARKET_LOGOS[m.symbol] ?? m.logo, m.symbol, 36), name: m.symbol,
     tag: m.leverage ? `<i class="lev">${Math.round(m.leverage)}×</i>` : "",
     sub: m.volume > 0 ? `${fmtUsd(m.volume, { compact: true })} Vol` : "Perpetual",
     value: perpPriceText(m.price, m.decimals), change: pct(m.change), changeClass: dir(m.change),
@@ -380,7 +393,7 @@ function activate() {
   paintChips();
   if (state.collapsed) return;
   if (state.tab === "tokens") { paintTokens(); state.stops.push(poll(loadTokens, 30_000), poll(tickTokens, 5_000)); }
-  else if (state.tab === "perps") { paintPerps(); state.stops.push(onLive(() => { if (state.tab === "perps") paintPerps(); })); const on = () => { if (state.tab === "perps") paintPerps(); }; document.addEventListener("markets", on); document.addEventListener("marks", on); state.stops.push(() => { document.removeEventListener("markets", on); document.removeEventListener("marks", on); }); }
+  else if (state.tab === "perps") { paintPerps(); state.stops.push(poll(loadPerps, 10_000)); state.stops.push(onLive(() => { if (state.tab === "perps") paintPerps(); })); const on = () => { if (state.tab === "perps") paintPerps(); }; document.addEventListener("markets", on); document.addEventListener("marks", on); state.stops.push(() => { document.removeEventListener("markets", on); document.removeEventListener("marks", on); }); }
   else if (state.tab === "updown") { paintRounds(); state.stops.push(poll(loadRounds, 8_000)); const timer = setInterval(tickClocks, 1_000); state.stops.push(() => clearInterval(timer)); }
   else if (state.tab === "traders") { paintTraders(); state.stops.push(poll(loadTraders, 30_000)); }
   else if (state.tab === "watch") { paintWatch(); if (watchList().length) state.stops.push(poll(loadWatch, 6_000)); }

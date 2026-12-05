@@ -715,3 +715,6 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .bbody .table .person b, .bbody .table .person .addr { font-size: 14px; }
 .tface { display: inline-flex; align-items: center; gap: 10px; }
 .tface i { flex: none; width: 24px; height: 24px; border-radius: 50%; }
+
+.about { padding: 14px 16px; display: grid; gap: 10px; max-width: 680px; }
+.about p { margin: 0; line-height: 1.5; }

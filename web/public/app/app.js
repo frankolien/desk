@@ -497,6 +497,7 @@ const ROUTES = [
   { pattern: /^\/app\/predict\/?$/, view: "predict", section: "trade", asset: true, params: () => ({}) },
   { pattern: /^\/app\/perps\/?$/, view: "perps", section: "trade", params: () => ({}) },
   { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/phoenix\/([A-Za-z0-9]{1,12})\/?$/, view: "phoenix", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
   { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
@@ -506,7 +507,7 @@ const ROUTES = [
 
 const LAST_KEY = "desk.web.last";
 /// The pages built as a trading page (chart, table, ticket), which fill the window.
-const TERMINALS = new Set(["perps", "token", "predict", "trade"]);
+const TERMINALS = new Set(["perps", "phoenix", "token", "predict", "trade"]);
 let unmount = null;
 let mountToken = 0;
 
@@ -707,14 +708,18 @@ function startSearch() {
     const mine = ++seq;
     const wantsPerson = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|@[\w.-]+|[\w-]+\.(nad|eth))$/i.test(q);
     body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
-    const [tokens, people] = await Promise.all([
+    const [tokens, people, all] = await Promise.all([
       api(`/api/token-discovery?q=${encodeURIComponent(q)}`, { ttl: 30_000 }).then((out) => out.tokens ?? []).catch(() => []),
       wantsPerson ? api(`/api/traders?view=lookup&q=${encodeURIComponent(q)}`, { ttl: 60_000 }).catch(() => null) : Promise.resolve(null),
+      api("/api/market-snapshot?view=perps-all", { ttl: 30_000 }).then((out) => out.markets ?? []).catch(() => []),
     ]);
     if (mine !== seq) return;
     const starts = (name) => name.toLowerCase().startsWith(q.toLowerCase());
     const majors = perpMarkets().filter((m) => starts(m.symbol) || starts(m.name ?? "")).map((m) => ({ name: m.symbol, href: `/app/perps/${m.symbol}`, leverage: 50, price: `$${fmtPrice(perpPrice(m.symbol) ?? m.price, 2)}`, change: m.change / 100 }));
-    const perps = [...majors, ...marketsNow.filter((m) => starts(m.name) && !majors.some((x) => x.name === m.name)).map((m) => ({ name: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, price: `$${fmtPrice(m.mark, m.priceDecimals)}`, change: m.change }))];
+    const venueHref = (m) => { const v = m.venueSymbol ?? m.symbol; return m.venue === "jupiter" ? `/app/perps/${v}` : m.venue === "phoenix" ? `/app/phoenix/${v}` : `/app/trade/${v}`; };
+    const perps = all.length
+      ? all.filter((m) => starts(m.symbol) || starts(m.name ?? "")).slice(0, 8).map((m) => ({ name: m.symbol, logo: m.logo, href: venueHref(m), leverage: m.maxLeverage, price: `$${fmtPrice(m.venue === "jupiter" ? perpPrice(m.symbol) ?? m.price : m.price, m.price >= 100 ? 2 : 4)}`, change: (m.change ?? 0) / 100 }))
+      : [...majors, ...marketsNow.filter((m) => starts(m.name) && !majors.some((x) => x.name === m.name)).map((m) => ({ name: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, price: `$${fmtPrice(m.mark, m.priceDecimals)}`, change: m.change }))];
     let html = "";
     rows = [];
     if (people?.address) {
@@ -727,7 +732,7 @@ function startSearch() {
     }
     if (perps.length) {
       html += `<div class="search-section">Perps</div>` + perps.map((m) => { rows.push(1); return `<div class="search-row" data-href="${esc(m.href)}">
-        ${logo(MARKET_LOGOS[m.name], m.name, 28)}<div class="name"><b>${esc(m.name)}</b><span>Long or short, up to ${Math.round(m.leverage)}×</span></div>
+        ${logo(MARKET_LOGOS[m.name] ?? m.logo, m.name, 28)}<div class="name"><b>${esc(m.name)}</b><span>Long or short, up to ${Math.round(m.leverage)}×</span></div>
         <div class="right"><b class="num">${m.price}</b><small class="num ${dirClass(m.change)}">${fmtPct(m.change)}</small></div></div>`; }).join("");
     }
     if (tokens.length) {
