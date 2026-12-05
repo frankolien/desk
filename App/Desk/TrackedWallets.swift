@@ -74,6 +74,17 @@ final class TrackedWallets {
         (32...44).contains(address.count) && address.allSatisfy { Self.base58.contains($0) }
     }
 
+    /// The saved list brought back on a new install: this phone's rows first, then the saved ones.
+    func adopt(_ saved: [TrackedWallet]) {
+        var merged = list
+        for wallet in saved where Self.isValid(wallet.address) && !merged.contains(where: { $0.id == wallet.id }) {
+            merged.append(wallet)
+        }
+        guard merged != list else { return }
+        list = Array(merged.prefix(Self.limit))
+        persist()
+    }
+
     /// On sign-out, after the alert subscription is gone, so nothing syncs.
     func forgetAll() {
         list = []
@@ -83,6 +94,53 @@ final class TrackedWallets {
     private func persist() {
         if let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: Self.key) }
         TradeAlerts.shared.trackingChanged()
+        TrackedSync.changed()
+    }
+}
+
+/// The Following list kept on Desk's server under the account (web/api/_follows.mjs, view
+/// social-tracked), so deleting the app doesn't lose it. A new install brings it back once, then
+/// every change is saved. Nothing is saved before that restore, so an empty new install can't
+/// wipe the saved list.
+@MainActor
+enum TrackedSync {
+    private struct Saved: Decodable { let list: [TrackedWallet] }
+    private static weak var model: AppModel?
+    private static var pending: Task<Void, Never>?
+    private static func restoredKey(_ address: String) -> String { "desk.tracked.restored.\(address.lowercased())" }
+
+    static func restore(model: AppModel) async {
+        self.model = model
+        guard let address = model.address?.checksummed,
+              !UserDefaults.standard.bool(forKey: restoredKey(address)) else { return }
+        // A phone with its list and no sign-in yet doesn't ask for Face ID at launch; it saves on the next change.
+        if SocialSession.stored(for: address) == nil, !TrackedWallets.shared.list.isEmpty {
+            UserDefaults.standard.set(true, forKey: restoredKey(address))
+            return
+        }
+        do {
+            let saved: Saved = try await SocialSession.with(model: model) { token in
+                try await SocialAPI.post("social-tracked", ["token": token])
+            }
+            UserDefaults.standard.set(true, forKey: restoredKey(address))
+            TrackedWallets.shared.adopt(saved.list)
+            if saved.list.count != TrackedWallets.shared.list.count { changed() }
+        } catch {}
+    }
+
+    static func changed() {
+        guard let model, let address = model.address?.checksummed,
+              UserDefaults.standard.bool(forKey: restoredKey(address)) else { return }
+        pending?.cancel()
+        pending = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            struct Saved: Decodable { let at: Double? }
+            let rows = TrackedWallets.shared.payload
+            _ = try? await SocialSession.with(model: model) { token in
+                try await SocialAPI.post("social-tracked", ["token": token, "list": rows]) as Saved
+            }
+        }
     }
 }
 

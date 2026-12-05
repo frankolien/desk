@@ -161,6 +161,7 @@ struct TradingShell: View {
         }
         .sheet(isPresented: $showsSetup) { AddFundsSheet(model: model) }
         .task { market.start() }
+        .task(id: model.address) { await TrackedSync.restore(model: model) }
         .modifier(SocialShellLinks(model: model) { closeSheets() })
         .task {
             // A bank transfer lands on its own time: followed here so it shows up with Add funds closed.
