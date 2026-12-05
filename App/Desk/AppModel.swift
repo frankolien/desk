@@ -297,6 +297,7 @@ final class AppModel {
 
     private func keep(_ wallet: WalletKey, _ solana: SolanaKey) {
         moneyKeys = (wallet, solana, ContinuousClock.now + Self.tradingSessionLength)
+        SolanaLink.sendOnce(wallet: wallet, solana: solana)
     }
 
     func saveProfile(name: String, image: Data?, tag: String? = nil, bio: String? = nil) async throws -> String? {
