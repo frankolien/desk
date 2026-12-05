@@ -5,6 +5,7 @@ import { deriveSolanaKey } from "./keys.js";
 import { startDiscover, showTab } from "./discover.js";
 import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
 import { startBalances } from "./balance.js";
+import { followDeskUser, isMe, list as socialList, socialBar } from "./social.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -777,19 +778,25 @@ startSearch();
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let personAddress = null;
 let personTab = "positions";
-let personData = { positions: null, history: null, token: 0 };
+let personData = { positions: null, history: null, list: null, token: 0 };
+let personBar = null;
 
-export function openPerson(address) {
+/// `tab` "followers" or "following" opens on that list of a Desk user.
+export function openPerson(address, { tab = "positions" } = {}) {
   const evm = /^0x[0-9a-fA-F]{40}$/.test(address ?? "");
   if (!evm && !SOLANA_ADDRESS.test(address ?? "")) return;
   personAddress = address;
   personTab = "positions";
-  personData = { positions: null, history: null, token: personData.token + 1 };
+  personData = { positions: null, history: null, list: null, token: personData.token + 1 };
   const token = personData.token;
   const mine = () => personData.token === token;
   $("#person").hidden = false;
   $("#person-full").setAttribute("href", `/app/wallet/${address}`);
   $$("#person-tabs [data-ptab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.ptab === personTab)));
+  personBar?.destroy();
+  personBar = null;
+  personBar = socialBar($("#person-social"), address, { onList: showPersonList, onChange: paintPersonFollow });
+  if (evm && (tab === "followers" || tab === "following")) showPersonList(tab);
   paintPersonHead();
   paintPersonBody();
   const id = knownIdentity(address);
@@ -827,6 +834,22 @@ export function openPerson(address) {
 export function closePerson() {
   $("#person").hidden = true;
   personAddress = null;
+  personBar?.destroy();
+  personBar = null;
+}
+
+function showPersonList(which) {
+  if (!personAddress) return;
+  const address = personAddress;
+  const token = personData.token;
+  personTab = which;
+  personData.list = null;
+  $$("#person-tabs [data-ptab]").forEach((b) => b.setAttribute("aria-selected", "false"));
+  paintPersonBody();
+  socialList(address, which)
+    .then((rows) => { personData.list = { rows }; })
+    .catch(() => { personData.list = { failed: true }; })
+    .finally(() => { if (personData.token === token && personTab === which) paintPersonBody(); });
 }
 
 function paintPersonHead() {
@@ -847,7 +870,9 @@ function paintPersonHead() {
 function paintPersonFollow() {
   const button = $("#person-follow");
   if (!button || !personAddress) return;
-  const on = isFollowing(personAddress);
+  button.hidden = isMe(personAddress);
+  // A Desk user is followed on Desk itself; any other wallet is followed for alerts here.
+  const on = personBar?.desk() ? personBar.following() : isFollowing(personAddress);
   button.textContent = on ? "Following" : "Follow";
   button.classList.toggle("btn-primary", !on);
   button.classList.toggle("btn-line", on);
@@ -858,6 +883,21 @@ function paintPersonBody() {
   const body = $("#person-body");
   if (!personAddress) return;
   const price = (n) => (n == null ? "—" : `$${fmtPrice(Number(n), Number(n) >= 1 ? 2 : 4)}`);
+  if (personTab === "followers" || personTab === "following") {
+    const list = personData.list;
+    const head = `<div class="al-h" style="padding-top:6px">${personTab === "followers" ? "Followers" : "Following"}</div>`;
+    if (!list) { body.innerHTML = head + `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`.repeat(3); return; }
+    if (list.failed) { body.innerHTML = head + `<div class="empty">This list could not be read right now.</div>`; return; }
+    if (!list.rows.length) { body.innerHTML = head + `<div class="empty">${personTab === "followers" ? "No followers yet." : "Not following anyone on Desk yet."}</div>`; return; }
+    body.innerHTML = head + list.rows.map((row) => {
+      const id = row.name || row.tag ? { name: row.name ?? `@${row.tag}`, avatar: row.avatar } : knownIdentity(row.address);
+      const button = isMe(row.address) ? "" : `<button class="btn btn-xs ${row.viewerFollows ? "btn-line" : "btn-primary"}" type="button" data-soc-follow="${esc(row.address)}">${row.viewerFollows ? "Following" : "Follow"}</button>`;
+      return `<div class="al-row">${person(row.address, id ?? undefined, { size: 28, via: false })}${button}</div>`;
+    }).join("");
+    $$("[data-person]", body).forEach((el) => { el.dataset.via = "off"; });
+    hydratePeople(body);
+    return;
+  }
   if (personTab === "positions") {
     const open = personData.positions;
     if (!open) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
@@ -902,8 +942,21 @@ function startPerson() {
       return;
     }
     if (event.target.closest("#person-follow")) {
-      toggleFollow(personAddress, knownIdentity(personAddress)?.name ?? null);
+      if (personBar?.desk()) personBar.follow(knownIdentity(personAddress)?.name ?? null).then(paintPersonFollow);
+      else toggleFollow(personAddress, knownIdentity(personAddress)?.name ?? null);
       paintPersonFollow();
+      return;
+    }
+    const follow = event.target.closest("[data-soc-follow]");
+    if (follow) {
+      const row = personData.list?.rows?.find((r) => r.address === follow.dataset.socFollow);
+      if (!row) return;
+      follow.disabled = true;
+      followDeskUser(row.address, !row.viewerFollows, row.name ?? null).then((problem) => {
+        if (problem) toast({ title: "That didn't go through", sub: problem });
+        else row.viewerFollows = !row.viewerFollows;
+        paintPersonBody();
+      });
       return;
     }
     // A link inside the drawer (a market, the full page) navigates; the drawer leaves first.

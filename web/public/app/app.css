@@ -655,6 +655,20 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .person-row .meta { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
 .person-foot { display: flex; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--line); }
 .person-foot .btn { flex: 1; }
+.person-foot .btn[hidden] { display: none; }
+
+/* Under a Desk user's name: bio, follower counts, Message. */
+.person-social { display: grid; gap: 8px; padding: 12px 18px 0; }
+.person-social[hidden], .wl-social[hidden] { display: none; }
+.soc-bio { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.soc-counts { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
+.soc-counts > button:not(.btn) { color: inherit; }
+.soc-counts > button:not(.btn):hover { color: var(--text); }
+.soc-counts b { color: var(--text); font-weight: 700; }
+.soc-counts .btn { margin-left: auto; }
+.soc-counts .soc-off { opacity: .55; }
+.soc-note { font-size: 12px; font-weight: 600; color: var(--muted); }
+.soc-problem { color: var(--fall); }
 
 /* Sign-in rows carry one line of explanation; the pill shows whether the keys are in memory. */
 .connect-row .name span { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-top: 2px; }

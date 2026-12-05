@@ -1,4 +1,4 @@
-import { connectedWallet } from "./app.js";
+import { connectedWallet, esc, identity, knownIdentity, navigate, toast } from "./app.js";
 import { session } from "./session.js";
 
 // Desk users following and messaging each other (web/api/_follows.mjs, _dm.mjs). The server
@@ -121,3 +121,73 @@ document.addEventListener("wallet", () => {
   if (lastMe && !connectedWallet()) forget(lastMe);
   lastMe = now;
 });
+
+const quiet = (error) => error?.reason === "signin" || error?.reason === "locked";
+
+/// Follows or unfollows a Desk user on Desk's graph; following also turns their trade alerts
+/// on, as on the phone. Returns the server's sentence when it refuses, or null.
+export async function followDeskUser(address, on, name = null) {
+  try {
+    await setFollowing(address, on);
+  } catch (error) {
+    // Signed out or locked: the passkey sheet is already up.
+    return quiet(error) ? null : error.message;
+  }
+  const { setTracked } = await import("./follows.js");
+  setTracked(address, on, name);
+  if (on) toast({ title: "Following", sub: "You'll get their top moves." });
+  return null;
+}
+
+/// Under a Desk user's name: their bio, follower counts, "Follows you", and Message. `onChange`
+/// runs after every paint, so the caller can keep its Follow button in step.
+export function socialBar(host, address, { onList, onChange } = {}) {
+  const key = String(address ?? "").toLowerCase();
+  if (!EVM.test(key)) { host.innerHTML = ""; host.hidden = true; return { desk: () => false, following: () => false, follow: async () => null, destroy() {} }; }
+  let note = "";
+  let noteTimer = null;
+  const paint = () => {
+    if (!host.isConnected) return;
+    const g = cachedGraph(key);
+    const bio = knownIdentity(key)?.bio;
+    const mine = isMe(key);
+    const counts = g && (g.onDesk || mine) ? `<div class="soc-counts">
+        <button type="button" data-soc-list="followers"><b class="num">${g.followers.toLocaleString("en-US")}</b> ${g.followers === 1 ? "Follower" : "Followers"}</button>
+        <button type="button" data-soc-list="following"><b class="num">${g.following.toLocaleString("en-US")}</b> Following</button>
+        ${mine ? "" : `<button class="btn btn-ghost btn-xs${g.mutual ? "" : " soc-off"}" type="button" data-soc-message>Message</button>`}
+      </div>${g.followsViewer && !mine ? `<div class="soc-note">${g.mutual ? "You follow each other" : "Follows you"}</div>` : ""}` : "";
+    host.innerHTML = `${bio ? `<p class="soc-bio">${esc(bio)}</p>` : ""}${counts}${note ? `<div class="soc-note soc-problem">${esc(note)}</div>` : ""}`;
+    host.hidden = !host.innerHTML;
+    onChange?.();
+  };
+  const show = (text) => {
+    note = text;
+    paint();
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { note = ""; paint(); }, 3500);
+  };
+  const onClick = (event) => {
+    const which = event.target.closest("[data-soc-list]");
+    if (which) { onList?.(which.dataset.socList); return; }
+    if (event.target.closest("[data-soc-message]")) {
+      if (cachedGraph(key)?.mutual) navigate(`/app/messages/${key}`);
+      else show("You can only message people who follow you back.");
+    }
+  };
+  const onSocial = () => paint();
+  host.addEventListener("click", onClick);
+  document.addEventListener("social", onSocial);
+  paint();
+  graph(key).then(paint).catch(() => {});
+  if (!knownIdentity(key)) identity(key).then(paint).catch(() => {});
+  return {
+    desk: () => Boolean(cachedGraph(key)?.onDesk) && !isMe(key),
+    following: () => Boolean(cachedGraph(key)?.viewerFollows),
+    async follow(name) {
+      const problem = await followDeskUser(key, !cachedGraph(key)?.viewerFollows, name);
+      if (problem) show(problem); else paint();
+      return problem;
+    },
+    destroy() { clearTimeout(noteTimer); host.removeEventListener("click", onClick); document.removeEventListener("social", onSocial); },
+  };
+}

@@ -1,12 +1,15 @@
-import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, identity as nameOf, navigate } from "../app.js";
+import { $, $$, esc, api, connectedWallet, fmtUsd, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, identity as nameOf, navigate, openPerson } from "../app.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isFollowing, toggleFollow } from "../follows.js";
+import { me, socialBar } from "../social.js";
 
 const CSS = `<style>
 .wl { max-width: 760px; margin: 0 auto; display: grid; gap: 26px; }
 .wl-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .wl-head .logo-68 { font-size: 24px; }
 .wl-who { flex: 1; min-width: 240px; display: grid; gap: 7px; }
+.wl-social { display: grid; gap: 6px; max-width: 460px; }
+.wl-social .soc-counts .btn { margin-left: 0; }
 .wl-name { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
 .wl-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .wl-status .via { font-size: 10px; font-weight: 600; color: var(--muted); padding: 2px 5px; border-radius: 4px; background: var(--chip); }
@@ -138,7 +141,7 @@ export default async function mount(el, params) {
   el.innerHTML = `${CSS}<div class="wl enter">
     <div class="wl-head">
       ${face}
-      <div class="wl-who"><div class="wl-name">${esc(name)}</div><div class="wl-status">${status}</div></div>
+      <div class="wl-who"><div class="wl-name">${esc(name)}</div><div class="wl-status">${status}</div><div class="wl-social" data-social hidden></div></div>
       ${isEvm && !own ? `<button class="btn btn-line" type="button" data-follow aria-pressed="${isFollowing(address)}">${isFollowing(address) ? "Following" : "Follow"}</button>` : own ? `<span class="chip chip-brand" style="align-self:center">Your portfolio</span>` : ""}
     </div>
     <div class="wl-pnl">
@@ -165,10 +168,21 @@ export default async function mount(el, params) {
     button.innerHTML = `<svg><use href="#i-check"/></svg>`;
     setTimeout(() => { button.innerHTML = `<svg><use href="#i-copy"/></svg>`; }, 1200);
   });
-  $("[data-follow]", el)?.addEventListener("click", (event) => {
-    toggleFollow(address, id?.name ?? null);
-    event.currentTarget.textContent = isFollowing(address) ? "Following" : "Follow";
-    event.currentTarget.setAttribute("aria-pressed", String(isFollowing(address)));
+  // Your own page is your Solana address; your Desk profile is the account's EVM one.
+  const socialAddress = own ? me() : isEvm ? address : null;
+  const followButton = $("[data-follow]", el);
+  let bar = null;
+  const paintFollow = () => {
+    if (!followButton) return;
+    const on = bar?.desk() ? bar.following() : isFollowing(address);
+    followButton.textContent = on ? "Following" : "Follow";
+    followButton.setAttribute("aria-pressed", String(on));
+  };
+  bar = socialBar($("[data-social]", el), socialAddress, { onList: (tab) => openPerson(socialAddress, { tab }), onChange: paintFollow });
+  followButton?.addEventListener("click", async () => {
+    if (bar.desk()) { followButton.disabled = true; await bar.follow(id?.name ?? null); followButton.disabled = false; }
+    else toggleFollow(address, id?.name ?? null);
+    paintFollow();
   });
 
   const reading = `<div class="wl-reading pulse">Reading this wallet's history…</div>`;
@@ -297,7 +311,7 @@ export default async function mount(el, params) {
   });
   paintTab(tab0);
 
-  return () => { if (chart) chart.remove(); document.removeEventListener("wallet", onWallet); };
+  return () => { if (chart) chart.remove(); bar.destroy(); document.removeEventListener("wallet", onWallet); };
 }
 
 function mountConnect(el) {
