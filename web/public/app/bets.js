@@ -215,6 +215,24 @@ export const PERPS = {
     return false;
   },
 };
+const PHOENIX_PROGRAM = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
+const PHOENIX_EMBER = "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy";
+const PHOENIX_EMBER_AUTHORITY = "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz";
+const PHOENIX_FLIGHT = "F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W";
+
+/// Every Phoenix step, as the server holds one (api/_phoenix.mjs, phoenixRefusal) and the phone's
+/// SolanaPrograms.phoenixStep: opening the account, moving USDC in or out, an isolated order.
+/// The token programs may only make an account the owner pays for and owns, and let Ember's
+/// authority spend the owner's Phoenix dollars when they're withdrawn.
+export const PHOENIX = {
+  needs: PHOENIX_PROGRAM,
+  allows({ program, accounts, data }, owner) {
+    if ([SOLANA_PROGRAMS.computeBudget, PHOENIX_PROGRAM, PHOENIX_EMBER, PHOENIX_FLIGHT].includes(program)) return true;
+    if (program === SOLANA_PROGRAMS.associatedToken) return data.length <= 1 && (data[0] ?? 0) <= 1 && accounts[0] === owner && accounts[2] === owner;
+    if (program === TOKEN) return data.length === 9 && data[0] === 4 && accounts[1] === PHOENIX_EMBER_AUTHORITY && accounts[2] === owner;
+    return false;
+  },
+};
 /// A swap filled by a market maker who also pays the network fee, which is how dollars become
 /// the SOL that pays later fees: the phone's SolanaPrograms.quotedSwap.
 export const QUOTED = new Set([SOLANA_PROGRAMS.computeBudget, "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH"]);
