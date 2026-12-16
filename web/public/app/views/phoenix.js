@@ -5,6 +5,7 @@ import { isWatching, toggleWatching } from "../discover.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, closePhoenix, openPhoenix } from "../trading.js";
+import { togglePicker } from "../picker.js";
 import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 // A Phoenix perps market: the phone's PerpMarketHost for venue .phoenix. Every trade is an
@@ -14,11 +15,15 @@ const BARS = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400]
 const QUICK = [10, 25, 50, 100];
 const BAR_KEY = "desk.web.perpbar";
 const SPANS = { day: "Today", week: "This week", month: "This month" };
-const KINDS = { crypto: "Perpetual", stock: "Stock perpetual", commodity: "Commodity perpetual", fx: "Currency perpetual" };
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
 const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 const digits = (n) => (n >= 1000 ? 2 : n >= 1 ? 3 : n >= 0.01 ? 5 : 7);
 const price = (n) => (n == null || !Number.isFinite(Number(n)) ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits(Math.abs(Number(n))) }));
+const levTicks = (min, max) => {
+  const marks = [min];
+  for (const t of [2, 3, 5, 10, 20, 50, 100]) if (t < max && (t - marks.at(-1)) / Math.max(1, max - min) >= 0.15 && (max - t) / Math.max(1, max - min) >= 0.15) marks.push(t);
+  return max > min ? [...marks, max] : marks;
+};
 const levText = (x) => `${Number(x) >= 10 ? Math.round(Number(x)) : Number(Number(x).toFixed(1))}×`;
 
 /// What a trade buys and where Phoenix would liquidate it, as the phone's PhoenixMarket.quote
@@ -42,7 +47,7 @@ export default async function mount(el, params) {
   const state = {
     mode: chartMode(),
     market: null, detail: null, missing: false, side: query.side === "short" ? "short" : "long", leverage: Number(query.leverage) || 5,
-    bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m", account: null, traders: null, tab: "position",
+    bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m", account: null, traders: null, tab: "position", stab: "book", book: null, fills: null,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], loads: 0,
     working: false, closing: false, problem: "", progress: "",
     covers: query.cover != null, offer: null, coverProblem: "", span: null, offerFor: "",
@@ -50,26 +55,26 @@ export default async function mount(el, params) {
   const owner = () => connectedWallet()?.solana ?? null;
   const mine = () => (state.account?.positions ?? []).filter((p) => p.symbol === symbol && p.isolated);
   const maxLev = () => state.market?.maxLeverage ?? 10;
-  const leverages = () => [...new Set([2, 3, 5, 10, 20, maxLev()].filter((l) => l <= maxLev()))];
-  const minimum = () => state.detail?.minimum ?? 5;
+    const minimum = () => state.detail?.minimum ?? 5;
 
-  el.innerHTML = `<div class="term">
+  el.innerHTML = `<div class="term pro">
     <div class="term-main">
       <header class="ahead">
-        <div class="ahead-id"><span data-logo></span>
-          <div class="ahead-name">
-            <b><span>${esc(symbol)}</span><i class="lev" data-max></i>
-              <button class="ahead-act" type="button" data-star aria-label="Add to your watchlist" aria-pressed="${isWatching(`perp:${symbol}`)}">${icon("i-star")}</button>
-              <button class="ahead-act" type="button" data-copy aria-label="Copy a link to this page">${icon("i-link")}</button></b>
-            <small data-name>Perpetual · Phoenix</small>
-          </div>
+        <div class="ahead-id">
+          <button class="pick" type="button" data-pick aria-haspopup="dialog" aria-expanded="false" title="All markets"><span data-logo>${logo(null, symbol, 36)}</span>
+            <span class="ahead-name"><b><span>${esc(symbol)}-PERP</span><svg class="pick-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></b>
+            <small data-name>Perpetual · Phoenix</small></span>
+          </button>
+          <button class="ahead-act" type="button" data-star aria-label="Add to your watchlist" aria-pressed="${isWatching(`perp:${symbol}`)}">${icon("i-star")}</button>
+          <button class="ahead-act" type="button" data-copy aria-label="Copy a link to this page">${icon("i-link")}</button>
         </div>
         <div class="ahead-stats">
-          <div class="astat lead"><span>Price</span><b data-price>—</b></div>
+          <div class="astat lead"><span>Mark</span><b data-price>—</b></div>
           <div class="astat"><span>24H change</span><b data-change>—</b></div>
-          <div class="astat"><span>24H Vol.</span><b data-volume>—</b></div>
+          <div class="astat"><span>24H volume</span><b data-volume>—</b></div>
           <div class="astat"><span>Open interest</span><b data-oi>—</b></div>
           <div class="astat"><span>Funding / 8h</span><b data-funding>—</b></div>
+          <div class="astat"><span>Max leverage</span><b data-max>—</b></div>
         </div>
       </header>
       <section class="pane cpane" data-pane>
@@ -81,30 +86,35 @@ export default async function mount(el, params) {
         </div>
         <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
       </section>
+      <section class="pane spane">
+        <div class="bhead" role="tablist">
+          <button type="button" data-stab="book" aria-selected="true">Order book</button>
+          <button type="button" data-stab="trades" aria-selected="false">Trades</button>
+        </div>
+        <div class="sbody" data-sbody></div>
+      </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="position" aria-selected="true">Your position</button>
+          <button type="button" data-tab="position" aria-selected="true">Position</button>
+          <button type="button" data-tab="positions" aria-selected="false">All positions</button>
           <button type="button" data-tab="leaders" aria-selected="false">Top traders</button>
           <button type="button" data-tab="about" aria-selected="false">About</button>
           <span class="gap"></span><span class="hint" data-hint></span>
         </div>
+        <div class="bbody" data-mine hidden></div>
         <div class="bbody" data-table></div>
       </section>
     </div>
     <aside class="term-side">
-      <section class="pane tix">
-        <div class="tix-sides"><button class="rise" type="button" data-side="long">Long</button><button class="fall" type="button" data-side="short">Short</button></div>
-        <label class="tix-amount"><span>$</span><input data-usd inputmode="decimal" autocomplete="off" value="10" aria-label="How much you put in, in dollars"><span class="side"><b data-size>—</b><small data-units>Position size</small></span></label>
+      <section class="pane tix pro">
+        <div class="tix-types"><button type="button" aria-selected="true">Market</button><span class="gap"></span><span class="tix-mode" title="Each position carries its own margin">Isolated</span></div>
+        <div class="tix-sides big"><button class="rise" type="button" data-side="long"><b>Long</b><small>Buy ${esc(symbol)}</small></button><button class="fall" type="button" data-side="short"><b>Short</b><small>Sell ${esc(symbol)}</small></button></div>
+        <div class="tix-mark"><div><span>Mark price</span><b data-mark>—</b></div><div><span>Current position</span><b data-current>—</b></div></div>
+        <label class="tix-field"><span>Margin</span><input data-usd inputmode="decimal" autocomplete="off" value="10" aria-label="How much you put in, in dollars"><em>USD</em></label>
         <div class="tix-quick" data-quick>${QUICK.map((v) => `<button type="button" data-amount="${v}">$${v}</button>`).join("")}</div>
-        <div class="tix-line"><span>Leverage</span><span data-balance></span></div>
-        <div class="tix-quick" data-levs></div>
-        <div class="tix-rule"></div>
-        <div class="tix-rows">
-          <div><span>Entry price</span><b data-entry>—</b></div>
-          <div><span>Liquidation price</span><b data-liq>—</b></div>
-          <div><span>Fee</span><b data-fee>—</b></div>
-        </div>
-        <div class="tix-say" data-say></div>
+        <div class="tix-line"><span>Leverage</span><b data-levv>—</b></div>
+        <input class="tix-range" type="range" data-levr min="1" max="10" step="1" value="${state.leverage}" aria-label="Leverage">
+        <div class="tix-ticks" data-ticks></div>
         <div class="tix-cover">
           <span>Cover</span>
           <select data-span aria-label="How long the cover lasts" hidden></select>
@@ -115,8 +125,32 @@ export default async function mount(el, params) {
         <button class="tix-go" type="button" data-open></button>
         <div class="tix-progress" data-progress></div>
         <div class="tix-problem" data-problem></div>
+        <div class="tix-rows">
+          <div><span>Est. liquidation</span><b data-liq>—</b></div>
+          <div><span>Order value</span><b data-size>—</b></div>
+          <div><span>Entry price</span><b data-entry>—</b></div>
+          <div><span>Margin required</span><b data-margin>—</b></div>
+          <div><span>Fees</span><b data-fee>—</b></div>
+          <div><span>Available</span><b data-balance>—</b></div>
+        </div>
+        <div class="tix-say" data-say></div>
       </section>
-      <section data-mine></section>
+      <section class="pane mfacts">
+        <div class="mfacts-grid">
+          <div><b data-f-mark>—</b><span>Mark</span></div>
+          <div><b data-f-change>—</b><span>24H change</span></div>
+          <div><b data-f-volume>—</b><span>24H volume</span></div>
+          <div><b data-f-oi>—</b><span>Open interest</span></div>
+          <div><b data-f-funding>—</b><span>Funding / 8h</span></div>
+          <div><b data-f-max>—</b><span>Max leverage</span></div>
+        </div>
+        <div class="mfacts-list">
+          <div><span>Venue</span><b>Phoenix</b></div>
+          <div><span>Pricing</span><b>Order book</b></div>
+          <div><span>Settlement</span><b>USDC</b></div>
+          <div><span>Fees</span><b data-f-fees>—</b></div>
+        </div>
+      </section>
     </aside>
   </div>`;
 
@@ -128,27 +162,35 @@ export default async function mount(el, params) {
     if (state.missing) { q("[data-name]").textContent = "Not listed on Phoenix"; return; }
     if (!m) return;
     if (!q("[data-logo]").dataset.done) { q("[data-logo]").innerHTML = logo(m.logo, symbol, 36); q("[data-logo]").dataset.done = "1"; }
-    q("[data-max]").textContent = levText(m.maxLeverage);
-    q("[data-name]").textContent = `${m.name} · ${KINDS[m.kind] ?? "Perpetual"}${m.afterHours ? " · after hours" : ""}`;
-    q("[data-price]").textContent = price(m.price);
-    const change = q("[data-change]");
-    change.textContent = m.change == null ? "—" : `${m.change >= 0 ? "▲" : "▼"} ${Math.abs(m.change).toFixed(2)}%`;
-    change.className = m.change > 0 ? "up" : m.change < 0 ? "down" : "";
-    q("[data-volume]").textContent = m.volume ? fmtUsd(m.volume, { compact: true }) : "—";
-    q("[data-oi]").textContent = m.openInterest ? fmtUsd(m.openInterest, { compact: true }) : "—";
-    q("[data-funding]").textContent = m.funding == null ? "—" : `${m.funding >= 0 ? "" : "−"}${Math.abs(m.funding).toFixed(4)}%`;
+    q("[data-max]").textContent = q("[data-f-max]").textContent = levText(m.maxLeverage);
+    q("[data-name]").textContent = `${m.name} · Phoenix${m.afterHours ? " · after hours" : ""}`;
+    q("[data-price]").textContent = q("[data-mark]").textContent = q("[data-f-mark]").textContent = price(m.price);
+    const text = m.change == null ? "—" : `${m.change >= 0 ? "+" : "−"}${Math.abs(m.change).toFixed(2)}%`;
+    for (const change of [q("[data-change]"), q("[data-f-change]")]) { change.textContent = text; change.className = m.change > 0 ? "up" : m.change < 0 ? "down" : ""; }
+    q("[data-volume]").textContent = q("[data-f-volume]").textContent = m.volume ? fmtUsd(m.volume, { compact: true }) : "—";
+    q("[data-oi]").textContent = q("[data-f-oi]").textContent = m.openInterest ? fmtUsd(m.openInterest, { compact: true }) : "—";
+    q("[data-funding]").textContent = q("[data-f-funding]").textContent = m.funding == null ? "—" : `${m.funding >= 0 ? "" : "−"}${Math.abs(m.funding).toFixed(4)}%`;
+    const d = state.detail;
+    if (d) q("[data-f-fees]").textContent = `${((d.takerFee ?? 0) * 100).toFixed(3)}% + ${((d.deskFee ?? 0) * 100).toFixed(2)}% Desk`;
   }
 
   function paintTicket() {
-    if (!leverages().includes(state.leverage)) state.leverage = leverages().reduce((best, l) => (Math.abs(l - state.leverage) < Math.abs(best - state.leverage) ? l : best), leverages()[0]);
-    const levs = leverages().map((l) => `<button type="button" data-lev="${l}" aria-pressed="${l === state.leverage}">${levText(l)}</button>`).join("");
-    if (q("[data-levs]").dataset.for !== levs) { q("[data-levs]").innerHTML = levs; q("[data-levs]").dataset.for = levs; }
+    const max = Math.max(1, Math.floor(maxLev()));
+    state.leverage = Math.min(max, Math.max(1, Math.round(state.leverage)));
+    const range = q("[data-levr]");
+    if (Number(range.max) !== max) range.max = String(max);
+    if (Number(range.value) !== state.leverage) range.value = String(state.leverage);
+    range.style.setProperty("--fill", `${((state.leverage - 1) / Math.max(1, max - 1)) * 100}%`);
+    q("[data-levv]").textContent = levText(state.leverage);
+    const tickHTML = levTicks(1, max).map((t) => `<button type="button" data-lev="${t}" style="left:${((t - 1) / Math.max(1, max - 1)) * 100}%">${t}×</button>`).join("");
+    if (q("[data-ticks]").innerHTML !== tickHTML) q("[data-ticks]").innerHTML = tickHTML;
+    q("[data-current]").innerHTML = mine().length ? mine().map((p) => `<span class="${p.side === "long" ? "up" : "down"}">${p.side === "long" ? "Long" : "Short"} ${p.value == null ? "" : fmtUsd(p.value, { compact: true })}</span>`).join(" · ") : "—";
     $$("[data-side]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.side === state.side)));
     const usd = stake(), long = state.side === "long", m = state.market;
     $$("[data-amount]", el).forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.amount) === usd)));
     const qt = quote(m, long, usd, state.leverage);
-    q("[data-size]").textContent = qt ? fmtUsd(qt.size) : "—";
-    q("[data-units]").textContent = qt ? `≈ ${qt.quantity.toLocaleString("en-US", { maximumFractionDigits: m.baseDecimals ?? 4 })} ${symbol}` : "Position size";
+    q("[data-size]").textContent = qt ? `${fmtUsd(qt.size)} · ${qt.quantity.toLocaleString("en-US", { maximumFractionDigits: m.baseDecimals ?? 4 })} ${symbol}` : "—";
+    q("[data-margin]").textContent = usd > 0 ? fmtUsd(usd) : "—";
     q("[data-entry]").textContent = m?.price ? `≈ ${price(m.price)}` : "—";
     q("[data-liq]").textContent = qt?.liquidation ? `≈ ${price(qt.liquidation)}` : "—";
     q("[data-fee]").textContent = qt ? fmtUsd(qt.fee) : "—";
@@ -177,8 +219,8 @@ export default async function mount(el, params) {
 
     const wallet = connectedWallet();
     const have = balances().spendable;
-    const balance = wallet && have != null ? `Balance <b>${fmtUsd(have)}</b>` : "";
-    if (q("[data-balance]").innerHTML !== balance) q("[data-balance]").innerHTML = balance;
+    const balance = wallet && have != null ? fmtUsd(have) : "—";
+    if (q("[data-balance]").textContent !== balance) q("[data-balance]").textContent = balance;
     const total = usd + (covering ? cost : 0);
     const short = wallet?.via === "passkey" && have != null && total > have + 0.005;
     const button = q("[data-open]");
@@ -269,6 +311,9 @@ export default async function mount(el, params) {
     $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === state.tab)));
     const host = q("[data-table]"), hint = q("[data-hint]");
     hint.textContent = "";
+    q("[data-mine]").hidden = state.tab !== "positions";
+    host.hidden = state.tab === "positions";
+    if (state.tab === "positions") return;
     if (state.tab === "position") {
       if (!owner()) { host.innerHTML = `<div class="bnote">Sign in to see your ${esc(symbol)} position.</div>`; return; }
       if (!state.account) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
@@ -311,6 +356,66 @@ export default async function mount(el, params) {
       </div></div>`;
   }
 
+  // ---------- the order book and trades beside the chart ----------
+
+  /// Phoenix's book and fills, read straight from Phoenix (it answers browsers): ten levels a
+  /// side with their running totals, and the latest fills.
+  const ROWS = 11;
+  const amount = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: n >= 100 ? 0 : n >= 1 ? 2 : 4 });
+
+  function paintSide() {
+    $$("[data-stab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.stab === state.stab)));
+    const host = q("[data-sbody]");
+    if (state.stab === "book") {
+      const book = state.book;
+      if (!book) { host.innerHTML = `<div class="bnote pulse">Reading the book…</div>`; return; }
+      const asks = (book.asks ?? []).slice(0, ROWS), bids = (book.bids ?? []).slice(0, ROWS);
+      if (!asks.length && !bids.length) { host.innerHTML = `<div class="bnote">The book is empty right now.</div>`; return; }
+      let run = 0;
+      const askRows = asks.map(([p, sz]) => ({ p, sz, total: (run += sz) }));
+      run = 0;
+      const bidRows = bids.map(([p, sz]) => ({ p, sz, total: (run += sz) }));
+      const most = Math.max(askRows.at(-1)?.total ?? 0, bidRows.at(-1)?.total ?? 0) || 1;
+      const line = (r, kind) => `<div class="book2-row ${kind}"><i style="width:${((r.total / most) * 100).toFixed(1)}%"></i><span>${price(r.p).slice(1)}</span><span>${amount(r.sz)}</span><span>${amount(r.total)}</span></div>`;
+      const best = asks[0]?.[0], bid = bids[0]?.[0];
+      const spread = best != null && bid != null ? best - bid : null;
+      host.innerHTML = `<div class="book2">
+        <div class="book2-head"><span>Price</span><span>Size (${esc(symbol)})</span><span>Total</span></div>
+        <div class="book2-side asks">${askRows.reverse().map((r) => line(r, "ask")).join("")}</div>
+        <div class="book2-mid"><b>${price(state.market?.price ?? (best + bid) / 2)}</b><span>${spread == null ? "" : `Spread ${price(spread).slice(1)} (${((spread / ((best + bid) / 2)) * 100).toFixed(3)}%)`}</span></div>
+        <div class="book2-side bids">${bidRows.map((r) => line(r, "bid")).join("")}</div>
+      </div>`;
+      return;
+    }
+    const fills = state.fills;
+    if (!fills) { host.innerHTML = `<div class="bnote pulse">Reading trades…</div>`; return; }
+    if (!fills.length) { host.innerHTML = `<div class="bnote">No trades yet today.</div>`; return; }
+    host.innerHTML = `<div class="tape"><div class="tape-head"><span>Price</span><span>Size (${esc(symbol)})</span><span>Time</span></div>${fills.map((f) => `<div class="tape-row">
+      <span class="${f.buy ? "up" : "down"}">${price(f.price).slice(1)}</span><span>${amount(f.size)}</span><span class="muted">${new Date(f.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}</span></div>`).join("")}</div>`;
+  }
+
+  async function loadBook() {
+    if (state.stab !== "book" || document.hidden) return;
+    try {
+      const response = await fetch(`https://perp-api.phoenix.trade/v1/view/orderbook/${encodeURIComponent(symbol)}`, { cache: "no-store" });
+      if (response.ok) state.book = await response.json();
+    } catch {}
+    if (state.stab === "book") paintSide();
+  }
+
+  async function loadFills() {
+    if (state.stab !== "trades" || document.hidden) return;
+    try {
+      const response = await fetch(`https://perp-api.phoenix.trade/v1/trades/${encodeURIComponent(symbol)}/fills?limit=60`, { cache: "no-store" });
+      if (response.ok) {
+        const body = await response.json();
+        // A taker's fill against several makers arrives as one row each; one trade is one line.
+        state.fills = (body.data ?? []).map((f) => ({ price: Number(f.price), size: Math.abs(Number(f.baseQty)), buy: Number(f.baseQty) > 0, at: Date.parse(f.timestamp) })).filter((f) => f.price > 0 && f.size > 0);
+      }
+    } catch {}
+    if (state.stab === "trades") paintSide();
+  }
+
   // ---------- reads ----------
 
   async function loadMarkets() {
@@ -331,6 +436,7 @@ export default async function mount(el, params) {
   async function loadDetail() {
     try { state.detail = await api(`/api/market-snapshot?view=phx-market&symbol=${encodeURIComponent(symbol)}`, { ttl: 60_000 }); } catch {}
     if (state.tab === "about") paintTable();
+    paintHeader();
     if (!state.working) paintTicket();
   }
   async function loadTraders() {
@@ -420,6 +526,10 @@ export default async function mount(el, params) {
     if (side) { state.side = side.dataset.side; paintTicket(); loadCover(); return; }
     const lev = event.target.closest("[data-lev]");
     if (lev) { state.leverage = Number(lev.dataset.lev); paintTicket(); loadCover(); return; }
+    const pick = event.target.closest("[data-pick]");
+    if (pick) { togglePicker(pick, { current: symbol }); return; }
+    const stab = event.target.closest("[data-stab]");
+    if (stab) { state.stab = stab.dataset.stab; paintSide(); if (state.stab === "book") loadBook(); else loadFills(); return; }
     if (event.target.closest("[data-cover]")) { state.covers = !state.covers; paintTicket(); loadCover(); return; }
     const amount = event.target.closest("[data-amount]");
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
@@ -462,11 +572,15 @@ export default async function mount(el, params) {
   });
   let coverTimer = null;
   el.addEventListener("input", (event) => {
+    if (event.target.closest("[data-levr]")) { state.leverage = Number(event.target.value); paintTicket(); return; }
     if (!event.target.closest("[data-usd]")) return;
     paintTicket();
     clearTimeout(coverTimer); coverTimer = setTimeout(loadCover, 500);
   });
-  el.addEventListener("change", (event) => { if (event.target.closest("[data-span]")) { state.span = event.target.value; paintTicket(); } });
+  el.addEventListener("change", (event) => {
+    if (event.target.closest("[data-span]")) { state.span = event.target.value; paintTicket(); }
+    if (event.target.closest("[data-levr]")) loadCover();
+  });
 
   const onKey = (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -476,9 +590,9 @@ export default async function mount(el, params) {
   };
   document.addEventListener("keydown", onKey);
 
-  paintHeader(); paintTicket(); paintTable();
+  paintHeader(); paintTicket(); paintTable(); paintSide();
   const stopPositions = mountPositions(q("[data-mine]"));
-  const stops = [poll(loadMarkets, 5_000), poll(loadDetail, 60_000), poll(loadTraders, 60_000), poll(loadAccount, 10_000), poll(loadCandles, 60_000), poll(loadCover, 15_000)];
+  const stops = [poll(loadMarkets, 5_000), poll(loadDetail, 60_000), poll(loadTraders, 60_000), poll(loadAccount, 10_000), poll(loadCandles, 60_000), poll(loadCover, 15_000), poll(loadBook, 2_000), poll(loadFills, 4_000)];
   const onWallet = () => { loadAccount(); paintTicket(); };
   const onBalances = () => paintTicket();
   document.addEventListener("wallet", onWallet);

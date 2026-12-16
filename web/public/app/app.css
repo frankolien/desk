@@ -787,14 +787,14 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .book2 { display: flex; flex-direction: column; height: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .book2-head, .book2-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; align-items: center; padding: 0 14px; }
 .book2-head { flex: none; height: 30px; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--faint); }
-.book2-head span:not(:first-child), .book2-row span:not(:first-child) { text-align: right; }
+.book2-head span:not(:first-child), .book2-row span:not(:first-of-type) { text-align: right; }
 .book2-side { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .book2-side.asks { justify-content: flex-end; }
 .book2-row { position: relative; height: 24px; flex: none; font-weight: 600; }
 .book2-row i { position: absolute; top: 1px; bottom: 1px; right: 0; opacity: 0.16; pointer-events: none; }
-.book2-row.ask span:first-child { color: var(--fall); }
+.book2-row.ask span:first-of-type { color: var(--fall); }
 .book2-row.ask i { background: var(--fall); }
-.book2-row.bid span:first-child { color: var(--rise); }
+.book2-row.bid span:first-of-type { color: var(--rise); }
 .book2-row.bid i { background: var(--rise); }
 .book2-row span { position: relative; }
 .book2-mid { flex: none; display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
