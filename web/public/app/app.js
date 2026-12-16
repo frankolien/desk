@@ -264,8 +264,38 @@ export function sparkline(values, { width = 96, height = 28, up = null } = {}) {
   </svg>`;
 }
 
-export const CANDLE_UP = "#ececee";
-export const CANDLE_DOWN = "#55555c";
+/// Candle colours: a preset or the person's own pair, remembered in this browser. CANDLE_UP and
+/// CANDLE_DOWN are live bindings, so every importer reads the current pair.
+export const CANDLE_PRESETS = [
+  ["classic", "Classic", "#26a69a", "#ef5350"],
+  ["vivid", "Vivid", "#22c55e", "#ef4444"],
+  ["mono", "Black & white", "#ececee", "#55555c"],
+  ["muted", "Muted", "#8fcfb0", "#d8919a"],
+  ["contrast", "Blue & orange", "#3b82f6", "#f59e0b"],
+];
+const CANDLE_KEY = "desk.web.candles";
+const isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c ?? ""));
+function savedCandles() {
+  try { const c = JSON.parse(localStorage.getItem(CANDLE_KEY) ?? "null"); if (isHex(c?.up) && isHex(c?.down)) return c; } catch {}
+  return { up: CANDLE_PRESETS[0][2], down: CANDLE_PRESETS[0][3] };
+}
+export let CANDLE_UP = savedCandles().up;
+export let CANDLE_DOWN = savedCandles().down;
+const liveCandles = new Set();
+/// Keeps a candlestick series in step with the colours as they change.
+export function trackCandles(series) { if (series) liveCandles.add(new WeakRef(series)); return series; }
+export function setCandleColors(up, down) {
+  if (!isHex(up) || !isHex(down)) return;
+  CANDLE_UP = up; CANDLE_DOWN = down;
+  try { localStorage.setItem(CANDLE_KEY, JSON.stringify({ up, down })); } catch {}
+  for (const ref of liveCandles) {
+    const series = ref.deref();
+    if (!series) { liveCandles.delete(ref); continue; }
+    try { series.applyOptions(candleOptions()); } catch { liveCandles.delete(ref); }
+  }
+  document.dispatchEvent(new CustomEvent("candlecolors", { detail: { up, down } }));
+}
+export const tint = (hex, alpha) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${alpha})`;
 
 export function chartOptions(LW, extra = {}) {
   return {
@@ -280,7 +310,7 @@ export function chartOptions(LW, extra = {}) {
 }
 
 export const candleOptions = (extra = {}) => ({ upColor: CANDLE_UP, downColor: CANDLE_DOWN, borderUpColor: CANDLE_UP, borderDownColor: CANDLE_DOWN, wickUpColor: CANDLE_UP, wickDownColor: CANDLE_DOWN, ...extra });
-export const volumeColor = (up) => (up ? "rgba(236,236,238,0.16)" : "rgba(120,120,128,0.2)");
+export const volumeColor = (up) => tint(up ? CANDLE_UP : CANDLE_DOWN, 0.32);
 
 export function chartLegend(host, { title, bar, format }) {
   const el = document.createElement("div");
@@ -609,6 +639,55 @@ async function render() {
     view.innerHTML = `<div class="empty">This page could not load.<br><span class="faint">${esc(error.message)}</span></div>`;
   }
 }
+
+// The candle colours: a small panel under the chart's colour button, with the presets and a
+// pair of pickers for any other colours.
+function openCandleColors(button) {
+  const open = $("#cpop");
+  const wasOpen = Boolean(open) && button.getAttribute("aria-expanded") === "true";
+  if (open) open.remove();
+  $$("[data-candle-colors]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  if (wasOpen) return;
+  const box = button.getBoundingClientRect();
+  const pop = document.createElement("div");
+  pop.id = "cpop"; pop.className = "cpop";
+  pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Candle colours");
+  const paint = () => {
+    const custom = !CANDLE_PRESETS.some(([, , up, down]) => up === CANDLE_UP && down === CANDLE_DOWN);
+    pop.innerHTML = `<div class="cpop-title">Candle colours</div>
+      ${CANDLE_PRESETS.map(([id, name, up, down]) => `<button type="button" class="cpop-row" data-preset="${id}" aria-pressed="${up === CANDLE_UP && down === CANDLE_DOWN}">
+        <span class="cpop-sw"><i style="background:${up}"></i><i style="background:${down}"></i></span>${esc(name)}<svg class="cpop-on"><use href="#i-check"/></svg></button>`).join("")}
+      <div class="cpop-custom${custom ? " on" : ""}"><span>Your own</span>
+        <label>Up <input type="color" data-pick-up value="${CANDLE_UP}"></label>
+        <label>Down <input type="color" data-pick-down value="${CANDLE_DOWN}"></label></div>`;
+  };
+  paint();
+  document.body.append(pop);
+  const width = 240;
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, box.right - width))}px`;
+  pop.style.top = `${box.bottom + 6}px`;
+  button.setAttribute("aria-expanded", "true");
+  const apply = (up, down) => {
+    setCandleColors(up, down);
+    for (const b of $$("[data-candle-colors]")) b.innerHTML = `<i style="background:${up}"></i><i style="background:${down}"></i>`;
+  };
+  pop.addEventListener("click", (event) => {
+    const preset = event.target.closest("[data-preset]");
+    if (!preset) return;
+    const [, , up, down] = CANDLE_PRESETS.find(([id]) => id === preset.dataset.preset);
+    apply(up, down); paint();
+  });
+  pop.addEventListener("input", () => apply($("[data-pick-up]", pop).value, $("[data-pick-down]", pop).value));
+  pop.addEventListener("change", paint);
+  const close = () => { pop.remove(); button.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", away); };
+  const away = (event) => { if (!pop.contains(event.target) && !event.target.closest("[data-candle-colors]")) close(); };
+  setTimeout(() => document.addEventListener("pointerdown", away), 0);
+  document.addEventListener("route", close, { once: true });
+}
+document.addEventListener("click", (event) => {
+  const colors = event.target.closest("[data-candle-colors]");
+  if (colors) { event.preventDefault(); openCandleColors(colors); }
+});
 
 document.addEventListener("click", (event) => {
   const who = event.target.closest("a.person[data-person]");

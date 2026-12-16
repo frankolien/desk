@@ -6,7 +6,7 @@ import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, closePhoenix, openPhoenix } from "../trading.js";
 import { togglePicker } from "../picker.js";
-import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
+import { chartMode, lineColors, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 // A Phoenix perps market: the phone's PerpMarketHost for venue .phoenix. Every trade is an
 // isolated position, its steps signed in the browser with the passkey (trading.js).
@@ -600,7 +600,15 @@ export default async function mount(el, params) {
   document.addEventListener("wallet", onWallet);
   document.addEventListener("session", onWallet);
   document.addEventListener("balances", onBalances);
+  // New candle colours: the volume bars and the line follow; candles recolour themselves.
+  const onColors = () => {
+    if (!state.series || !state.volume) return;
+    if (state.mode === "line") state.series.applyOptions(lineColors(state.bars));
+    state.volume.setData(state.bars.map((b) => ({ time: b.time, value: b.volume, color: volumeColor(b.close >= b.open) })));
+  };
+  document.addEventListener("candlecolors", onColors);
   return () => {
+    document.removeEventListener("candlecolors", onColors);
     stops.forEach((stop) => stop()); stopPositions(); clearTimeout(coverTimer);
     document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet);
     document.removeEventListener("balances", onBalances); document.removeEventListener("keydown", onKey);

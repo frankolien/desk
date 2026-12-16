@@ -7,7 +7,7 @@ import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpP
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, openPerp } from "../trading.js";
-import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
+import { chartMode, lineColors, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
 const SPANS = { day: "Today", week: "This week", month: "This month" };
@@ -651,7 +651,15 @@ export default async function mount(el, params) {
   document.addEventListener("wallet", onWallet);
   document.addEventListener("session", onWallet);
   document.addEventListener("balances", onBalances);
+  // New candle colours: the volume bars and the line follow; candles recolour themselves.
+  const onColors = () => {
+    if (!state.series || !state.volume) return;
+    if (state.mode === "line") state.series.applyOptions(lineColors(state.bars));
+    state.volume.setData(state.bars.map((b) => ({ time: b.time, value: b.volume, color: volumeColor(b.close >= b.open) })));
+  };
+  document.addEventListener("candlecolors", onColors);
   return () => {
+    document.removeEventListener("candlecolors", onColors);
     stops.forEach((stop) => stop()); stopPositions();
     document.removeEventListener("wallet", onWallet); document.removeEventListener("session", onWallet);
     document.removeEventListener("balances", onBalances); document.removeEventListener("keydown", onKey);

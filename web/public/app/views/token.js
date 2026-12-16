@@ -1,8 +1,9 @@
-import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown } from "../app.js";
+import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown, trackCandles } from "../app.js";
 import { isUnlocked, onSession, session } from "../session.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, knownToken, toggleWatching } from "../discover.js";
 import { togglePicker } from "../picker.js";
+import { colorButton } from "../chartmode.js";
 import { mountPositions } from "../positions.js";
 import { Refused, buyToken, sellToken } from "../trading.js";
 import { allowance, call as chainCall, explorerTx, monBalance, sendCall, tokenBalance, tokenDecimals, waitForReceipt } from "../chain.js";
@@ -198,6 +199,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
           <span class="rule"></span>
           <span id="tk-scale" style="display:contents"><button type="button" data-scale="price" aria-selected="true">Price</button><button type="button" data-scale="mc" aria-selected="false">MCap</button></span>
           <span class="gap"></span>
+          ${colorButton()}
           <button type="button" id="tk-faces-toggle" aria-pressed="${facesOn}" title="Show who traded, on the candles">Traders</button>
           <button type="button" id="tk-focus" aria-pressed="false" title="Full screen · F">Full screen</button>
         </div>
@@ -754,7 +756,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (chart || !window.LightweightCharts) return;
     const LW = window.LightweightCharts;
     chart = LW.createChart(chartEl, chartOptions(LW, { width: chartEl.clientWidth, height: chartEl.clientHeight, localization: { priceFormatter } }));
-    candleSeries = chart.addCandlestickSeries(candleOptions({ priceFormat: { type: "custom", minMove: 10 ** -precisionFor(price), formatter: priceFormatter } }));
+    candleSeries = trackCandles(chart.addCandlestickSeries(candleOptions({ priceFormat: { type: "custom", minMove: 10 ** -precisionFor(price), formatter: priceFormatter } })));
     volumeSeries = chart.addHistogramSeries({ priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
     legend = chartLegend(chartEl, { title: `${symbol} / USD`, bar, format: (v) => priceFormatter(v).replace(/^\$/, "") });
@@ -795,6 +797,9 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     volumeSeries.setData(candles.map(toVolume));
     schedulePlace();
   };
+
+  const onColors = () => { if (volumeSeries) volumeSeries.setData(candles.map(toVolume)); };
+  document.addEventListener("candlecolors", onColors);
 
   const liveCandle = (p, at) => {
     if (!chart || !candles.length) return;
@@ -1255,6 +1260,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     try { stopPositions?.(); document.removeEventListener("balances", onBalances); } catch {}
     countdown?.remove();
     document.removeEventListener("wallet", onWallet);
+    document.removeEventListener("candlecolors", onColors);
     if (stopSession) stopSession();
     clearTimeout(quoteTimer);
     if (onKey) document.removeEventListener("keydown", onKey);

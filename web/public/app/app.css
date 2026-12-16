@@ -1034,3 +1034,23 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .picker-modes { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 12px 0; padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); }
 .picker-modes button { height: 32px; border-radius: 999px; font-size: 13.5px; font-weight: 750; color: var(--muted); }
 .picker-modes button[aria-selected="true"] { color: var(--text); background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+
+/* Candle colours: the button on a chart's toolbar shows the pair in use. */
+.ccolors { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px; border-radius: 8px; }
+.ccolors i { width: 7px; height: 14px; border-radius: 2px; }
+.ccolors:hover, .ccolors[aria-expanded="true"] { background: var(--chip); }
+.cpop { position: fixed; z-index: 70; width: 240px; padding: 8px; border-radius: 16px; background: rgba(18, 18, 22, 0.95); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 24px 70px rgba(0, 0, 0, 0.7); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
+.cpop-title { padding: 6px 8px 8px; font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+.cpop-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 8px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text-2); text-align: left; }
+.cpop-row:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.cpop-row[aria-pressed="true"] { color: var(--text); }
+.cpop-sw { display: inline-flex; gap: 3px; }
+.cpop-sw i { width: 10px; height: 18px; border-radius: 3px; }
+.cpop-on { width: 14px; height: 14px; margin-left: auto; opacity: 0; }
+.cpop-row[aria-pressed="true"] .cpop-on { opacity: 1; }
+.cpop-custom { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; margin-top: 6px; padding: 10px 8px 4px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--text-2); }
+.cpop-custom.on > span { color: var(--text); }
+.cpop-custom label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.cpop-custom input[type="color"] { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.cpop-custom input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.cpop-custom input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; }
