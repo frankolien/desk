@@ -6,6 +6,9 @@ import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from ".
 import { startBalances } from "./balance.js";
 import { followDeskUser, isMe, list as socialList, socialBar, startUnread } from "./social.js";
 
+// Glass bends light only where the browser runs SVG filters inside backdrop-filter: Chromium.
+if (navigator.userAgentData?.brands?.some((b) => /Chromium/.test(b.brand))) document.documentElement.classList.add("lg-refract");
+
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 export const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -261,23 +264,23 @@ export function sparkline(values, { width = 96, height = 28, up = null } = {}) {
   </svg>`;
 }
 
-export const CANDLE_UP = "#26a69a";
-export const CANDLE_DOWN = "#ef5350";
+export const CANDLE_UP = "#56e0b4";
+export const CANDLE_DOWN = "#ff7b93";
 
 export function chartOptions(LW, extra = {}) {
   return {
     layout: { background: { type: "solid", color: "transparent" }, textColor: "#b2b5be", fontFamily: getComputedStyle(document.body).fontFamily, fontSize: 12 },
-    grid: { vertLines: { color: "rgba(255,255,255,0.07)", style: LW.LineStyle.Dotted }, horzLines: { color: "rgba(255,255,255,0.07)", style: LW.LineStyle.Dotted } },
+    grid: { vertLines: { color: "rgba(255,255,255,0.05)", style: LW.LineStyle.Dotted }, horzLines: { color: "rgba(255,255,255,0.05)", style: LW.LineStyle.Dotted } },
     rightPriceScale: { borderColor: "rgba(255,255,255,0.12)", scaleMargins: { top: 0.1, bottom: 0.24 }, entireTextOnly: true },
     timeScale: { borderColor: "rgba(255,255,255,0.12)", timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8, minBarSpacing: 2 },
-    crosshair: { mode: LW.CrosshairMode.Normal, vertLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#363a45" }, horzLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#363a45" } },
+    crosshair: { mode: LW.CrosshairMode.Normal, vertLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#2b2d3a" }, horzLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#2b2d3a" } },
     handleScale: { axisPressedMouseMove: true },
     ...extra,
   };
 }
 
 export const candleOptions = (extra = {}) => ({ upColor: CANDLE_UP, downColor: CANDLE_DOWN, borderUpColor: CANDLE_UP, borderDownColor: CANDLE_DOWN, wickUpColor: CANDLE_UP, wickDownColor: CANDLE_DOWN, ...extra });
-export const volumeColor = (up) => (up ? "rgba(38,166,154,0.4)" : "rgba(239,83,80,0.4)");
+export const volumeColor = (up) => (up ? "rgba(86,224,180,0.32)" : "rgba(255,123,147,0.32)");
 
 export function chartLegend(host, { title, bar, format }) {
   const el = document.createElement("div");

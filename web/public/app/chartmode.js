@@ -4,7 +4,7 @@ import { candleOptions } from "./app.js";
 // so switching fetches nothing, and the choice is remembered across pages.
 
 const KEY = "desk.web.chartmode";
-const UP = "#26a69a", DOWN = "#ef5350";
+const UP = "#56e0b4", DOWN = "#ff7b93";
 
 export function chartMode() {
   try { return localStorage.getItem(KEY) === "line" ? "line" : "candles"; } catch { return "candles"; }
@@ -23,7 +23,7 @@ export function priceSeries(chart, LW, mode, priceFormat, bars = []) {
   const rising = (bars.at(-1)?.close ?? 0) >= (bars[0]?.open ?? 0);
   const color = rising ? UP : DOWN;
   return add("AreaSeries", "addAreaSeries", {
-    priceFormat, lineColor: color, lineWidth: 2, topColor: rising ? "rgba(38,166,154,0.28)" : "rgba(239,83,80,0.28)", bottomColor: "rgba(0,0,0,0)",
+    priceFormat, lineColor: color, lineWidth: 2, topColor: rising ? "rgba(86,224,180,0.24)" : "rgba(255,123,147,0.24)", bottomColor: "rgba(0,0,0,0)",
     crosshairMarkerRadius: 4, lastPriceAnimation: 1,
   });
 }
