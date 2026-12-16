@@ -15,16 +15,16 @@
   --line: rgba(255, 255, 255, 0.07);
   --line-strong: rgba(255, 255, 255, 0.13);
   --text: #f2f2f2;
-  --text-2: #b9b9bd;
-  --muted: #86868c;
-  --faint: #56565c;
+  --text-2: #d6d6db;
+  --muted: #a6a6ae;
+  --faint: #7c7c85;
   --brand: #f2f2f2;
   --brand-deep: #cfcfd4;
   --brand-soft: rgba(255, 255, 255, 0.09);
-  --rise: #8fcfb0;
-  --rise-soft: rgba(143, 207, 176, 0.09);
-  --fall: #d8919a;
-  --fall-soft: rgba(216, 145, 154, 0.09);
+  --rise: #2ebd85;
+  --rise-soft: rgba(46, 189, 133, 0.14);
+  --fall: #f6465d;
+  --fall-soft: rgba(246, 70, 93, 0.14);
   --amber: #c8b27c;
   --gap: 10px;
   --r-pane: 16px;
@@ -36,14 +36,10 @@
   --blur: blur(24px) saturate(100%);
 }
 
-/* The field the glass floats over: matte black, one cold light from above, and a web of
-   hairlines that fades out from the centre. No colour. */
+/* The field the glass floats over: matte black and one cold light from above. */
 :root[data-theme="glass"] body {
   background:
     radial-gradient(90vw 60vh at 50% -25%, rgba(255, 255, 255, 0.07), transparent 70%),
-    radial-gradient(120vw 90vh at 50% 40%, transparent 35%, rgba(0, 0, 0, 0.85) 100%),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 56px),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 56px),
     var(--bg);
   background-attachment: fixed;
 }
@@ -125,16 +121,16 @@
 [data-theme="glass"] .tix-mode { border-radius: 999px; padding: 0 11px; background: rgba(255, 255, 255, 0.07); }
 [data-theme="glass"] .tix-sides.big { padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 [data-theme="glass"] .tix-sides.big button { height: 50px; border-radius: 999px; }
-[data-theme="glass"] .tix-sides button[aria-pressed="true"].rise { background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.5); color: var(--text); }
-[data-theme="glass"] .tix-sides button[aria-pressed="true"].fall { background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.5); color: var(--text); }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].rise { background: rgba(46, 189, 133, 0.18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(46, 189, 133, 0.45); color: #4fd9a0; }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].fall { background: rgba(246, 70, 93, 0.18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(246, 70, 93, 0.45); color: #ff6b7e; }
 [data-theme="glass"] .tix-mark,
 [data-theme="glass"] .tix-field { border-radius: 16px; background: rgba(0, 0, 0, 0.22); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 [data-theme="glass"] .tix-field:focus-within { border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.35); }
 [data-theme="glass"] .tix-quick button { border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .tix-quick button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 [data-theme="glass"] .tix-go { height: 50px; border-radius: 999px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(0, 0, 0, 0.15); }
-[data-theme="glass"] .tix-go.rise { background: linear-gradient(180deg, #ffffff, #d9d9de); color: #000; box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(0, 0, 0, 0.12), 0 10px 30px rgba(0, 0, 0, 0.6); }
-[data-theme="glass"] .tix-go.fall { background: linear-gradient(180deg, #1c1c1f, #0d0d0f); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.6); }
+[data-theme="glass"] .tix-go.rise { background: #2ebd85; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 24px rgba(46, 189, 133, 0.22); }
+[data-theme="glass"] .tix-go.fall { background: #f6465d; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 24px rgba(246, 70, 93, 0.22); }
 [data-theme="glass"] .tix-go.plain { background: linear-gradient(180deg, #ffffff, #e2e2ec); }
 [data-theme="glass"] .tix-go:disabled { background: rgba(255, 255, 255, 0.06); color: var(--muted); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .tix.pro .tix-rows { border-top-color: rgba(255, 255, 255, 0.06); }
@@ -146,8 +142,8 @@
 /* Prediction answers and cards. */
 [data-theme="glass"] .pcard-buy, [data-theme="glass"] .ans-buy { border-radius: 999px; }
 [data-theme="glass"] .ans { border-bottom-color: rgba(255, 255, 255, 0.05); }
-[data-theme="glass"] .ans-buy[aria-pressed="true"].yes { background: #f2f2f2; color: #000; box-shadow: inset 0 1px 0 #fff; }
-[data-theme="glass"] .ans-buy[aria-pressed="true"].no { background: #0d0d0f; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4); }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].yes { background: #2ebd85; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].no { background: #f6465d; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
 [data-theme="glass"] .pcard-foot { border-top-color: rgba(255, 255, 255, 0.06); }
 [data-theme="glass"] .updown-coin { border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .updown-odds span { border-radius: 999px; }
@@ -199,8 +195,8 @@
 [data-theme="glass"] .nav-badge { background: #f2f2f2; color: #000; }
 [data-theme="glass"] .tix-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
 [data-theme="glass"] .tix-range::-moz-range-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
-[data-theme="glass"] .pcard-buy.yes, [data-theme="glass"] .ans-buy.yes { background: rgba(255, 255, 255, 0.07); color: var(--rise); }
-[data-theme="glass"] .pcard-buy.no, [data-theme="glass"] .ans-buy.no { background: rgba(255, 255, 255, 0.04); color: var(--fall); }
+[data-theme="glass"] .pcard-buy.yes, [data-theme="glass"] .ans-buy.yes { background: var(--rise-soft); color: var(--rise); }
+[data-theme="glass"] .pcard-buy.no, [data-theme="glass"] .ans-buy.no { background: var(--fall-soft); color: var(--fall); }
 [data-theme="glass"] .updown-odds .up, [data-theme="glass"] .updown-odds .down { background: rgba(255, 255, 255, 0.05); }
 [data-theme="glass"] .picker-modes button[aria-selected="true"], [data-theme="glass"] .top-nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.11); }
 [data-theme="glass"] .book2-row i { opacity: 0.1; }
@@ -236,3 +232,26 @@
 [data-theme="glass"] .dchip { border-color: rgba(255, 255, 255, 0.12); border-radius: 999px; }
 [data-theme="glass"] .dchip[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); }
 [data-theme="glass"] .mine-seg button[aria-selected="true"], [data-theme="glass"] .mine-seg button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+
+/* Reading: small labels and secondary text are a step brighter and a touch heavier, so nothing
+   needs squinting on the black. */
+[data-theme="glass"] body { -webkit-font-smoothing: auto; }
+[data-theme="glass"] .term.pro .astat span,
+[data-theme="glass"] .tix-mark span,
+[data-theme="glass"] .tix-field > span,
+[data-theme="glass"] .mfacts-grid span,
+[data-theme="glass"] .picker-head button,
+[data-theme="glass"] .book2-head,
+[data-theme="glass"] .tape-head,
+[data-theme="glass"] .news-label,
+[data-theme="glass"] .cpop-title { color: var(--muted); font-weight: 650; }
+[data-theme="glass"] .tix-rows div,
+[data-theme="glass"] .mfacts-list div,
+[data-theme="glass"] .srow,
+[data-theme="glass"] .bbody .table th { color: var(--muted); }
+[data-theme="glass"] .tix-say,
+[data-theme="glass"] .snote,
+[data-theme="glass"] .book2-note,
+[data-theme="glass"] .pcard-foot { color: var(--muted); }
+[data-theme="glass"] .tix-sides.big button { color: var(--muted); }
+[data-theme="glass"] .tix-sides.big button small { color: var(--faint); }
