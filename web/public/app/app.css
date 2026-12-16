@@ -1010,3 +1010,6 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 
 /* The trading pages not yet in the exchange layout keep their floating panels, inset from the edges. */
 .term:not(.pro) { padding: 8px 14px 6px; }
+.picker-modes { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 12px 0; padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); }
+.picker-modes button { height: 32px; border-radius: 999px; font-size: 13.5px; font-weight: 750; color: var(--muted); }
+.picker-modes button[aria-selected="true"] { color: var(--text); background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }

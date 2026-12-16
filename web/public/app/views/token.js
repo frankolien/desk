@@ -2,6 +2,7 @@ import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount,
 import { isUnlocked, onSession, session } from "../session.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, knownToken, toggleWatching } from "../discover.js";
+import { togglePicker } from "../picker.js";
 import { mountPositions } from "../positions.js";
 import { Refused, buyToken, sellToken } from "../trading.js";
 import { allowance, call as chainCall, explorerTx, monBalance, sendCall, tokenBalance, tokenDecimals, waitForReceipt } from "../chain.js";
@@ -268,7 +269,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   const stat = (label, id, value, lead = false) => `<div class="astat${lead ? " lead" : ""}"><span>${label}</span><b id="${id}">${value}</b></div>`;
   const watchKey = key;
   q("#tk-head").innerHTML = `
-    <div class="ahead-id">${logo(row?.logoURL, symbol, 36)}
+    <div class="ahead-id"><button class="pick" type="button" data-pick aria-haspopup="dialog" aria-expanded="false" title="All tokens">${logo(row?.logoURL, symbol, 36)}<svg class="pick-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="ahead-name">
         <b><span>${esc(name)}</span>
           <button class="ahead-act" type="button" id="tk-star" aria-label="Add to your watchlist" aria-pressed="${isWatching(watchKey)}">${icon("i-star")}</button>
@@ -305,6 +306,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   });
 
   el.addEventListener("click", async (event) => {
+    const pick = event.target.closest("[data-pick]");
+    if (pick) { togglePicker(pick, { current: address, mode: "tokens" }); return; }
     const button = event.target.closest("[data-copy]");
     if (!button) return;
     try { await navigator.clipboard.writeText(button.dataset.copy); } catch { return; }
