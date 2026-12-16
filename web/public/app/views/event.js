@@ -33,7 +33,7 @@ export default async function mount(el, params) {
   const state = {
     event: null, missing: false, range: "1W", series: [], chart: null, lines: [], loads: 0,
     pick: query.market ? { market: String(query.market), side: Number(query.side) === 1 ? 1 : 0 } : null,
-    tab: "bets", rules: null, account: null, bets: null, prepared: null, preparing: false, prepareAfter: 0,
+    tab: "news", rules: null, news: null, moves: [], newsFor: "", account: null, bets: null, prepared: null, preparing: false, prepareAfter: 0,
     working: false, problem: "", progress: "",
   };
   const owner = () => connectedWallet()?.solana ?? null;
@@ -57,6 +57,7 @@ export default async function mount(el, params) {
           <span class="ev-legend" data-legend></span>
           <span class="gap"></span>
           ${RANGES.map((r) => `<button type="button" data-range="${r}" aria-selected="${r === state.range}">${r}</button>`).join("")}
+          <button type="button" data-full aria-label="Full screen" title="Full screen"><svg aria-hidden="true"><use href="#i-expand"/></svg></button>
         </div>
         <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
       </section>
@@ -66,7 +67,8 @@ export default async function mount(el, params) {
       </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="bets" aria-selected="true">Your bets</button>
+          <button type="button" data-tab="news" aria-selected="true">News</button>
+          <button type="button" data-tab="bets" aria-selected="false">Your bets</button>
           <button type="button" data-tab="positions" aria-selected="false">All positions</button>
           <button type="button" data-tab="rules" aria-selected="false">Rules</button>
         </div>
@@ -172,12 +174,18 @@ export default async function mount(el, params) {
         const data = points.map(([t, p]) => ({ time: local(t), value: p })).filter((d) => !seen.has(d.time) && seen.add(d.time)).sort((a, b) => a.time - b.time);
         if (!data.length) return;
         any = true;
-        const options = { color: COLORS[i], lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "custom", formatter: (p) => `${Math.round(p * 100)}%` } };
+        const options = { color: COLORS[i], lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "custom", formatter: (p) => `${Math.round(p * 100)}%` },
+          autoscaleInfoProvider: (base) => { const r = base()?.priceRange; return r ? { priceRange: { minValue: Math.max(0, r.minValue), maxValue: Math.min(1, r.maxValue) } } : null; } };
         const line = state.chart.addSeries ? state.chart.addSeries(LW.LineSeries, options) : state.chart.addLineSeries(options);
         line.setData(data);
         state.lines.push(line);
       });
       state.chart.timeScale().fitContent();
+      state.moves = top.map((o) => {
+        const points = (out.series ?? []).find((x) => x.token === o.token)?.points ?? [];
+        return points.length > 1 ? { option: o, from: points[0][1], to: o.price ?? points.at(-1)[1] } : null;
+      }).filter(Boolean);
+      if (state.tab === "news") paintTable();
       q("[data-legend]").innerHTML = top.map((o, i) => `<span><i style="background:${COLORS[i]}"></i>${esc(o.team?.short ?? o.name ?? o.label)} ${chance(o.price)}</span>`).join("");
       note.hidden = any;
       if (!any) note.textContent = "No price history for this range yet.";
@@ -194,6 +202,7 @@ export default async function mount(el, params) {
     q("[data-mine]").hidden = state.tab !== "positions";
     host.hidden = state.tab === "positions";
     if (state.tab === "positions") return;
+    if (state.tab === "news") { host.innerHTML = newsHTML(); return; }
     if (state.tab === "rules") {
       if (state.rules == null) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; loadRules(); return; }
       host.innerHTML = state.rules ? `<div class="about"><p class="rules">${esc(state.rules)}</p></div>` : `<div class="bnote">The rules for this market couldn't be read. They are on Polymarket, which lists it.</div>`;
@@ -209,6 +218,62 @@ export default async function mount(el, params) {
       <td>${fmtUsd(b.cost)}</td><td>${fmtUsd(b.value)}</td>
       <td class="${b.pnl > 0 ? "up" : b.pnl < 0 ? "down" : "muted"}">${fmtUsd(b.pnl, { sign: true })}</td>
       <td>${fmtUsd(b.shares)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  // ---------- the news ----------
+
+  const SPAN = { "4H": "in the last four hours", "1D": "today", "1W": "this week", ALL: "since it opened" };
+  const name = (o) => esc(o.team?.name ?? o.name ?? o.label);
+  const points = (n) => `${Math.abs(Math.round(n * 100))} point${Math.abs(Math.round(n * 100)) === 1 ? "" : "s"}`;
+  const when = (ms) => { const m = Math.round((Date.now() - ms) / 60_000); return m < 60 ? `${Math.max(1, m)}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+
+  /// What the market itself says: who leads, what moved, how much money is in it, when it ends.
+  function stories() {
+    const e = state.event;
+    if (!e) return [];
+    const open = (e.options ?? []).filter((o) => o.open !== false && o.price != null);
+    const out = [];
+    const lead = [...open].sort((a, b) => b.price - a.price)[0];
+    if (e.live && e.score) out.push({ tag: "Live", text: `The game is on: <b>${esc(e.score)}</b>.` });
+    if (lead && e.kind !== "game") {
+      const move = state.moves.find((m) => m.option === lead);
+      const delta = move ? move.to - move.from : 0;
+      out.push({ tag: "Leader", text: `<b>${name(lead)}</b> leads at <b>${chance(lead.price)}</b>${move && Math.abs(delta) >= 0.01 ? `, ${delta > 0 ? "up" : "down"} ${points(delta)} ${SPAN[state.range]}` : ""}.` });
+    }
+    const mover = [...state.moves].filter((m) => m.option !== lead || e.kind === "game").sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from))[0];
+    if (mover && Math.abs(mover.to - mover.from) >= 0.02) {
+      const delta = mover.to - mover.from;
+      out.push({ tag: delta > 0 ? "Rising" : "Falling", tone: delta > 0 ? "up" : "down", text: `<b>${name(mover.option)}</b> went from ${chance(mover.from)} to <b>${chance(mover.to)}</b> ${SPAN[state.range]}.` });
+    }
+    if (e.volume24h > 0) out.push({ tag: "Money", text: `<b>${fmtUsd(e.volume24h, { compact: true })}</b> traded in the last day${e.volume > 0 ? `, of ${fmtUsd(e.volume, { compact: true })} since it opened` : ""}.` });
+    if (e.endsAt) {
+      const days = Math.round((e.endsAt - Date.now()) / 86_400_000);
+      out.push({ tag: "Clock", text: days > 1 ? `It settles in about <b>${days} days</b>, on ${new Date(e.endsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" })}.` : days >= 0 ? "It settles <b>within a day</b>." : "Its end date has passed; it settles once the result is confirmed." });
+    }
+    return out;
+  }
+
+  function newsHTML() {
+    const cards = stories().map((s) => `<div class="story"><span class="story-tag ${s.tone ?? ""}">${s.tag}</span><p>${s.text}</p></div>`).join("");
+    const items = state.news;
+    const list = items == null ? `<div class="bnote pulse">Finding the news…</div>`
+      : !items.length ? `<div class="bnote">No headlines this week mention this market. The notes beside this come from its own prices.</div>`
+      : items.map((n) => `<a class="headline" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">
+          ${n.image ? `<img src="${esc(n.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <span><b>${esc(n.title)}</b>${n.summary ? `<small>${esc(n.summary)}</small>` : ""}<em>${esc(n.source)} · ${when(n.publishedAt)}</em></span></a>`).join("");
+    return `<div class="news"><div class="stories">${cards}</div><div class="headlines"><div class="news-label">In the news</div>${list}</div></div>`;
+  }
+
+  async function loadNews() {
+    const e = state.event;
+    if (!e || state.newsFor === e.id) return;
+    state.newsFor = e.id;
+    const answers = (e.options ?? []).map((o) => o.team?.name ?? o.name ?? o.label).filter(Boolean).slice(0, 12);
+    try {
+      const out = await api(`/api/market-snapshot?view=event-news&category=${encodeURIComponent(e.category ?? "world")}&q=${encodeURIComponent(e.title)}&terms=${encodeURIComponent(answers.join("|"))}`, { ttl: 600_000 });
+      state.news = out.items ?? [];
+    } catch { state.news = []; }
+    if (state.tab === "news") paintTable();
   }
 
   async function loadRules() {
@@ -325,7 +390,7 @@ export default async function mount(el, params) {
         const c = allChoices().filter((x) => x.price > DECIDED && x.price < 1 - DECIDED).sort((a, b) => (b.option.price ?? 0) - (a.option.price ?? 0))[0] ?? allChoices()[0];
         state.pick = c ? { market: c.market, side: c.side } : null;
       }
-      if (first && state.event) loadChart();
+      if (first && state.event) { loadChart(); loadNews(); }
     } catch (error) {
       if (error.status === 404) state.missing = true;
     }
@@ -358,6 +423,7 @@ export default async function mount(el, params) {
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); keepBetBuilt(); return; }
     if (event.target.closest("[data-place]")) { event.stopPropagation(); place(); return; }
     const range = event.target.closest("[data-range]");
+    if (event.target.closest("[data-full]")) { if (document.fullscreenElement) document.exitFullscreen?.(); else q("[data-pane]").requestFullscreen?.().catch(() => {}); return; }
     if (range) { state.range = range.dataset.range; $$("[data-range]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.range === state.range))); loadChart(); return; }
     const tab = event.target.closest("[data-tab]");
     if (tab) { state.tab = tab.dataset.tab; paintTable(); }
