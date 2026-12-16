@@ -52,7 +52,7 @@ export function parseFeed(xml, source) {
     const image = attribute("media:content", item) ?? attribute("enclosure", item);
     const summary = decodeEntities(tag("description", item)).slice(0, 280);
     items.push({
-      title, url, source, publishedAt,
+      title, url, source, publishedAt, summary,
       image: image ? decodeEntities(image) : null,
       symbols: mentions(`${title} ${summary}`),
     });
@@ -96,4 +96,92 @@ export function filter(items, symbols) {
   const wanted = String(symbols ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
   if (!wanted.length) return items;
   return items.filter((item) => item.symbols.some((symbol) => wanted.includes(symbol)));
+}
+
+// ---------- headlines behind a prediction market ----------
+
+const BBC = (path) => `https://feeds.bbci.co.uk/${path}/rss.xml`;
+const WORLD = { source: "BBC News", url: BBC("news/world") };
+const BUSINESS = { source: "BBC News", url: BBC("news/business") };
+/// Public feeds by the board's categories; anything else reads world and business news.
+export const TOPIC_FEEDS = {
+  politics: [{ source: "BBC News", url: BBC("news/politics") }, WORLD, { source: "NPR", url: "https://feeds.npr.org/1014/rss.xml" }],
+  sports: [{ source: "BBC Sport", url: BBC("sport") }, { source: "ESPN", url: "https://www.espn.com/espn/rss/news" }],
+  crypto: FEEDS,
+  economics: [BUSINESS, WORLD],
+  finance: [BUSINESS, ...FEEDS.slice(0, 2)],
+  tech: [{ source: "BBC News", url: BBC("news/technology") }, BUSINESS],
+  culture: [{ source: "BBC News", url: BBC("news/entertainment_and_arts") }, WORLD],
+  world: [WORLD, BUSINESS],
+};
+
+const STOP = new Set(("the a an and or of in on at to for by with from will would be is are was were what which who whom whose when where how "
+  + "than then this that these those it its as into over under after before above below up down out more most less least "
+  + "next new end ends ending yes no not any all each per vs versus win wins winner winners price prices hit reach above below "
+  + "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec "
+  + "2025 2026 2027 2028 day days week weeks month months year years today tomorrow first second third league phase season game match").split(" "));
+
+/// Names that headlines spell out differently from markets.
+const ALSO = {
+  fed: ["federal reserve", "interest rate", "interest rates", "fomc", "rate cut", "rate hike", "powell"],
+  ai: ["artificial intelligence"],
+  btc: ["bitcoin"], eth: ["ethereum"], sol: ["solana"],
+  us: ["united states", "america"], uk: ["britain", "united kingdom"],
+  french: ["france", "macron"],
+};
+
+/// What a headline must share with the market. An answer named in full counts most (a team, a
+/// person, a company), an acronym from the title next (NBA, Fed), any other title word least.
+export function terms(title, answers = []) {
+  const phrases = new Map();
+  const add = (phrase, weight) => { const p = phrase.toLowerCase().trim(); if (p.length >= 3 && !STOP.has(p)) phrases.set(p, Math.max(phrases.get(p) ?? 0, weight)); };
+  for (const raw of String(title ?? "").split(/[^A-Za-z0-9.'-]+/)) {
+    const word = raw.replace(/^['.-]+|['.-]+$/g, "");
+    const lower = word.toLowerCase();
+    if (!lower || STOP.has(lower) || /^\d+$/.test(lower)) continue;
+    const acronym = /^[A-Z]{2,5}$/.test(word) || lower === "fed";
+    const coin = Object.values(MENTIONS).some((names) => names.includes(lower) && lower.length >= 4);
+    if (lower.length >= 3 || acronym) add(lower, acronym || coin ? 2 : 1);
+    for (const also of ALSO[lower] ?? []) add(also, 2);
+  }
+  for (const answer of answers.slice(0, 12)) {
+    const name = String(answer ?? "").replace(/[^A-Za-z0-9.' -]+/g, " ").replace(/\s+/g, " ").trim();
+    if (name.length >= 4 && /[a-z]/i.test(name) && !/^\d/.test(name)) add(name, 3);
+  }
+  return phrases;
+}
+
+/// The headlines that share enough with the market, best match first, newest among equals.
+export function relevant(items, phrases, limit = 8) {
+  const scored = [];
+  for (const item of items) {
+    const text = ` ${`${item.title} ${item.summary ?? ""}`.toLowerCase().replace(/[^a-z0-9.' ]+/g, " ")} `;
+    let score = 0;
+    for (const [phrase, weight] of phrases) if (text.includes(` ${phrase} `) || text.includes(` ${phrase}'`)) score += weight;
+    if (score >= 2) scored.push({ item, score });
+  }
+  return scored.sort((a, b) => b.score - a.score || b.item.publishedAt - a.item.publishedAt).slice(0, limit)
+    .map(({ item }) => ({ title: item.title, url: item.url, source: item.source, publishedAt: item.publishedAt, image: item.image, summary: item.summary }));
+}
+
+/// A day of headlines for a category, kept ten minutes.
+export async function topicHeadlines({ store, category, fetchImpl = fetch, now = Date.now() }) {
+  const key = TOPIC_FEEDS[category] ? category : "world";
+  if (store) {
+    const cached = await store.get(`news:topic:${key}`).catch(() => null);
+    if (cached) { try { return JSON.parse(cached); } catch {} }
+  }
+  const lists = await Promise.all(TOPIC_FEEDS[key].map((feed) => fetchFeed(feed, fetchImpl)));
+  const seen = new Set();
+  const items = lists.flat().filter((i) => i.publishedAt <= now + 60_000 && now - i.publishedAt < 7 * 86_400_000)
+    .sort((a, b) => b.publishedAt - a.publishedAt)
+    .filter((i) => { const k = i.url.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, 300);
+  if (store && items.length) await store.set(`news:topic:${key}`, JSON.stringify(items), { ex: 600 }).catch(() => {});
+  return items;
+}
+
+export async function eventNews({ store, category, title, answers = [], fetchImpl = fetch, now = Date.now() }) {
+  const items = await topicHeadlines({ store, category, fetchImpl, now });
+  return relevant(items, terms(title, answers));
 }
