@@ -301,7 +301,7 @@ export default async function mount(el, params) {
     state.lines = [];
     for (const p of mine()) {
       if (p.entry) state.lines.push(state.series.createPriceLine({ price: p.entry, color: "rgba(255,255,255,0.6)", lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: `${p.side === "long" ? "Long" : "Short"} entry` }));
-      if (p.liquidation) state.lines.push(state.series.createPriceLine({ price: p.liquidation, color: "#ff5c5c", lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: "Liquidation" }));
+      if (p.liquidation) state.lines.push(state.series.createPriceLine({ price: p.liquidation, color: "#d8919a", lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: "Liquidation" }));
     }
   }
 
@@ -332,7 +332,7 @@ export default async function mount(el, params) {
       const rows = state.traders;
       if (!rows) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
       if (!rows.length) { host.innerHTML = `<div class="bnote">Phoenix's best ${esc(symbol)} traders this week are still being worked out. Check back in a minute.</div>`; return; }
-      host.innerHTML = `<table class="table"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th><th></th></tr></thead><tbody>${rows.map((t, i) => `<tr class="link" data-open="${esc(t.owner)}">
+      host.innerHTML = `<table class="table"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th><th></th></tr></thead><tbody>${rows.map((t, i) => `<tr class="link" data-who="${esc(t.owner)}">
         <td class="rank">${i + 1}</td><td class="left">${person(t.owner, undefined, { size: 28, via: false })}</td>
         <td class="${t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : ""}">${fmtUsd(t.pnl, { sign: true })}</td><td>${fmtUsd(t.volume, { compact: true })}</td>
         <td><button class="btn btn-ghost btn-xs" type="button" data-follow="${esc(t.owner)}">${isFollowing(t.owner) ? "Following" : "Follow"}</button></td></tr>`).join("")}</tbody></table>`;
@@ -561,8 +561,8 @@ export default async function mount(el, params) {
     }
     const tab = event.target.closest("[data-tab]");
     if (tab) { state.tab = tab.dataset.tab; q("[data-table]").scrollTop = 0; paintTable(); return; }
-    const row = event.target.closest("tr.link[data-open]");
-    if (row && !event.target.closest("a, button")) { openPerson(row.dataset.open); return; }
+    const row = event.target.closest("tr.link[data-who]");
+    if (row && !event.target.closest("a, button")) { openPerson(row.dataset.who); return; }
     const follow = event.target.closest("[data-follow]");
     if (follow) { toggleFollow(follow.dataset.follow, null); follow.textContent = isFollowing(follow.dataset.follow) ? "Following" : "Follow"; return; }
     const star = event.target.closest("[data-star]");
