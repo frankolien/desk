@@ -428,7 +428,7 @@ export default async function mount(el, params) {
       const place = tag ? (tag.left ? `right:${(layer.clientWidth - d.x + tag.r).toFixed(1)}px` : `left:${(d.x + tag.r).toFixed(1)}px`) : "";
       return `<button class="cface ${d.h.side}" type="button" data-face="${esc(d.h.address)}" style="left:${d.x.toFixed(1)}px;top:${d.y.toFixed(1)}px;--d:${size}px" aria-label="${esc(label)}">${faceHTML(d.h.address, d.h.side)}</button>`
         + (tag ? `<span class="cface-tag ${d.h.side}" style="${place};top:${d.y.toFixed(1)}px">${esc(label)}</span>` : "");
-    }).join("") + `<div class="cface-key"><span class="long">▲ Long</span><span class="short">▼ Short</span><span>Top traders' entries · bigger dot, bigger position</span></div>`;
+    }).join("") + `<div class="cface-key"><span class="long">▲ Long</span><span class="short">▼ Short</span><span>${state.holders?.everyone ? "Largest open positions" : "Top traders' entries"} · bigger dot, bigger position</span></div>`;
   }
 
   function showTip(address, target) {
@@ -451,11 +451,11 @@ export default async function mount(el, params) {
     try {
       const out = await api(`/api/market-snapshot?view=perp-holders&market=${symbol}`, { ttl: 8_000 });
       const rows = (out.holders ?? []).filter((h) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h.address ?? "")).sort((a, b) => Number(b.size) - Number(a.size));
-      state.holders = { count: out.count ?? rows.length, rows };
+      state.holders = { count: out.count ?? rows.length, rows, everyone: Boolean(out.everyone), longs: out.longs ?? null, shorts: out.shorts ?? null };
       // Names and pictures arrive a moment after the positions do.
       Promise.all(rows.slice(0, FACES_MAX + 8).map((h) => identity(h.address))).then(() => placeFaces());
     } catch { state.holders ??= { count: 0, rows: [] }; }
-    q("[data-holders-count]").textContent = state.holders.count ? ` (${state.holders.count})` : "";
+    q("[data-holders-count]").textContent = state.holders.count ? ` (${state.holders.count.toLocaleString("en-US")})` : "";
     if (state.tab === "holders") paintTable();
     if (state.stab === "latest") paintSide();
     placeFaces();
@@ -486,11 +486,14 @@ export default async function mount(el, params) {
     if (state.tab === "positions") { hint.textContent = ""; return; }
     if (state.tab === "holders") {
       const latest = false;
-      hint.textContent = latest ? "This week's top traders · newest positions first" : "This week's top traders · open positions, largest first";
+      const h = state.holders;
+      hint.textContent = h?.everyone
+        ? `Everyone open on Jupiter · ${h.longs?.count?.toLocaleString("en-US") ?? "—"} long, ${h.shorts?.count?.toLocaleString("en-US") ?? "—"} short · largest ${Math.min(h.rows.length, 100)} shown`
+        : "This week's top traders · open positions, largest first";
       const all = state.holders?.rows;
       if (!all) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
       if (!all.length) { host.innerHTML = `<div class="bnote">None of this week's top ${symbol} traders hold it right now.</div>`; return; }
-      const rows = latest ? [...all].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).slice(0, 30) : all.slice(0, 40);
+      const rows = latest ? [...all].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).slice(0, 30) : all.slice(0, 100);
       const top = host.scrollTop;
       host.innerHTML = holderRows(rows, latest);
       host.scrollTop = top;
