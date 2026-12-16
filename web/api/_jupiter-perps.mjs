@@ -489,27 +489,33 @@ export function holderRow(p, mark, symbol) {
 }
 
 const HOLDERS_FRESH_MS = 180_000;
+/// Where the scan is kept when there's no Redis (a preview): this instance's memory.
+const memory = new Map();
+const memoryStore = {
+  get: async (k) => memory.get(k) ?? null,
+  set: async (k, v, o = {}) => { if (o.nx && memory.has(k)) return null; memory.set(k, v); if (o.ex) setTimeout(() => memory.delete(k), o.ex * 1000).unref?.(); return "OK"; },
+  del: async (k) => memory.delete(k),
+};
 const HOLDERS_SHOWN = 100;
 
-export async function marketHolders({ fetchImpl = fetch, market, now = Date.now(), store = redisStore(), rpc = solanaRpc(undefined, fetchImpl), background = waitUntil }) {
+export async function marketHolders({ fetchImpl = fetch, market, now = Date.now(), store = redisStore() ?? memoryStore, rpc = solanaRpc(undefined, fetchImpl), background = waitUntil }) {
   const symbol = String(market ?? "").toUpperCase();
   if (!MARKETS[symbol]) return refusal(400, "A market is required.", "invalid");
   const key = `perp-holders:all:${symbol}`;
-  const held = store ? await store.get(key).then((t) => (t ? JSON.parse(t) : null)).catch(() => null) : null;
+  const held = await store.get(key).then((t) => (t ? JSON.parse(t) : null)).catch(() => null);
   const build = async () => {
     const positions = await allPositions({ rpc, market: symbol });
     if (!positions) return null;
     const value = { at: Date.now(), positions };
-    if (store) await store.set(key, JSON.stringify(value), { ex: 3600 }).catch(() => {});
+    await store.set(key, JSON.stringify(value), { ex: 3600 }).catch(() => {});
     return value;
   };
   // The scan takes up to half a minute: it runs after the answer, never in front of it.
   if (!held || now - held.at > HOLDERS_FRESH_MS) {
-    const claimed = store ? await store.set(`${key}:building`, "1", { nx: true, ex: 120 }).catch(() => false) : true;
+    const claimed = await store.set(`${key}:building`, "1", { nx: true, ex: 120 }).catch(() => false);
     if (claimed) {
-      const work = build().catch(() => null).finally(() => store?.del(`${key}:building`).catch(() => {}));
+      const work = build().catch((error) => { console.error(`holders scan ${symbol}: ${error?.message ?? error}`); return null; }).finally(() => store.del(`${key}:building`).catch(() => {}));
       try { background(work); } catch {}
-      if (!store) await work;
     }
   }
   if (held?.positions?.length) {
