@@ -12,7 +12,7 @@ const RANGES = ["4H", "1D", "1W", "ALL"];
 const QUICK = [5, 10, 25, 50];
 const MINIMUM = 5;
 const DECIDED = 0.02;
-const COLORS = ["#836ef9", "#2fd67b", "#e8b339", "#4fb3ff"];
+const COLORS = ["#f2f2f2", "#9a9aa2", "#c8b27c", "#5c5c64"];
 const cents = (p) => (p == null ? "—" : p >= 0.995 ? ">99¢" : p <= 0.005 ? "<1¢" : `${(p * 100).toFixed(p < 0.1 || p > 0.9 ? 1 : 0)}¢`);
 const chance = (p) => (p == null ? "—" : p >= 0.995 ? ">99%" : p <= 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;

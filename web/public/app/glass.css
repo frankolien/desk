@@ -6,43 +6,44 @@
    The whole look is this file and data-theme="glass" on <html>: drop either to go back. */
 
 :root[data-theme="glass"] {
-  --bg: #06070b;
-  --panel: rgba(255, 255, 255, 0.035);
-  --card: rgba(255, 255, 255, 0.055);
-  --card-2: rgba(255, 255, 255, 0.075);
-  --chip: rgba(255, 255, 255, 0.08);
-  --chip-hover: rgba(255, 255, 255, 0.13);
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.15);
-  --text: #f6f6fa;
-  --text-2: #c3c3cf;
-  --muted: #9393a3;
-  --faint: #66667a;
-  --brand: #9d8cff;
-  --brand-deep: #7462f0;
-  --brand-soft: rgba(157, 140, 255, 0.18);
-  --rise: #56e0b4;
-  --rise-soft: rgba(86, 224, 180, 0.14);
-  --fall: #ff7b93;
-  --fall-soft: rgba(255, 123, 147, 0.14);
-  --amber: #f2c46d;
+  --bg: #000;
+  --panel: rgba(255, 255, 255, 0.028);
+  --card: rgba(255, 255, 255, 0.045);
+  --card-2: rgba(255, 255, 255, 0.065);
+  --chip: rgba(255, 255, 255, 0.07);
+  --chip-hover: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #f2f2f2;
+  --text-2: #b9b9bd;
+  --muted: #86868c;
+  --faint: #56565c;
+  --brand: #f2f2f2;
+  --brand-deep: #cfcfd4;
+  --brand-soft: rgba(255, 255, 255, 0.09);
+  --rise: #8fcfb0;
+  --rise-soft: rgba(143, 207, 176, 0.09);
+  --fall: #d8919a;
+  --fall-soft: rgba(216, 145, 154, 0.09);
+  --amber: #c8b27c;
   --gap: 10px;
-  --r-pane: 18px;
+  --r-pane: 16px;
 
-  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.028) 42%, rgba(255, 255, 255, 0.022));
-  --glass-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0.04));
-  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
-  --glass-lift: 0 18px 50px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
-  --blur: blur(26px) saturate(175%);
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018) 40%, rgba(255, 255, 255, 0.012));
+  --glass-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.03) 55%, rgba(255, 255, 255, 0.02));
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.055), inset 0 -1px 0 rgba(0, 0, 0, 0.4);
+  --glass-lift: 0 20px 60px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.6);
+  --blur: blur(24px) saturate(100%);
 }
 
-/* The field the glass floats over. */
+/* The field the glass floats over: matte black, one cold light from above, and a web of
+   hairlines that fades out from the centre. No colour. */
 :root[data-theme="glass"] body {
   background:
-    radial-gradient(65vw 60vh at 6% -12%, rgba(124, 98, 255, 0.42), transparent 70%),
-    radial-gradient(55vw 55vh at 104% 18%, rgba(56, 189, 210, 0.26), transparent 70%),
-    radial-gradient(60vw 60vh at 72% 118%, rgba(255, 112, 170, 0.22), transparent 70%),
-    radial-gradient(45vw 45vh at 18% 100%, rgba(86, 224, 180, 0.14), transparent 70%),
+    radial-gradient(90vw 60vh at 50% -25%, rgba(255, 255, 255, 0.07), transparent 70%),
+    radial-gradient(120vw 90vh at 50% 40%, transparent 35%, rgba(0, 0, 0, 0.85) 100%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 56px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 56px),
     var(--bg);
   background-attachment: fixed;
 }
@@ -124,28 +125,29 @@
 [data-theme="glass"] .tix-mode { border-radius: 999px; padding: 0 11px; background: rgba(255, 255, 255, 0.07); }
 [data-theme="glass"] .tix-sides.big { padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 [data-theme="glass"] .tix-sides.big button { height: 50px; border-radius: 999px; }
-[data-theme="glass"] .tix-sides button[aria-pressed="true"].rise { background: linear-gradient(180deg, rgba(86, 224, 180, 0.3), rgba(86, 224, 180, 0.14)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(86, 224, 180, 0.14); color: #b8f5e0; }
-[data-theme="glass"] .tix-sides button[aria-pressed="true"].fall { background: linear-gradient(180deg, rgba(255, 123, 147, 0.3), rgba(255, 123, 147, 0.14)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(255, 123, 147, 0.14); color: #ffd0d9; }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].rise { background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.5); color: var(--text); }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].fall { background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(0, 0, 0, 0.5); color: var(--text); }
 [data-theme="glass"] .tix-mark,
 [data-theme="glass"] .tix-field { border-radius: 16px; background: rgba(0, 0, 0, 0.22); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
-[data-theme="glass"] .tix-field:focus-within { border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(157, 140, 255, 0.6); }
+[data-theme="glass"] .tix-field:focus-within { border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.35); }
 [data-theme="glass"] .tix-quick button { border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .tix-quick button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 [data-theme="glass"] .tix-go { height: 50px; border-radius: 999px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(0, 0, 0, 0.15); }
-[data-theme="glass"] .tix-go.rise { background: linear-gradient(180deg, #7deac4, #45c99c); color: #03251a; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 28px rgba(86, 224, 180, 0.25); }
-[data-theme="glass"] .tix-go.fall { background: linear-gradient(180deg, #ff9eb0, #f0637f); color: #2d0710; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 28px rgba(255, 123, 147, 0.25); }
+[data-theme="glass"] .tix-go.rise { background: linear-gradient(180deg, #ffffff, #d9d9de); color: #000; box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(0, 0, 0, 0.12), 0 10px 30px rgba(0, 0, 0, 0.6); }
+[data-theme="glass"] .tix-go.fall { background: linear-gradient(180deg, #1c1c1f, #0d0d0f); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.6); }
 [data-theme="glass"] .tix-go.plain { background: linear-gradient(180deg, #ffffff, #e2e2ec); }
 [data-theme="glass"] .tix-go:disabled { background: rgba(255, 255, 255, 0.06); color: var(--muted); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .tix.pro .tix-rows { border-top-color: rgba(255, 255, 255, 0.06); }
 [data-theme="glass"] .tix-range::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; border: 0; background: radial-gradient(circle at 50% 35%, #ffffff, #dcdce8); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 -1px 2px rgba(0, 0, 0, 0.15); }
 [data-theme="glass"] .tix-range::-moz-range-thumb { width: 18px; height: 18px; border: 0; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
-[data-theme="glass"] .tix-switch[aria-checked="true"] { background: linear-gradient(180deg, #7deac4, #45c99c); }
+[data-theme="glass"] .tix-switch[aria-checked="true"] { background: #f2f2f2; }
+[data-theme="glass"] .tix-switch[aria-checked="true"]::after { background: #000; }
 
 /* Prediction answers and cards. */
 [data-theme="glass"] .pcard-buy, [data-theme="glass"] .ans-buy { border-radius: 999px; }
 [data-theme="glass"] .ans { border-bottom-color: rgba(255, 255, 255, 0.05); }
-[data-theme="glass"] .ans-buy[aria-pressed="true"].yes { background: linear-gradient(180deg, #7deac4, #45c99c); color: #03251a; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4); }
-[data-theme="glass"] .ans-buy[aria-pressed="true"].no { background: linear-gradient(180deg, #ff9eb0, #f0637f); color: #2d0710; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].yes { background: #f2f2f2; color: #000; box-shadow: inset 0 1px 0 #fff; }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].no { background: #0d0d0f; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4); }
 [data-theme="glass"] .pcard-foot { border-top-color: rgba(255, 255, 255, 0.06); }
 [data-theme="glass"] .updown-coin { border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 [data-theme="glass"] .updown-odds span { border-radius: 999px; }
@@ -190,3 +192,18 @@
     background: #121219; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }
+
+/* Spider black: white is the only accent; colour stays only where money is up or down, quiet. */
+[data-theme="glass"] .lev { background: rgba(255, 255, 255, 0.08); color: var(--text-2); }
+[data-theme="glass"] .story-tag { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+[data-theme="glass"] .nav-badge { background: #f2f2f2; color: #000; }
+[data-theme="glass"] .tix-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
+[data-theme="glass"] .tix-range::-moz-range-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
+[data-theme="glass"] .pcard-buy.yes, [data-theme="glass"] .ans-buy.yes { background: rgba(255, 255, 255, 0.07); color: var(--rise); }
+[data-theme="glass"] .pcard-buy.no, [data-theme="glass"] .ans-buy.no { background: rgba(255, 255, 255, 0.04); color: var(--fall); }
+[data-theme="glass"] .updown-odds .up, [data-theme="glass"] .updown-odds .down { background: rgba(255, 255, 255, 0.05); }
+[data-theme="glass"] .picker-modes button[aria-selected="true"], [data-theme="glass"] .top-nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.11); }
+[data-theme="glass"] .book2-row i { opacity: 0.1; }
+[data-theme="glass"] .sbar { background: rgba(216, 145, 154, 0.55); }
+[data-theme="glass"] .sbar i { background: rgba(143, 207, 176, 0.75); border-right-color: #000; }
+[data-theme="glass"] ::selection { background: rgba(255, 255, 255, 0.25); }

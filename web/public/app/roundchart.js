@@ -4,7 +4,7 @@
 // has to beat, red below. A dot marks now. Everything eases between frames, so a new price
 // glides to its place instead of jumping.
 
-const RISE = "#2fd67b", FALL = "#ff5c5c";
+const RISE = "#8fcfb0", FALL = "#d8919a";
 const FONT = `"Manrope", ui-sans-serif, system-ui, sans-serif`;
 const FOOT = 26, TOP = 16;
 const LEAD = 0.12;
