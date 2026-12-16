@@ -2,6 +2,7 @@ import { $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions,
 import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
+import { togglePicker } from "../picker.js";
 import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpPrice, perpRatio } from "../live.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
@@ -11,7 +12,6 @@ import { chartMode, modeButtons, priceSeries, seriesData, seriesPoint, setChartM
 const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
 const SPANS = { day: "Today", week: "This week", month: "This month" };
 const BARS = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400], ["1d", 86400]];
-const LEVERAGES = [2, 5, 10, 20, 50];
 const QUICK = [10, 25, 50, 100];
 const BAR_KEY = "desk.web.perpbar";
 const FACES_KEY = "desk.web.perpfaces";
@@ -23,6 +23,12 @@ const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset(
 const price = (n) => (n == null ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 100 ? 3 : 2 }));
 const hue = (text) => [...String(text)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const gradient = (text) => `linear-gradient(135deg,hsl(${hue(text)} 60% 45%),hsl(${(hue(text) + 40) % 360} 60% 30%))`;
+/// Round leverages to mark under the slider, at their place along it.
+const levTicks = (min, max) => {
+  const marks = [min];
+  for (const t of [5, 10, 20, 50, 100]) if (t < max && (t - marks.at(-1)) / (max - min) >= 0.15 && (max - t) / (max - min) >= 0.15) marks.push(t);
+  return [...marks, max];
+};
 const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 
 export default async function mount(el, params) {
@@ -39,8 +45,8 @@ export default async function mount(el, params) {
   try { savedBar = localStorage.getItem(BAR_KEY) ?? "15m"; } catch {}
   const state = {
     mode: chartMode(),
-    side: query.side === "short" ? "short" : "long", leverage: LEVERAGES.includes(Number(query.leverage)) ? Number(query.leverage) : 5, bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
-    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", holders: null, faces: true,
+    side: query.side === "short" ? "short" : "long", leverage: Math.min(perpLimits().maxLeverage, Math.max(2, Math.round(Number(query.leverage)) || 5)), bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
+    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "positions", stab: "pool", holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
     // Liquidation cover: whether it is on, what the server offers for this side and leverage
     // (or why it can't), and the span picked.
@@ -50,25 +56,26 @@ export default async function mount(el, params) {
   const owner = () => connectedWallet()?.solana ?? null;
   const now = () => perpPrice(symbol);
 
-  el.innerHTML = `<div class="term">
+  el.innerHTML = `<div class="term pro">
     <div class="term-main">
       <header class="ahead">
-        <div class="ahead-id">${logo(MARKET_LOGOS[symbol], symbol, 36)}
-          <div class="ahead-name">
-            <b><span>${symbol}</span><i class="lev" data-max>${perpLimits().maxLeverage}×</i>
-              <button class="ahead-act" type="button" data-star aria-label="Add to your watchlist" aria-pressed="${isWatching(`perp:${symbol}`)}">${icon("i-star")}</button>
-              <button class="ahead-act" type="button" data-copy aria-label="Copy a link to this page">${icon("i-link")}</button></b>
-            <small>${NAMES[symbol]} · Perpetual</small>
-          </div>
+        <div class="ahead-id">
+          <button class="pick" type="button" data-pick aria-haspopup="dialog" aria-expanded="false" title="All markets">${logo(MARKET_LOGOS[symbol], symbol, 36)}
+            <span class="ahead-name"><b><span>${symbol}-PERP</span><svg class="pick-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></b>
+            <small>${NAMES[symbol]} · Jupiter Perps</small></span>
+          </button>
+          <button class="ahead-act" type="button" data-star aria-label="Add to your watchlist" aria-pressed="${isWatching(`perp:${symbol}`)}">${icon("i-star")}</button>
+          <button class="ahead-act" type="button" data-copy aria-label="Copy a link to this page">${icon("i-link")}</button>
         </div>
         <div class="ahead-stats">
-          <div class="astat lead"><span>Price</span><b data-price>—</b></div>
+          <div class="astat lead"><span>Mark</span><b data-price>—</b></div>
           <div class="astat"><span>24H change</span><b data-change>—</b></div>
           <div class="astat"><span>24H high</span><b data-high>—</b></div>
           <div class="astat"><span>24H low</span><b data-low>—</b></div>
-          <div class="astat"><span>24H Vol.</span><b data-volume>—</b></div>
+          <div class="astat"><span>24H volume</span><b data-volume>—</b></div>
           <div class="astat"><span>Open interest</span><b data-oi>—</b></div>
           <div class="astat"><span>Long / short</span><b data-skew>—</b></div>
+          <div class="astat"><span>Max leverage</span><b data-max>${perpLimits().maxLeverage}×</b></div>
         </div>
       </header>
       <section class="pane cpane" data-pane>
@@ -81,31 +88,35 @@ export default async function mount(el, params) {
         </div>
         <div class="cbody"><div class="cchart" data-chart><div class="lw" data-lw></div><div class="cfaces" data-faces-layer></div><div class="ctip" data-tip hidden></div><div class="cnote" data-chart-note>Loading the chart…</div></div></div>
       </section>
+      <section class="pane spane">
+        <div class="bhead" role="tablist">
+          <button type="button" data-stab="pool" aria-selected="true">Pool</button>
+          <button type="button" data-stab="latest" aria-selected="false">Latest</button>
+        </div>
+        <div class="sbody" data-sbody></div>
+      </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="holders" aria-selected="true">Holders<i data-holders-count></i></button>
-          <button type="button" data-tab="latest" aria-selected="false">Latest</button>
+          <button type="button" data-tab="positions" aria-selected="true">Positions</button>
+          <button type="button" data-tab="holders" aria-selected="false">Holders<i data-holders-count></i></button>
           <button type="button" data-tab="leaders" aria-selected="false">Top traders</button>
-          <button type="button" data-tab="trades" aria-selected="false">Your trades</button>
+          <button type="button" data-tab="trades" aria-selected="false">Trade history</button>
           <span class="gap"></span><span class="hint" data-hint></span>
         </div>
-        <div class="bbody" data-table></div>
+        <div class="bbody" data-mine></div>
+        <div class="bbody" data-table hidden></div>
       </section>
     </div>
     <aside class="term-side">
-      <section class="pane tix">
-        <div class="tix-sides"><button class="rise" type="button" data-side="long">Long</button><button class="fall" type="button" data-side="short">Short</button></div>
-        <label class="tix-amount"><span>$</span><input data-usd inputmode="decimal" autocomplete="off" value="20" aria-label="How much you put in, in dollars"><span class="side"><b data-size>—</b><small data-units>Position size</small></span></label>
+      <section class="pane tix pro">
+        <div class="tix-types"><button type="button" aria-selected="true">Market</button><span class="gap"></span><span class="tix-mode" title="Each position carries its own margin">Isolated</span></div>
+        <div class="tix-sides big"><button class="rise" type="button" data-side="long"><b>Long</b><small>Buy ${symbol}</small></button><button class="fall" type="button" data-side="short"><b>Short</b><small>Sell ${symbol}</small></button></div>
+        <div class="tix-mark"><div><span>Mark price</span><b data-mark>—</b></div><div><span>Current position</span><b data-current>—</b></div></div>
+        <label class="tix-field"><span>Margin</span><input data-usd inputmode="decimal" autocomplete="off" value="20" aria-label="How much you put in, in dollars"><em>USD</em></label>
         <div class="tix-quick" data-quick>${QUICK.map((v) => `<button type="button" data-amount="${v}">$${v}</button>`).join("")}</div>
-        <div class="tix-line"><span>Leverage</span><span data-balance></span></div>
-        <div class="tix-quick" data-levs>${LEVERAGES.map((l) => `<button type="button" data-lev="${l}">${l}×</button>`).join("")}</div>
-        <div class="tix-rule"></div>
-        <div class="tix-rows">
-          <div><span>Entry price</span><b data-entry>—</b></div>
-          <div><span>Liquidation price</span><b data-liq>—</b></div>
-          <div><span>Fee</span><b data-fee>—</b></div>
-        </div>
-        <div class="tix-say" data-say></div>
+        <div class="tix-line"><span>Leverage</span><b data-levv>${state.leverage}×</b></div>
+        <input class="tix-range" type="range" data-levr min="2" max="${perpLimits().maxLeverage}" step="1" value="${state.leverage}" aria-label="Leverage">
+        <div class="tix-ticks" data-ticks></div>
         <div class="tix-cover">
           <span>Cover</span>
           <select data-span aria-label="How long the cover lasts" hidden></select>
@@ -116,8 +127,32 @@ export default async function mount(el, params) {
         <button class="tix-go" type="button" data-open></button>
         <div class="tix-progress" data-progress></div>
         <div class="tix-problem" data-problem></div>
+        <div class="tix-rows">
+          <div><span>Est. liquidation</span><b data-liq>—</b></div>
+          <div><span>Order value</span><b data-size>—</b></div>
+          <div><span>Entry price</span><b data-entry>—</b></div>
+          <div><span>Margin required</span><b data-margin>—</b></div>
+          <div><span>Fees</span><b data-fee>—</b></div>
+          <div><span>Available</span><b data-balance>—</b></div>
+        </div>
+        <div class="tix-say" data-say></div>
       </section>
-      <section data-mine></section>
+      <section class="pane mfacts">
+        <div class="mfacts-grid">
+          <div><b data-f-mark>—</b><span>Mark</span></div>
+          <div><b data-f-change>—</b><span>24H change</span></div>
+          <div><b data-f-volume>—</b><span>24H volume</span></div>
+          <div><b data-f-oi>—</b><span>Open interest</span></div>
+          <div><b data-f-borrow>—</b><span>Borrow / hour</span></div>
+          <div><b data-f-max>${perpLimits().maxLeverage}×</b><span>Max leverage</span></div>
+        </div>
+        <div class="mfacts-list">
+          <div><span>Venue</span><b>Jupiter Perps</b></div>
+          <div><span>Pricing</span><b>Oracle, no order book</b></div>
+          <div><span>Settlement</span><b>USDC</b></div>
+          <div><span>Fees</span><b>0.06% to open and close</b></div>
+        </div>
+      </section>
     </aside>
   </div>`;
 
@@ -127,35 +162,81 @@ export default async function mount(el, params) {
   function paintHeader() {
     const m = perpMarket(symbol);
     const live = now();
-    tick(q("[data-price]"), price(live), live != null && state.last != null ? Math.sign(live - state.last) : 0);
+    const dir = live != null && state.last != null ? Math.sign(live - state.last) : 0;
+    tick(q("[data-price]"), price(live), dir);
+    tick(q("[data-mark]"), price(live), dir);
+    q("[data-f-mark]").textContent = price(live);
     state.last = live;
-    q("[data-max]").textContent = `${perpLimits().maxLeverage}×`;
+    q("[data-max]").textContent = q("[data-f-max]").textContent = `${perpLimits().maxLeverage}×`;
     if (!m) return;
-    const change = q("[data-change]");
-    change.textContent = m.change == null ? "—" : `${m.change >= 0 ? "▲" : "▼"} ${Math.abs(m.change).toFixed(2)}%`;
-    change.className = m.change > 0 ? "up" : m.change < 0 ? "down" : "";
+    const text = m.change == null ? "—" : `${m.change >= 0 ? "+" : "−"}${Math.abs(m.change).toFixed(2)}%`;
+    for (const change of [q("[data-change]"), q("[data-f-change]")]) { change.textContent = text; change.className = m.change > 0 ? "up" : m.change < 0 ? "down" : ""; }
     q("[data-high]").textContent = price(m.high);
     q("[data-low]").textContent = price(m.low);
-    q("[data-volume]").textContent = fmtUsd(m.volume, { compact: true });
+    q("[data-volume]").textContent = q("[data-f-volume]").textContent = fmtUsd(m.volume, { compact: true });
   }
 
   function paintPool() {
     const pool = state.pool;
     if (!pool) return;
     const total = (pool.long ?? 0) + (pool.short ?? 0);
-    q("[data-oi]").textContent = total > 0 ? fmtUsd(total, { compact: true }) : "—";
+    q("[data-oi]").textContent = q("[data-f-oi]").textContent = total > 0 ? fmtUsd(total, { compact: true }) : "—";
     q("[data-skew]").innerHTML = total > 0 ? `<span class="up">${Math.round((pool.long / total) * 100)}%</span> / <span class="down">${Math.round((pool.short / total) * 100)}%</span>` : "—";
+    q("[data-f-borrow]").textContent = pool.borrowLong == null ? "—" : `${Number(pool.borrowLong).toFixed(4)}%`;
+    if (state.stab === "pool") paintSide();
+  }
+
+  // ---------- the column beside the chart ----------
+
+  /// Jupiter Perps has no order book: a trade fills at the oracle price against the pool. The
+  /// column shows that pool, and the newest positions the week's top traders opened.
+  function paintSide() {
+    $$("[data-stab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.stab === state.stab)));
+    const host = q("[data-sbody]");
+    if (state.stab === "pool") {
+      const pool = state.pool;
+      if (!pool) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
+      const total = (pool.long ?? 0) + (pool.short ?? 0);
+      const longShare = total > 0 ? (pool.long / total) * 100 : 50;
+      const row = (label, value, cls = "") => `<div class="srow"><span>${label}</span><b class="${cls}">${value}</b></div>`;
+      host.innerHTML = `<div class="spool">
+        <div class="sbar"><i style="width:${longShare.toFixed(1)}%"></i></div>
+        <div class="srow"><span class="up">Longs ${fmtUsd(pool.long, { compact: true })}</span><span class="down">Shorts ${fmtUsd(pool.short, { compact: true })}</span></div>
+        ${row("Pool liquidity", fmtUsd(pool.liquidity, { compact: true }))}
+        ${row("Utilization", pool.utilization == null ? "—" : `${Number(pool.utilization).toFixed(1)}%`)}
+        ${row("Borrow, longs", pool.borrowLong == null ? "—" : `${Number(pool.borrowLong).toFixed(4)}% / h`)}
+        ${row("Borrow, shorts", pool.borrowShort == null ? "—" : `${Number(pool.borrowShort).toFixed(4)}% / h`)}
+        ${row("Open / close fee", pool.openFee == null ? "—" : `${Number(pool.openFee).toFixed(2)}%`)}
+        ${row("Fill time", pool.fillSeconds ? `about ${pool.fillSeconds}s` : "—")}
+        <p class="snote">${symbol} on Jupiter Perps fills at the oracle price against a shared pool, so there is no order book to read. Size moves the price only by the pool's impact fee.</p>
+      </div>`;
+      return;
+    }
+    const all = state.holders?.rows;
+    if (!all) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
+    const rows = [...all].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).slice(0, 40);
+    if (!rows.length) { host.innerHTML = `<div class="bnote">No open positions from this week's top traders.</div>`; return; }
+    host.innerHTML = `<div class="tape"><div class="tape-head"><span>Price</span><span>Size</span><span>Opened</span></div>${rows.map((h) => `<a class="tape-row" href="${esc(positionPath(h))}" data-link>
+      <span class="${h.side === "long" ? "up" : "down"}">${price(Number(h.entry))}</span><span>${fmtUsd(Number(h.size), { compact: true })}</span><span class="muted">${h.openedAt ? ago(h.openedAt, { suffix: false }) : "—"}</span></a>`).join("")}</div>`;
   }
 
   function paintTicket() {
     $$("[data-side]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.side === state.side)));
-    $$("[data-lev]", el).forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.lev) === state.leverage)));
+    const range = q("[data-levr]"), max = perpLimits().maxLeverage;
+    if (Number(range.max) !== max) range.max = String(max);
+    if (Number(range.value) !== state.leverage) range.value = String(state.leverage);
+    range.style.setProperty("--fill", `${((state.leverage - 2) / Math.max(1, max - 2)) * 100}%`);
+    q("[data-levv]").textContent = `${state.leverage}×`;
+    const tickHTML = levTicks(2, max).map((t) => `<button type="button" data-lev="${t}" style="left:${((t - 2) / Math.max(1, max - 2)) * 100}%">${t}×</button>`).join("");
+    if (q("[data-ticks]").innerHTML !== tickHTML) q("[data-ticks]").innerHTML = tickHTML;
     const usd = stake(), size = usd * state.leverage, entry = now();
+    const held = state.positions.filter((p) => p.market === symbol);
+    q("[data-current]").innerHTML = held.length ? held.map((p) => `<span class="${p.side === "long" ? "up" : "down"}">${p.side === "long" ? "Long" : "Short"} ${fmtUsd(p.size, { compact: true })}</span>`).join(" · ") : "—";
     const long = state.side === "long";
     $$("[data-amount]", el).forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.amount) === usd)));
     const liq = entry ? (long ? entry * (1 - 1 / state.leverage + 0.0027) : entry * (1 + 1 / state.leverage - 0.0027)) : null;
-    q("[data-size]").textContent = usd > 0 ? fmtUsd(size) : "—";
-    q("[data-units]").textContent = usd > 0 && entry ? `≈ ${(size / entry).toLocaleString("en-US", { maximumFractionDigits: entry > 1000 ? 5 : 3 })} ${symbol}` : "Position size";
+    q("[data-size]").textContent = usd > 0 ? `${fmtUsd(size)}${entry ? ` · ${(size / entry).toLocaleString("en-US", { maximumFractionDigits: entry > 1000 ? 5 : 3 })} ${symbol}` : ""}` : "—";
+    q("[data-margin]").textContent = usd > 0 ? fmtUsd(usd) : "—";
     q("[data-entry]").textContent = entry ? `≈ ${price(entry)}` : "—";
     q("[data-liq]").textContent = liq && usd > 0 ? `≈ ${price(liq)}` : "—";
     q("[data-fee]").textContent = usd > 0 ? fmtUsd(size * FEE_RATE) : "—";
@@ -185,8 +266,8 @@ export default async function mount(el, params) {
 
     const wallet = connectedWallet();
     const have = balances().spendable;
-    const balance = wallet && have != null ? `Balance <b>${fmtUsd(have)}</b>` : "";
-    if (q("[data-balance]").innerHTML !== balance) q("[data-balance]").innerHTML = balance;
+    const balance = wallet && have != null ? fmtUsd(have) : "—";
+    if (q("[data-balance]").textContent !== balance) q("[data-balance]").textContent = balance;
     const minimum = perpLimits().minimum;
     const total = usd + (covering ? cost : 0);
     const short = wallet?.via === "passkey" && have != null && total > have + 0.005;
@@ -336,7 +417,8 @@ export default async function mount(el, params) {
       Promise.all(rows.slice(0, FACES_MAX + 8).map((h) => identity(h.address))).then(() => placeFaces());
     } catch { state.holders ??= { count: 0, rows: [] }; }
     q("[data-holders-count]").textContent = state.holders.count ? ` (${state.holders.count})` : "";
-    if (state.tab === "holders" || state.tab === "latest") paintTable();
+    if (state.tab === "holders") paintTable();
+    if (state.stab === "latest") paintSide();
     placeFaces();
   }
 
@@ -360,8 +442,11 @@ export default async function mount(el, params) {
     $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === state.tab)));
     const host = q("[data-table]");
     const hint = q("[data-hint]");
-    if (state.tab === "holders" || state.tab === "latest") {
-      const latest = state.tab === "latest";
+    q("[data-mine]").hidden = state.tab !== "positions";
+    host.hidden = state.tab === "positions";
+    if (state.tab === "positions") { hint.textContent = ""; return; }
+    if (state.tab === "holders") {
+      const latest = false;
       hint.textContent = latest ? "This week's top traders · newest positions first" : "This week's top traders · open positions, largest first";
       const all = state.holders?.rows;
       if (!all) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
@@ -477,6 +562,10 @@ export default async function mount(el, params) {
     if (side) { state.side = side.dataset.side; paintTicket(); loadCover(); return; }
     const lev = event.target.closest("[data-lev]");
     if (lev) { state.leverage = Number(lev.dataset.lev); paintTicket(); loadCover(); return; }
+    const pick = event.target.closest("[data-pick]");
+    if (pick) { togglePicker(pick, { current: symbol }); return; }
+    const stab = event.target.closest("[data-stab]");
+    if (stab) { state.stab = stab.dataset.stab; paintSide(); return; }
     if (event.target.closest("[data-cover]")) { state.covers = !state.covers; paintTicket(); loadCover(); return; }
     const amount = event.target.closest("[data-amount]");
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
@@ -528,8 +617,14 @@ export default async function mount(el, params) {
       if (document.fullscreenElement) document.exitFullscreen?.(); else q("[data-pane]").requestFullscreen?.().catch(() => {});
     }
   });
-  el.addEventListener("input", (event) => { if (event.target.closest("[data-usd]")) paintTicket(); });
-  el.addEventListener("change", (event) => { if (event.target.closest("[data-span]")) { state.span = event.target.value; paintTicket(); } });
+  el.addEventListener("input", (event) => {
+    if (event.target.closest("[data-usd]")) paintTicket();
+    if (event.target.closest("[data-levr]")) { state.leverage = Number(event.target.value); paintTicket(); }
+  });
+  el.addEventListener("change", (event) => {
+    if (event.target.closest("[data-span]")) { state.span = event.target.value; paintTicket(); }
+    if (event.target.closest("[data-levr]")) loadCover();
+  });
   el.addEventListener("mouseover", (event) => { const face = event.target.closest("[data-face]"); if (face) showTip(face.dataset.face, face); });
   el.addEventListener("mouseout", (event) => { if (event.target.closest("[data-face]")) q("[data-tip]").hidden = true; });
 
@@ -542,7 +637,7 @@ export default async function mount(el, params) {
   };
   document.addEventListener("keydown", onKey);
 
-  paintHeader(); paintTicket(); paintTable();
+  paintHeader(); paintTicket(); paintTable(); paintSide();
   const stopPositions = mountPositions(q("[data-mine]"));
   const stops = [
     poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000), poll(loadCover, 15_000),
