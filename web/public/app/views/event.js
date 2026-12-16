@@ -13,6 +13,10 @@ const QUICK = [5, 10, 25, 50];
 const MINIMUM = 5;
 const DECIDED = 0.02;
 const COLORS = ["#f2f2f2", "#9a9aa2", "#c8b27c", "#5c5c64"];
+/// A game's score as one line: "3-0 · 2H 58'".
+const scoreText = (score) => (score && typeof score === "object"
+  ? [score.text, score.period ? `${score.period}${score.clock ? ` ${score.clock}'` : ""}` : ""].filter(Boolean).join(" · ")
+  : String(score ?? ""));
 const cents = (p) => (p == null ? "—" : p >= 0.995 ? ">99¢" : p <= 0.005 ? "<1¢" : `${(p * 100).toFixed(p < 0.1 || p > 0.9 ? 1 : 0)}¢`);
 const chance = (p) => (p == null ? "—" : p >= 0.995 ? ">99%" : p <= 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
@@ -124,7 +128,7 @@ export default async function mount(el, params) {
     q("[data-volume24]").textContent = fmtUsd(e.volume24h, { compact: true });
     q("[data-ends]").textContent = e.endsAt ? new Date(e.endsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
     const status = q("[data-status]");
-    status.textContent = e.live ? `Live${e.score ? ` · ${e.score}` : ""}` : (e.options ?? []).some((o) => o.open !== false) ? "Open" : "Closed";
+    status.textContent = e.live ? `Live${scoreText(e.score) ? ` · ${scoreText(e.score)}` : ""}` : (e.options ?? []).some((o) => o.open !== false) ? "Open" : "Closed";
     status.className = e.live ? "up" : "";
     document.title = `${e.title} · Desk`;
   }
@@ -234,7 +238,7 @@ export default async function mount(el, params) {
     const open = (e.options ?? []).filter((o) => o.open !== false && o.price != null);
     const out = [];
     const lead = [...open].sort((a, b) => b.price - a.price)[0];
-    if (e.live && e.score) out.push({ tag: "Live", text: `The game is on: <b>${esc(e.score)}</b>.` });
+    if (e.live && scoreText(e.score)) out.push({ tag: "Live", text: `The game is on: <b>${esc(scoreText(e.score))}</b>.` });
     if (lead && e.kind !== "game") {
       const move = state.moves.find((m) => m.option === lead);
       const delta = move ? move.to - move.from : 0;

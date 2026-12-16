@@ -6,6 +6,10 @@ import { $, esc, api, fmtUsd, logo, MARKET_LOGOS } from "../app.js";
 
 const COINS = [["btc", "Bitcoin", "BTC"], ["eth", "Ethereum", "ETH"], ["sol", "Solana", "SOL"], ["xrp", "XRP", "XRP"]];
 const KEY = "desk.web.board";
+/// A game's score as one line: "3-0 · 2H 58'".
+const scoreText = (score) => (score && typeof score === "object"
+  ? [score.text, score.period ? `${score.period}${score.clock ? ` ${score.clock}'` : ""}` : ""].filter(Boolean).join(" · ")
+  : String(score ?? ""));
 const cents = (p) => (p == null ? "—" : p >= 0.995 ? ">99¢" : p <= 0.005 ? "<1¢" : `${Math.round(p * 100)}¢`);
 const chance = (p) => (p == null ? "—" : p >= 0.995 ? ">99%" : p <= 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 
@@ -45,7 +49,7 @@ function card(event) {
     </a>
     <div class="pcard-body">${body || `<div class="pcard-empty">No answers open right now.</div>`}</div>
     <div class="pcard-foot">
-      ${event.live ? `<span class="pcard-live"><i class="dot"></i>Live${event.score ? ` · ${esc(event.score)}` : ""}</span>` : ""}
+      ${event.live ? `<span class="pcard-live"><i class="dot"></i>Live${scoreText(event.score) ? ` · ${esc(scoreText(event.score))}` : ""}</span>` : ""}
       <span>${fmtUsd(event.volume, { compact: true })} vol</span>
       ${more > 0 ? `<a href="${href}" data-link>+${more} more</a>` : ""}
       <span class="gap"></span>
