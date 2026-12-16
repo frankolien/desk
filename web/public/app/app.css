@@ -1054,3 +1054,5 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .cpop-custom input[type="color"] { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .cpop-custom input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .cpop-custom input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; }
+
+.book2-note { flex: none; padding: 8px 14px 10px; border-top: 1px solid var(--line); font-size: 11.5px; line-height: 1.45; color: var(--faint); }

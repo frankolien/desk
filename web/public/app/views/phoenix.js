@@ -6,6 +6,7 @@ import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, closePhoenix, openPhoenix } from "../trading.js";
 import { togglePicker } from "../picker.js";
+import { bookHTML, readBook } from "../orderbook.js";
 import { chartMode, lineColors, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
 
 // A Phoenix perps market: the phone's PerpMarketHost for venue .phoenix. Every trade is an
@@ -360,7 +361,6 @@ export default async function mount(el, params) {
 
   /// Phoenix's book and fills, read straight from Phoenix (it answers browsers): ten levels a
   /// side with their running totals, and the latest fills.
-  const ROWS = 11;
   const amount = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: n >= 100 ? 0 : n >= 1 ? 2 : 4 });
 
   function paintSide() {
@@ -369,22 +369,7 @@ export default async function mount(el, params) {
     if (state.stab === "book") {
       const book = state.book;
       if (!book) { host.innerHTML = `<div class="bnote pulse">Reading the book…</div>`; return; }
-      const asks = (book.asks ?? []).slice(0, ROWS), bids = (book.bids ?? []).slice(0, ROWS);
-      if (!asks.length && !bids.length) { host.innerHTML = `<div class="bnote">The book is empty right now.</div>`; return; }
-      let run = 0;
-      const askRows = asks.map(([p, sz]) => ({ p, sz, total: (run += sz) }));
-      run = 0;
-      const bidRows = bids.map(([p, sz]) => ({ p, sz, total: (run += sz) }));
-      const most = Math.max(askRows.at(-1)?.total ?? 0, bidRows.at(-1)?.total ?? 0) || 1;
-      const line = (r, kind) => `<div class="book2-row ${kind}"><i style="width:${((r.total / most) * 100).toFixed(1)}%"></i><span>${price(r.p).slice(1)}</span><span>${amount(r.sz)}</span><span>${amount(r.total)}</span></div>`;
-      const best = asks[0]?.[0], bid = bids[0]?.[0];
-      const spread = best != null && bid != null ? best - bid : null;
-      host.innerHTML = `<div class="book2">
-        <div class="book2-head"><span>Price</span><span>Size (${esc(symbol)})</span><span>Total</span></div>
-        <div class="book2-side asks">${askRows.reverse().map((r) => line(r, "ask")).join("")}</div>
-        <div class="book2-mid"><b>${price(state.market?.price ?? (best + bid) / 2)}</b><span>${spread == null ? "" : `Spread ${price(spread).slice(1)} (${((spread / ((best + bid) / 2)) * 100).toFixed(3)}%)`}</span></div>
-        <div class="book2-side bids">${bidRows.map((r) => line(r, "bid")).join("")}</div>
-      </div>`;
+      host.innerHTML = bookHTML(book, symbol, { mid: state.market?.price ?? null });
       return;
     }
     const fills = state.fills;
@@ -396,10 +381,7 @@ export default async function mount(el, params) {
 
   async function loadBook() {
     if (state.stab !== "book" || document.hidden) return;
-    try {
-      const response = await fetch(`https://perp-api.phoenix.trade/v1/view/orderbook/${encodeURIComponent(symbol)}`, { cache: "no-store" });
-      if (response.ok) state.book = await response.json();
-    } catch {}
+    try { state.book = await readBook(symbol); } catch {}
     if (state.stab === "book") paintSide();
   }
 

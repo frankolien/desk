@@ -3,6 +3,7 @@ import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
 import { togglePicker } from "../picker.js";
+import { bookHTML, readBook } from "../orderbook.js";
 import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpPrice, perpRatio } from "../live.js";
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
@@ -46,7 +47,7 @@ export default async function mount(el, params) {
   const state = {
     mode: chartMode(),
     side: query.side === "short" ? "short" : "long", leverage: Math.min(perpLimits().maxLeverage, Math.max(2, Math.round(Number(query.leverage)) || 5)), bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
-    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", stab: "pool", holders: null, faces: true,
+    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", stab: "book", book: null, holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
     // Liquidation cover: whether it is on, what the server offers for this side and leverage
     // (or why it can't), and the span picked.
@@ -90,7 +91,8 @@ export default async function mount(el, params) {
       </section>
       <section class="pane spane">
         <div class="bhead" role="tablist">
-          <button type="button" data-stab="pool" aria-selected="true">Pool</button>
+          <button type="button" data-stab="book" aria-selected="true">Order book</button>
+          <button type="button" data-stab="pool" aria-selected="false">Pool</button>
           <button type="button" data-stab="latest" aria-selected="false">Latest</button>
         </div>
         <div class="sbody" data-sbody></div>
@@ -188,11 +190,24 @@ export default async function mount(el, params) {
 
   // ---------- the column beside the chart ----------
 
+  /// Jupiter has no book, so the column shows Phoenix's for the same asset, read every 2 seconds
+  /// while it's on screen.
+  async function loadBook() {
+    if (state.stab !== "book" || document.hidden) return;
+    try { state.book = await readBook(symbol); } catch {}
+    if (state.stab === "book") paintSide();
+  }
+
   /// Jupiter Perps has no order book: a trade fills at the oracle price against the pool. The
   /// column shows that pool, and the newest positions the week's top traders opened.
   function paintSide() {
     $$("[data-stab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.stab === state.stab)));
     const host = q("[data-sbody]");
+    if (state.stab === "book") {
+      if (!state.book) { host.innerHTML = `<div class="bnote pulse">Reading the book…</div>`; return; }
+      host.innerHTML = bookHTML(state.book, symbol, { note: `Phoenix's ${symbol} book. A trade here fills on Jupiter at the oracle price, ${price(now())}.` });
+      return;
+    }
     if (state.stab === "pool") {
       const pool = state.pool;
       if (!pool) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
@@ -568,7 +583,7 @@ export default async function mount(el, params) {
     const pick = event.target.closest("[data-pick]");
     if (pick) { togglePicker(pick, { current: symbol }); return; }
     const stab = event.target.closest("[data-stab]");
-    if (stab) { state.stab = stab.dataset.stab; paintSide(); return; }
+    if (stab) { state.stab = stab.dataset.stab; paintSide(); if (state.stab === "book") loadBook(); return; }
     if (event.target.closest("[data-cover]")) { state.covers = !state.covers; paintTicket(); loadCover(); return; }
     const amount = event.target.closest("[data-amount]");
     if (amount) { q("[data-usd]").value = amount.dataset.amount; paintTicket(); return; }
@@ -643,7 +658,7 @@ export default async function mount(el, params) {
   paintHeader(); paintTicket(); paintTable(); paintSide();
   const stopPositions = mountPositions(q("[data-mine]"));
   const stops = [
-    poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000), poll(loadCover, 15_000),
+    poll(loadOverview, 10_000), poll(loadMarket, 30_000), poll(loadCandles, 60_000), poll(loadHolders, 15_000), poll(loadCover, 15_000), poll(loadBook, 2_000),
     onLive(() => { paintHeader(); tickCandle(); if (!state.working) paintTicket(); }),
   ];
   const onWallet = () => { loadOverview(); loadTrades(); paintTicket(); };
