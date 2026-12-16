@@ -22,8 +22,6 @@ const FACES_MAX = 16;
 const FEE_RATE = 0.0007;
 const local = (seconds) => seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
 const price = (n) => (n == null ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 100 ? 3 : 2 }));
-const hue = (text) => [...String(text)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-const gradient = (text) => `linear-gradient(135deg,hsl(${hue(text)} 60% 45%),hsl(${(hue(text) + 40) % 360} 60% 30%))`;
 /// Round leverages to mark under the slider, at their place along it.
 const levTicks = (min, max) => {
   const marks = [min];
@@ -375,10 +373,14 @@ export default async function mount(el, params) {
   const positionPath = (h) => `/app/position/${h.address}/jupiter/${symbol}?side=${h.side}`;
   const lev = (x) => (Number.isFinite(Number(x)) ? `${Number(x) >= 10 ? Math.round(Number(x)) : Number(Number(x).toFixed(1))}×` : "");
 
-  function faceHTML(address, size) {
+  /// A trader's picture when they have one; otherwise the side as an arrow, so the dot says
+  /// long or short on its own.
+  function faceHTML(address, side) {
     const id = knownIdentity(address);
-    return id?.avatar ? `<img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback>` : `<span style="background:${gradient(address)}"></span>`;
+    return id?.avatar ? `<img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback>` : `<span class="cface-arrow">${side === "long" ? "▲" : "▼"}</span>`;
   }
+  /// How many of the largest positions carry a tag with their leverage, side and size.
+  const TAGGED = 6;
 
   /// The largest open positions, each drawn at the candle and price it was opened at.
   function placeFaces() {
@@ -404,7 +406,29 @@ export default async function mount(el, params) {
     const signature = dots.map((d) => `${d.h.address}:${Math.round(d.x)}:${Math.round(d.y)}:${knownIdentity(d.h.address)?.avatar ? 1 : 0}`).join("|");
     if (layer.dataset.signature === signature) return;
     layer.dataset.signature = signature;
-    layer.innerHTML = dots.map((d) => `<button class="cface ${d.h.side}" type="button" data-face="${esc(d.h.address)}" style="left:${d.x.toFixed(1)}px;top:${d.y.toFixed(1)}px" aria-label="A trader's entry">${faceHTML(d.h.address)}</button>`).join("");
+    // The dot grows with the position, against the largest one on screen.
+    const largest = Math.max(...dots.map((d) => Number(d.h.size) || 0), 1);
+    const sizeOf = (d) => Math.round(18 + 12 * Math.sqrt((Number(d.h.size) || 0) / largest));
+    const labelOf = (d) => `${lev(d.h.leverage)} ${d.h.side === "long" ? "Long" : "Short"} · ${fmtUsd(Number(d.h.size), { compact: true })}`;
+    // Tags go to the largest positions first. One that would cover a bigger one's tag is
+    // left off, and near the price scale a tag sits on the dot's left instead.
+    const TAG_W = 128, TAG_H = 20, edge = layer.clientWidth - 64;
+    const tags = new Map(), boxes = [];
+    for (const d of [...dots].sort((a, b) => Number(b.h.size) - Number(a.h.size))) {
+      if (tags.size >= TAGGED) break;
+      const r = sizeOf(d) / 2 + 5;
+      const left = d.x + r + TAG_W > edge;
+      const box = { x: left ? d.x - r - TAG_W : d.x + r, y: d.y - TAG_H / 2 };
+      if (boxes.some((b) => Math.abs(b.x - box.x) < TAG_W && Math.abs(b.y - box.y) < TAG_H + 2)) continue;
+      boxes.push(box);
+      tags.set(d.h.address, { left, r });
+    }
+    layer.innerHTML = dots.map((d) => {
+      const size = sizeOf(d), label = labelOf(d), tag = tags.get(d.h.address);
+      const place = tag ? (tag.left ? `right:${(layer.clientWidth - d.x + tag.r).toFixed(1)}px` : `left:${(d.x + tag.r).toFixed(1)}px`) : "";
+      return `<button class="cface ${d.h.side}" type="button" data-face="${esc(d.h.address)}" style="left:${d.x.toFixed(1)}px;top:${d.y.toFixed(1)}px;--d:${size}px" aria-label="${esc(label)}">${faceHTML(d.h.address, d.h.side)}</button>`
+        + (tag ? `<span class="cface-tag ${d.h.side}" style="${place};top:${d.y.toFixed(1)}px">${esc(label)}</span>` : "");
+    }).join("") + `<div class="cface-key"><span class="long">▲ Long</span><span class="short">▼ Short</span><span>Top traders' entries · bigger dot, bigger position</span></div>`;
   }
 
   function showTip(address, target) {

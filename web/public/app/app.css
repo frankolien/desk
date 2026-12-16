@@ -724,7 +724,7 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 
 /* People on the candles: a face where each of the largest positions was opened. */
 .cfaces { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
-.cface { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0; border-radius: 50%; overflow: hidden; pointer-events: auto; cursor: pointer; box-shadow: 0 0 0 2px var(--ring), 0 0 0 3.5px #000; transition: transform 0.12s var(--ease); }
+.cface { --d: 22px; position: absolute; width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2); padding: 0; border-radius: 50%; overflow: hidden; pointer-events: auto; cursor: pointer; background: #111113; box-shadow: 0 0 0 2.5px var(--ring), 0 0 0 4px #000; transition: transform 0.12s var(--ease); }
 .cface.long { --ring: var(--rise); } .cface.short { --ring: var(--fall); }
 .cface:hover { transform: scale(1.3); z-index: 2; }
 .cface img, .cface span { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1056,3 +1056,13 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .cpop-custom input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; }
 
 .book2-note { flex: none; padding: 8px 14px 10px; border-top: 1px solid var(--line); font-size: 11.5px; line-height: 1.45; color: var(--faint); }
+
+/* The traders on the chart: the ring and arrow say the side, the size the position, and the
+   largest carry a tag; a key in the corner says so. */
+.cface-arrow { display: grid !important; place-items: center; font-size: calc(var(--d) * 0.45); line-height: 1; color: var(--ring); }
+.cface-tag { position: absolute; transform: translateY(-50%); padding: 2px 7px; border-radius: 999px; background: rgba(0, 0, 0, 0.8); box-shadow: inset 0 0 0 1px var(--ring); font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+.cface-tag.long { --ring: var(--rise); color: var(--rise); }
+.cface-tag.short { --ring: var(--fall); color: var(--fall); }
+.cface-key { position: absolute; left: 56px; bottom: 34px; display: flex; gap: 12px; align-items: center; padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.7); font-size: 11px; font-weight: 650; color: var(--muted); pointer-events: none; }
+.cface-key .long { color: var(--rise); }
+.cface-key .short { color: var(--fall); }
