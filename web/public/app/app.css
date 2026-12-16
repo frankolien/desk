@@ -887,12 +887,17 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 }
 @media (max-width: 900px) {
   .term.pro { display: flex; flex-direction: column; }
-  .term.pro .term-main { display: flex; flex-direction: column; border-right: 0; }
+  .term.pro .term-main, .term.pro .term-side { display: contents; }
+  .term.pro .ahead { order: 1; }
+  .term.pro .cpane { order: 2; }
+  .term.pro .tix { order: 3; border-top: 1px solid var(--line); }
+  .term.pro .spane { order: 4; max-height: 420px; border-top: 1px solid var(--line); }
+  .term.pro .bpane { order: 5; height: auto; max-height: 70vh; }
+  .term.pro .mfacts { order: 6; }
   .term.pro .ahead { height: auto; flex-wrap: wrap; padding: 8px 6px; }
   .term.pro .ahead-stats { height: auto; }
   .term.pro .astat { height: 48px; }
   .term.pro .cpane { flex: none; height: clamp(320px, 52vh, 520px); }
-  .term.pro .term-side { display: block; overflow: visible; }
   .picker-head, .picker-row { grid-template-columns: 24px minmax(0, 1.6fr) 1fr 0.9fr; }
   .picker-head button:last-child, .picker-row > .num:last-child { display: none; }
   .picker { left: 8px !important; }
