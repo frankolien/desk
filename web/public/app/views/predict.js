@@ -68,9 +68,9 @@ export default async function mount(el, params) {
       </header>
       <section class="pane cpane">
         <div class="cbar">
-          ${WINDOWS.map(([w, label]) => `<a href="/app/predict?coin=${state.coin}&window=${w}" data-link><button type="button" aria-selected="${w === state.window}" tabindex="-1">${label}</button></a>`).join("")}
+          ${WINDOWS.map(([w, label]) => `<a href="/app/updown?coin=${state.coin}&window=${w}" data-link><button type="button" aria-selected="${w === state.window}" tabindex="-1">${label}</button></a>`).join("")}
           <span class="rule"></span>
-          ${COINS.map((c) => `<a href="/app/predict?coin=${c}&window=${state.window}" data-link><button type="button" aria-selected="${c === state.coin}" tabindex="-1">${c.toUpperCase()}</button></a>`).join("")}
+          ${COINS.map((c) => `<a href="/app/updown?coin=${c}&window=${state.window}" data-link><button type="button" aria-selected="${c === state.coin}" tabindex="-1">${c.toUpperCase()}</button></a>`).join("")}
           <span class="gap"></span>
           <span class="ud-approx" data-approx hidden title="Chainlink's price stream is quiet, so this is another market's price lined up with it. The round still settles on Chainlink's price.">≈ Approximate price</span>
           <span class="ud-past" data-past></span>

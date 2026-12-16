@@ -2,7 +2,6 @@ import { isFollowing, startFollows, toggleFollow } from "./follows.js";
 import { PasskeyError, RP_ORIGIN, createPasskey, passkeysAvailable, signInWithPasskey } from "./passkey.js";
 import { isUnlocked, lock, onSession, session, unlockWithPRF } from "./session.js";
 import { deriveSolanaKey } from "./keys.js";
-import { startDiscover, showTab } from "./discover.js";
 import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
 import { startBalances } from "./balance.js";
 import { followDeskUser, isMe, list as socialList, socialBar, startUnread } from "./social.js";
@@ -508,27 +507,34 @@ function startWallet() {
 
 // `asset` routes are things to trade: the last one opened is where /app lands next time.
 const ROUTES = [
-  { pattern: /^\/app\/?$/, view: "home", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/markets\/?$/, view: "home", section: "trade", params: () => ({ tab: "tokens" }) },
-  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
-  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/predict\/?$/, view: "predict", section: "trade", asset: true, params: () => ({}) },
-  { pattern: /^\/app\/perps\/?$/, view: "perps", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
-  { pattern: /^\/app\/phoenix\/([A-Za-z0-9]{1,12})\/?$/, view: "phoenix", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/(app\/?)?$/, view: "home", section: "perps", params: () => ({}) },
+  { pattern: /^\/app\/markets\/?$/, view: "home", section: "perps", params: () => ({}) },
+  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "traders", params: () => ({}) },
+  { pattern: /^\/app\/predict\/?$/, view: "predictions", section: "predict", params: () => ({}) },
+  { pattern: /^\/app\/predict\/([A-Za-z0-9_-]{1,64})\/?$/, view: "event", section: "predict", asset: "predict", params: (m) => ({ id: m[1] }) },
+  { pattern: /^\/app\/updown\/?$/, view: "predict", section: "predict", asset: "predict", params: () => ({}) },
+  { pattern: /^\/app\/perps\/?$/, view: "home", section: "perps", params: () => ({ kind: "perps" }) },
+  { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/phoenix\/([A-Za-z0-9]{1,12})\/?$/, view: "phoenix", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/spot\/?$/, view: "home", section: "spot", params: () => ({ kind: "spot" }) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
-  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
+  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "spot", asset: "spot", params: (m) => ({ chainIndex: m[1], address: m[2] }) },
   { pattern: /^\/app\/messages\/?$/, view: "messages", section: "messages", params: () => ({}) },
   { pattern: /^\/app\/messages\/(0x[0-9a-fA-F]{40})\/?$/, view: "messages", section: "messages", params: (m) => ({ address: m[1] }) },
-  { pattern: /^\/app\/position\/([A-Za-z0-9]{20,64})\/([a-z0-9]{1,16})\/([A-Za-z0-9:]{1,64})\/?$/, view: "position", section: "trade", params: (m) => ({ address: m[1], venue: m[2], asset: m[3] }) },
+  { pattern: /^\/app\/docs\/?$/, view: "docs", section: "docs", params: () => ({}) },
+  { pattern: /^\/app\/position\/([A-Za-z0-9]{20,64})\/([a-z0-9]{1,16})\/([A-Za-z0-9:]{1,64})\/?$/, view: "position", section: "traders", params: (m) => ({ address: m[1], venue: m[2], asset: m[3] }) },
   // trydesk.trade/@frank: the link on a share card's QR. Resolved to the wallet page.
   { pattern: /^\/@([A-Za-z][A-Za-z0-9_]{2,19})\/?$/, view: "tag", section: "portfolio", params: (m) => ({ tag: m[1].toLowerCase() }) },
 ];
 
+/// Where each section opens when nothing of its kind was opened before.
+const FIRST = { perps: "/app/perps/BTC", predict: "/app/predict", spot: "/app/token/501/So11111111111111111111111111111111111111112" };
+
 const LAST_KEY = "desk.web.last";
 /// The pages built as a trading page (chart, table, ticket), which fill the window.
-const TERMINALS = new Set(["perps", "phoenix", "token", "predict", "trade"]);
+const TERMINALS = new Set(["perps", "phoenix", "token", "predict", "trade", "event"]);
 let unmount = null;
 let mountToken = 0;
 
@@ -551,14 +557,15 @@ async function render() {
   if (!route) return navigate("/app", { replace: true });
   const params = { ...route.params(path.match(route.pattern)), query: Object.fromEntries(new URLSearchParams(location.search)) };
   if (route.view === "home") {
-    if (params.tab) showTab(params.tab);
+    // The terminal opens on what was traded last: in that section, or anywhere.
+    const kind = params.kind ?? null;
     let last = null;
-    try { last = localStorage.getItem(LAST_KEY); } catch {}
-    const known = last && last !== path && ROUTES.some((r) => r.asset && r.pattern.test(last.split("?")[0]));
-    history.replaceState({}, "", known ? last : "/app/perps/BTC");
+    try { last = localStorage.getItem(kind ? `${LAST_KEY}.${kind}` : LAST_KEY); } catch {}
+    const known = last && last !== path && ROUTES.some((r) => r.asset && (!kind || r.asset === kind) && r.pattern.test(last.split("?")[0]));
+    history.replaceState({}, "", known ? last : FIRST[kind ?? "perps"]);
     return render();
   }
-  if (route.asset) { try { localStorage.setItem(LAST_KEY, path + location.search); } catch {} }
+  if (route.asset) { try { localStorage.setItem(LAST_KEY, path + location.search); localStorage.setItem(`${LAST_KEY}.${route.asset}`, path + location.search); } catch {} }
   // ?person=0x… opens that trader's drawer over the page, so a trader can be linked to.
   if (/^0x[0-9a-fA-F]{40}$/.test(params.query.person ?? "")) openPerson(params.query.person);
   const token = ++mountToken;
@@ -769,7 +776,6 @@ function startSearch() {
 
 startWallet();
 $("#handoff").addEventListener("click", (event) => { if (event.target === $("#handoff") || event.target.closest("[data-close]")) $("#handoff").hidden = true; });
-startDiscover();
 startLive();
 startMarkets();
 startStatus();

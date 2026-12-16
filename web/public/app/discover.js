@@ -53,7 +53,7 @@ export function toggleWatching(key, meta = null) {
   try { localStorage.setItem(WATCH_KEY, JSON.stringify(list)); localStorage.setItem(WATCH_META_KEY, JSON.stringify(metas)); } catch {}
   state.watchRows = null;
   document.dispatchEvent(new CustomEvent("watching", { detail: { key, on } }));
-  if (state.tab === "watch") activate();
+  if (state.tab === "watch" && list()) activate();
   return on;
 }
 
@@ -137,7 +137,7 @@ const cents = (price) => (price > 0 ? `${Math.round(price * 100)}¢` : "—");
 function roundRows() {
   return COINS.map((coin) => {
     const r = state.rounds[`${coin}:${state.window}`];
-    const href = `/app/predict?coin=${coin}&window=${state.window}`;
+    const href = `/app/updown?coin=${coin}&window=${state.window}`;
     const symbol = coin.toUpperCase();
     if (!r) return row({ id: `round:${coin}:${state.window}`, href, art: logo(MARKET_LOGOS[symbol], symbol, 36), name: symbol, sub: "Up or Down", value: "—", change: "", changeClass: "muted" });
     return `<a class="drow" href="${href}" data-link data-id="round:${coin}:${state.window}">
@@ -197,7 +197,7 @@ export function markActive() {
   const here = location.pathname + location.search;
   for (const el of $$(".drow[data-link]", list() ?? document.createElement("div"))) {
     const href = el.getAttribute("href");
-    const on = href === here || href === location.pathname || (href.startsWith("/app/predict") && location.pathname === "/app/predict" && !location.search && href.endsWith("coin=btc&window=5m"));
+    const on = href === here || href === location.pathname || (href.startsWith("/app/updown") && location.pathname === "/app/updown" && !location.search && href.endsWith("coin=btc&window=5m"));
     if (on) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
   }
 }

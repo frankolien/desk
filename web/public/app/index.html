@@ -2,11 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Desk · Trade anything from one balance</title>
+<title>Desk · Perps and predictions on Solana</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="Tokens, perps and Up or Down rounds, paid from one balance. The same account as the app, signed in with your passkey.">
+<meta name="description" content="Trade every Solana perp and prediction market from one dollar balance, signed with your passkey. The same account as the Desk iPhone app.">
 <meta name="theme-color" content="#000000">
-<meta name="robots" content="noindex">
 <link rel="icon" href="/brand/apple-touch-icon.png">
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="preload" href="/fonts/manrope-variable-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -47,22 +46,26 @@
 <div class="app" id="app">
   <header class="top">
     <div class="top-left">
-      <button class="icon-btn disc-open" id="disc-open" type="button" aria-label="Show markets" title="Markets · ["><svg><use href="#i-list"/></svg></button>
-      <a class="brand" href="/app" data-link aria-label="Desk"><img src="/brand/mark.webp" alt="" width="28" height="28"><b>Desk</b></a>
+      <a class="brand" href="/app" data-link aria-label="Desk"><img src="/brand/mark.webp" alt="" width="26" height="26"><b>Desk</b></a>
       <nav class="top-nav" id="top-nav" aria-label="Sections">
-        <a href="/app" data-link data-section="trade">Trade</a>
+        <a href="/app/perps" data-link data-section="perps">Perps</a>
+        <a href="/app/predict" data-link data-section="predict">Predictions</a>
+        <a href="/app/spot" data-link data-section="spot">Spot</a>
+        <a href="/app/traders" data-link data-section="traders">Traders</a>
         <a href="/app/portfolio" data-link data-section="portfolio">Portfolio</a>
         <a href="/app/messages" data-link data-section="messages">Messages<i class="nav-badge" id="msg-badge" hidden></i></a>
+        <a href="/app/docs" data-link data-section="docs">Docs</a>
       </nav>
     </div>
     <div class="top-search">
-      <button class="search-box" id="search-open" type="button" aria-label="Search tokens, perps and traders">
+      <button class="search-box" id="search-open" type="button" aria-label="Search markets, tokens and traders">
         <svg><use href="#i-search"/></svg>
-        <span>Search tokens, perps or traders…</span>
+        <span>Search</span>
         <kbd class="kbd">/</kbd>
       </button>
     </div>
     <div class="top-actions">
+      <a class="get-app" href="https://testflight.apple.com/join/zjQdZzMX" target="_blank" rel="noopener"><svg width="12" height="14" aria-hidden="true"><use href="#i-apple"/></svg>Get the app</a>
       <a class="cash" id="cash" href="/app/portfolio" data-link hidden><b class="num" id="cash-total">—</b><span>Balance</span></a>
       <button class="btn btn-primary" id="connect" type="button">Sign in</button>
       <div class="popover" id="connect-sheet" role="dialog" aria-label="Connect a wallet" hidden>
@@ -103,7 +106,6 @@
   </header>
 
   <div class="work" id="work">
-    <aside class="disc" id="discover" aria-label="Markets"></aside>
     <main class="view" id="view"></main>
   </div>
 
