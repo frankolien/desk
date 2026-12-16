@@ -530,7 +530,7 @@ const ROUTES = [
 ];
 
 /// Where each section opens when nothing of its kind was opened before.
-const FIRST = { perps: "/app/perps/BTC", predict: "/app/predict", spot: "/app/token/501/So11111111111111111111111111111111111111112" };
+const FIRST = { perps: "/app/perps/BTC", predict: "/app/predict", spot: "/app/token/501/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" };
 
 const LAST_KEY = "desk.web.last";
 /// The pages built as a trading page (chart, table, ticket), which fill the window.

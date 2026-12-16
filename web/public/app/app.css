@@ -1001,3 +1001,6 @@ a.mrow:hover { background: rgba(255, 255, 255, 0.035); }
 .docs-card a, .docs-foot a { color: var(--brand); font-weight: 600; }
 .docs-foot { margin: 4px 0 20px; font-size: 13px; color: var(--muted); }
 @media (max-width: 900px) { .docs-body { grid-template-columns: 1fr; } .docs-nav { position: static; } }
+
+/* The trading pages not yet in the exchange layout keep their floating panels, inset from the edges. */
+.term:not(.pro) { padding: 8px 14px 6px; }
