@@ -1,4 +1,4 @@
-import { $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, hydratePeople, identity, knownIdentity, markets, navigate, person, tick, toast, logo, MARKET_LOGOS } from "../app.js";
+import { openPerson, $, $$, esc, api, poll, ago, fmtUsd, short, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, hydratePeople, identity, knownIdentity, markets, navigate, person, tick, toast, logo, MARKET_LOGOS } from "../app.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
@@ -46,7 +46,7 @@ export default async function mount(el, params) {
   const state = {
     mode: chartMode(),
     side: query.side === "short" ? "short" : "long", leverage: Math.min(perpLimits().maxLeverage, Math.max(2, Math.round(Number(query.leverage)) || 5)), bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m",
-    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "positions", stab: "pool", holders: null, faces: true,
+    positions: [], usdc: null, pool: null, leaders: null, trades: null, tab: "holders", stab: "pool", holders: null, faces: true,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], last: null, working: false, problem: "", progress: "", loads: 0,
     // Liquidation cover: whether it is on, what the server offers for this side and leverage
     // (or why it can't), and the span picked.
@@ -97,14 +97,14 @@ export default async function mount(el, params) {
       </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="positions" aria-selected="true">Positions</button>
-          <button type="button" data-tab="holders" aria-selected="false">Holders<i data-holders-count></i></button>
+          <button type="button" data-tab="holders" aria-selected="true">Holders<i data-holders-count></i></button>
           <button type="button" data-tab="leaders" aria-selected="false">Top traders</button>
+          <button type="button" data-tab="positions" aria-selected="false">Positions</button>
           <button type="button" data-tab="trades" aria-selected="false">Trade history</button>
           <span class="gap"></span><span class="hint" data-hint></span>
         </div>
-        <div class="bbody" data-mine></div>
-        <div class="bbody" data-table hidden></div>
+        <div class="bbody" data-mine hidden></div>
+        <div class="bbody" data-table></div>
       </section>
     </div>
     <aside class="term-side">
@@ -425,8 +425,8 @@ export default async function mount(el, params) {
   function holderRows(rows, latest) {
     return `<table class="table rows-tall"><thead><tr><th class="left">Trader</th><th class="left">Side</th><th>Position</th><th>Profit</th><th>Entry</th><th>${latest ? "Opened" : "Held for"}</th><th></th></tr></thead><tbody>${rows.map((h) => {
       const pnl = Number(h.pnl), at = h.openedAt;
-      return `<tr class="link" data-href="${esc(positionPath(h))}">
-        <td class="left">${person(h.address, undefined, { size: 32, via: false, link: false })}</td>
+      return `<tr class="link" data-open="${esc(h.address)}">
+        <td class="left">${person(h.address, undefined, { size: 32, via: false })}</td>
         <td class="left"><i class="badge-side ${h.side}">${lev(h.leverage)} ${h.side === "long" ? "Long" : "Short"}</i></td>
         <td>${fmtUsd(Number(h.size))}<small>${h.units == null ? "" : `${Number(h.units).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${symbol}`}</small></td>
         <td class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${fmtUsd(pnl, { sign: true })}<small class="${pnl > 0 ? "up" : pnl < 0 ? "down" : "muted"}">${h.pnlPercent == null ? "" : `${h.pnlPercent >= 0 ? "▲" : "▼"} ${Math.abs(Number(h.pnlPercent)).toFixed(2)}%`}</small></td>
@@ -463,9 +463,12 @@ export default async function mount(el, params) {
       const rows = state.leaders;
       if (!rows) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
       if (!rows.length) { host.innerHTML = `<div class="bnote">No one has traded ${symbol} here yet this week.</div>`; return; }
-      host.innerHTML = `<table class="table"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th></tr></thead><tbody>${rows.map((t, i) => `<tr>
-        <td class="rank">${i + 1}</td><td class="left"><span class="tface"><i style="background:${gradient(t.owner)}"></i><span class="mono">${esc(short(t.owner))}</span></span></td>
-        <td class="${t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : ""}">${fmtUsd(t.pnl, { sign: true })}</td><td>${fmtUsd(t.volume, { compact: true })}</td></tr>`).join("")}</tbody></table>`;
+      host.innerHTML = `<table class="table rows-tall"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th><th></th></tr></thead><tbody>${rows.map((t, i) => `<tr class="link" data-open="${esc(t.owner)}">
+        <td class="rank">${i + 1}</td><td class="left">${person(t.owner, undefined, { size: 32, via: false })}</td>
+        <td class="${t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : ""}">${fmtUsd(t.pnl, { sign: true })}</td><td>${fmtUsd(t.volume, { compact: true })}</td>
+        <td><button class="btn btn-ghost btn-xs" type="button" data-follow="${esc(t.owner)}">${isFollowing(t.owner) ? "Following" : "Follow"}</button></td></tr>`).join("")}</tbody></table>`;
+      hydratePeople(host);
+      Promise.all(rows.slice(0, 25).map((t) => identity(t.owner))).then(() => { if (state.tab === "leaders") hydratePeople(host); });
       return;
     }
     hint.textContent = "";
@@ -600,8 +603,8 @@ export default async function mount(el, params) {
     if (follow) { toggleFollow(follow.dataset.follow, knownIdentity(follow.dataset.follow)?.name ?? null); follow.textContent = isFollowing(follow.dataset.follow) ? "Following" : "Follow"; return; }
     const face = event.target.closest("[data-face]");
     if (face) { const h = state.holders?.rows.find((x) => x.address === face.dataset.face); if (h) navigate(positionPath(h)); return; }
-    const row = event.target.closest("tr.link[data-href]");
-    if (row && !event.target.closest("a")) { navigate(row.dataset.href); return; }
+    const row = event.target.closest("tr.link[data-open]");
+    if (row && !event.target.closest("a, button")) { openPerson(row.dataset.open); return; }
     const faces = event.target.closest("[data-faces]");
     if (faces) {
       state.faces = !state.faces;

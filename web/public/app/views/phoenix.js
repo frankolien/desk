@@ -1,4 +1,4 @@
-import { $, $$, esc, api, poll, fmtUsd, markets, navigate, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, hydratePeople, person, toast, logo } from "../app.js";
+import { openPerson, $, $$, esc, api, poll, fmtUsd, markets, navigate, chartOptions, candleOptions, volumeColor, chartLegend, connectedWallet, hydratePeople, person, toast, logo } from "../app.js";
 import { isFollowing, toggleFollow } from "../follows.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, toggleWatching } from "../discover.js";
@@ -47,7 +47,7 @@ export default async function mount(el, params) {
   const state = {
     mode: chartMode(),
     market: null, detail: null, missing: false, side: query.side === "short" ? "short" : "long", leverage: Number(query.leverage) || 5,
-    bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m", account: null, traders: null, tab: "position", stab: "book", book: null, fills: null,
+    bar: BARS.some(([b]) => b === savedBar) ? savedBar : "15m", account: null, traders: null, tab: "leaders", stab: "book", book: null, fills: null,
     chart: null, series: null, volume: null, legend: null, bars: [], lines: [], loads: 0,
     working: false, closing: false, problem: "", progress: "",
     covers: query.cover != null, offer: null, coverProblem: "", span: null, offerFor: "",
@@ -95,9 +95,9 @@ export default async function mount(el, params) {
       </section>
       <section class="pane bpane">
         <div class="bhead" role="tablist">
-          <button type="button" data-tab="position" aria-selected="true">Position</button>
+          <button type="button" data-tab="leaders" aria-selected="true">Top traders</button>
+          <button type="button" data-tab="position" aria-selected="false">Position</button>
           <button type="button" data-tab="positions" aria-selected="false">All positions</button>
-          <button type="button" data-tab="leaders" aria-selected="false">Top traders</button>
           <button type="button" data-tab="about" aria-selected="false">About</button>
           <span class="gap"></span><span class="hint" data-hint></span>
         </div>
@@ -332,7 +332,7 @@ export default async function mount(el, params) {
       const rows = state.traders;
       if (!rows) { host.innerHTML = `<div class="bnote pulse">Reading…</div>`; return; }
       if (!rows.length) { host.innerHTML = `<div class="bnote">Phoenix's best ${esc(symbol)} traders this week are still being worked out. Check back in a minute.</div>`; return; }
-      host.innerHTML = `<table class="table"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th><th></th></tr></thead><tbody>${rows.map((t, i) => `<tr>
+      host.innerHTML = `<table class="table"><thead><tr><th class="rank">#</th><th class="left">Trader</th><th>Profit</th><th>Volume</th><th></th></tr></thead><tbody>${rows.map((t, i) => `<tr class="link" data-open="${esc(t.owner)}">
         <td class="rank">${i + 1}</td><td class="left">${person(t.owner, undefined, { size: 28, via: false })}</td>
         <td class="${t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : ""}">${fmtUsd(t.pnl, { sign: true })}</td><td>${fmtUsd(t.volume, { compact: true })}</td>
         <td><button class="btn btn-ghost btn-xs" type="button" data-follow="${esc(t.owner)}">${isFollowing(t.owner) ? "Following" : "Follow"}</button></td></tr>`).join("")}</tbody></table>`;
@@ -561,6 +561,8 @@ export default async function mount(el, params) {
     }
     const tab = event.target.closest("[data-tab]");
     if (tab) { state.tab = tab.dataset.tab; q("[data-table]").scrollTop = 0; paintTable(); return; }
+    const row = event.target.closest("tr.link[data-open]");
+    if (row && !event.target.closest("a, button")) { openPerson(row.dataset.open); return; }
     const follow = event.target.closest("[data-follow]");
     if (follow) { toggleFollow(follow.dataset.follow, null); follow.textContent = isFollowing(follow.dataset.follow) ? "Following" : "Follow"; return; }
     const star = event.target.closest("[data-star]");
