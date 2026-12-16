@@ -8,7 +8,7 @@ import { MAJORS, hyperliquid, noteMarkets, onLive, perpLimits, perpMarket, perpP
 import { mountPositions } from "../positions.js";
 import { isUnlocked } from "../session.js";
 import { Refused, openPerp } from "../trading.js";
-import { chartMode, lineColors, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode } from "../chartmode.js";
+import { chartMode, lineColors, modeButtons, priceSeries, seriesData, seriesPoint, setChartMode, showLatest } from "../chartmode.js";
 
 const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
 const SPANS = { day: "Today", week: "This week", month: "This month" };
@@ -636,7 +636,7 @@ export default async function mount(el, params) {
       try { localStorage.setItem(BAR_KEY, state.bar); } catch {}
       $$("[data-bar]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.bar === state.bar)));
       state.bars = [];
-      loadCandles().then(() => state.chart?.timeScale().scrollToRealTime());
+      loadCandles().then(() => showLatest(state.chart, state.bars.length));
       return;
     }
     const tab = event.target.closest("[data-tab]");

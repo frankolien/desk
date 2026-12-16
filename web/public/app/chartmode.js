@@ -38,3 +38,9 @@ export function lineColors(bars = []) {
 
 export const seriesData = (bars, mode) => (mode === "line" ? bars.map((b) => ({ time: b.time, value: b.close })) : bars);
 export const seriesPoint = (bar, mode) => (mode === "line" ? { time: bar.time, value: bar.close } : bar);
+
+/// After a change of interval: the newest candles, not wherever the last interval's view was.
+export function showLatest(chart, count, bars = 120) {
+  if (!chart || !count) return;
+  chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - bars), to: count + 4 });
+}
