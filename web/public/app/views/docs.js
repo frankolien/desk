@@ -12,7 +12,7 @@ const SECTIONS = [
       <li>Press <b>Sign in</b> at the top right.</li>
       <li>Choose <b>Create an account</b> to make a passkey, or <b>Sign in with your passkey</b> if you already use Desk on your iPhone. Face ID, Touch ID or your device's screen lock confirms it.</li>
       <li>Add dollars to your balance (see Deposit).</li>
-      <li>Open <a href="/app/perps" data-link>Perps</a> or <a href="/app/predict" data-link>Predictions</a> and place a trade. The first press unlocks your key for the session; trades after that are one press each.</li>
+      <li>Open <a href="/app/perps" data-link>Perps</a> or <a href="/app/predict" data-link>Predictions</a> and place a trade. You sign in with your passkey once; after that, trades and bets are one press each, with no passkey, on this browser.</li>
     </ol>
     <p>You can also watch any address without signing in: <b>Sign in</b> › <b>Watch an address</b>.</p>`],
   ["deposit", "Deposit", `
@@ -40,16 +40,16 @@ const SECTIONS = [
       <li>Open an event from the <a href="/app/predict" data-link>board</a>, pick an answer and Yes or No, and the amount. The ticket shows how many shares you get and what they pay.</li>
       <li><b>Up or Down</b> asks whether Bitcoin, Ethereum, Solana or XRP ends a 5 or 15 minute round higher than it started. Rounds settle on Chainlink's price, the same feed the page shows.</li>
       <li>The smallest bet is $5. Bets are built while the ticket is open, so a press only signs and sends.</li>
-      <li>Winnings are collected into your balance for you while your session is unlocked; any left waiting have a Collect button in your positions.</li>
+      <li>Winnings are collected into your balance for you while you're signed in; any left waiting have a Collect button in your positions.</li>
     </ul>`],
   ["withdraw", "Withdraw", `
     <p>Your dollars are USDC at your own Solana address, so they can be sent anywhere. Use <b>Send</b> in the Desk app to move them to any address, on Solana or another chain.</p>`],
   ["keys", "Keys and safety", `
     <ul>
-      <li>Your passkey produces the key that signs your trades, on your device. In the browser it is held in memory only while your session is unlocked, and is never stored or sent anywhere. The web app and the iPhone app derive the same account.</li>
+      <li>Your passkey produces the key that signs your trades, on your device. In the browser it is kept on this device only, encrypted under a key the browser never lets anyone read out, so you aren't asked again. It is never sent anywhere. The web app and the iPhone app derive the same account.</li>
       <li>Desk's server builds transactions but holds no key, so it can't trade for you.</li>
       <li>Every transaction is checked twice: by the server before it's offered, and by your device before it's signed. Only the programs that trade needs may run, and it may only pay your own accounts.</li>
-      <li>A session locks itself after fifteen minutes without a touch, or when the tab closes. Lock it sooner from the account menu at the top right.</li>
+      <li>You stay signed in on a browser for 30 days. Lock or Sign out from the account menu at the top right forgets the keys there, and the next trade asks for your passkey again. In the iPhone app, sending money out always asks for Face ID.</li>
     </ul>`],
   ["fees", "Fees", `
     <ul>

@@ -1,6 +1,6 @@
 import { isFollowing, startFollows, toggleFollow } from "./follows.js";
 import { PasskeyError, RP_ORIGIN, createPasskey, passkeysAvailable, signInWithPasskey } from "./passkey.js";
-import { isUnlocked, lock, onSession, session, unlockWithPRF } from "./session.js";
+import { isUnlocked, lock, onSession, restoreSession, session, unlockWithPRF } from "./session.js";
 import { deriveSolanaKey } from "./keys.js";
 import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
 import { startBalances } from "./balance.js";
@@ -397,7 +397,7 @@ function paintWalletButton() {
     ? `<span class="logo logo-28"><img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback></span>`
     : `<span class="logo logo-28" style="background:linear-gradient(135deg,hsl(${hue(wallet.address)} 60% 45%),hsl(${(hue(wallet.address) + 40) % 360} 60% 30%))"></span>`;
   button.className = "wallet-pill";
-  const key = wallet.via === "passkey" ? `<i class="key ${isUnlocked() ? "on" : "off"}" title="${isUnlocked() ? "Keys in memory. Lock from the menu." : "Locked. Unlock with your passkey to trade."}"></i>` : "";
+  const key = wallet.via === "passkey" ? `<i class="key ${isUnlocked() ? "on" : "off"}" title="${isUnlocked() ? "Signed in on this browser. Lock from the menu." : "Locked. Unlock with your passkey to trade."}"></i>` : "";
   button.innerHTML = `${face}${id?.name ? `<span>${esc(id.name)}</span>` : wallet.via === "passkey" ? `<span>Account</span>` : `<span class="addr">${esc(short(wallet.address))}</span>`}${key}<svg width="14" height="14" style="color:var(--muted);transform:rotate(90deg)"><use href="#i-chevron"/></svg>`;
   const menu = $("#wallet-menu");
   if (menu) {
@@ -430,6 +430,8 @@ function startWallet() {
   // A page that needs the keys (the ticket, a Close button) asks for the passkey this way.
   document.addEventListener("desk:unlock", () => { if (wallet?.via === "passkey" || !wallet) { if (!wallet) open(); passkeyFlow("signin"); } });
   if (new URLSearchParams(location.search).get("signin")) setTimeout(open, 300);
+  // Signed in before on this browser: the keys come back with no prompt.
+  if (wallet?.via === "passkey" && !isUnlocked()) restoreSession(wallet.address);
 
   /// The passkey ceremony, then the keys into memory, then the account on screen. A browser
   /// that will not use Desk's passkey from this origin is sent to the relying party's own.
@@ -449,7 +451,7 @@ function startWallet() {
       // Unlocking the account already on screen stays on the page; a new account lands on its portfolio.
       if (wallet?.address?.toLowerCase() === current.address.toLowerCase()) { setWallet({ ...wallet, via: "passkey", solana, at: Date.now() }); close(); }
       else adopt(current.address, "passkey", solana, { stay: true });
-      toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · keys stay in this tab until you lock` });
+      toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · you stay signed in here until you lock or sign out` });
     } catch (error) {
       if (error instanceof PasskeyError && error.code === "origin") {
         note.innerHTML = `This browser only uses Desk's passkey on its home address. <a href="${RP_ORIGIN}${location.pathname}?signin=1" style="text-decoration:underline">Continue there</a>.`;
