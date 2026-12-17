@@ -1014,7 +1014,7 @@ struct HomeScreen: View {
 
     private var sessionRow: some View {
         Button {
-            Task { if model.isKeyUnlocked { await model.lock() } else { _ = await model.unlock() } }
+            Task { if model.isKeyUnlocked { await model.lockKeys() } else { _ = await model.unlock() } }
         } label: {
             HStack(spacing: 12) {
                 MonochromeSymbolMark(symbol: model.isKeyUnlocked ? "faceid" : "lock.fill", size: 40)

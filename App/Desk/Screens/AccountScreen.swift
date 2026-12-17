@@ -422,7 +422,7 @@ struct AccountScreen: View {
 
     private func toggleTradingKey() {
         if model.isKeyUnlocked {
-            Task { await model.lock() }
+            Task { await model.lockKeys() }
         } else {
             Task { _ = await model.unlock() }
         }
