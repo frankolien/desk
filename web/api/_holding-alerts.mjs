@@ -49,11 +49,11 @@ export function carryTold(fresh, previous) {
 /// How many whole steps the price sits from the anchor, signed. A new step counts once the price
 /// is a third of a step past its line, so hovering on a line never rings twice; a jump of two
 /// steps counts at once. Coming back within half a step of the price paid is "even".
-export function stepLevel(alert, price, told = alert.told ?? 0) {
+export function stepLevel(alert, price, told = alert.told ?? 0, past = 0.34) {
   const raw = (price / alert.anchor - 1) / alert.step;
   const level = (raw >= 0 ? Math.floor(raw) : Math.ceil(raw)) || 0;
   if (level === told) return told;
-  const margin = Math.abs(raw - level) >= 0.34 || Math.abs(level - told) >= 2;
+  const margin = Math.abs(raw - level) >= past || Math.abs(level - told) >= 2;
   if (level === 0) return told !== 0 && Math.abs(raw) <= 0.5 ? 0 : told;
   const away = Math.abs(level) > Math.abs(told) && (told === 0 || Math.sign(level) === Math.sign(told));
   const flipped = told !== 0 && Math.sign(level) !== Math.sign(told);

@@ -60,15 +60,26 @@ const refusal = (status, error, reason) => ({ status, body: { error, reason } })
 const num = (value) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
 const ui = (amount) => num(amount?.ui ?? amount);
 
-async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 12_000 } = {}) {
-  const response = await fetchImpl(API + path, {
-    method, signal: AbortSignal.timeout(timeoutMs),
-    headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const json = await response.json().catch(() => null);
-  return { ok: response.ok, status: response.status, json };
+/// Phoenix limits requests per IP, which Desk's background jobs share with people trading, so a
+/// 429 is waited out (its Retry-After, at most 3 s) and tried again twice before it counts.
+async function call(fetchImpl, path, { method = "GET", body, timeoutMs = 12_000, sleep = wait } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchImpl(API + path, {
+      method, signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (response.status === 429 && attempt < 2) {
+      const after = Number(response.headers?.get?.("retry-after"));
+      await sleep(Math.min(3_000, after > 0 ? after * 1_000 : 800 * (attempt + 1)));
+      continue;
+    }
+    const json = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, json };
+  }
 }
+
+const BUSY = "Phoenix is busy right now. Try again in a few seconds.";
 
 let sdk;
 const client = () => (sdk ??= createPhoenixClient({ apiUrl: API, rpcUrl: process.env.SOLANA_RPC || "https://api.mainnet-beta.solana.com", exchangeMetadata: { stream: false } }));
@@ -157,13 +168,43 @@ const decimal = (lots, decimals) => Number(lots) / 10 ** decimals;
 /// The owner's Phoenix account: whether it exists, the dollars sitting in it outside any trade,
 /// and each isolated position with what closing it would pay.
 export async function account({ fetchImpl = fetch, owner }) {
-  const { ok, json } = await call(fetchImpl, `/v1/trader/state/${owner}`);
-  if (!ok || !json?.snapshot) throw new Error("phoenix trader");
+  let ok = false, json = null, status = 0;
+  for (let attempt = 0; attempt < 3 && !(ok && json?.snapshot); attempt++) {
+    if (attempt) await wait(400 * attempt);
+    ({ ok, json, status } = await call(fetchImpl, `/v1/trader/state/${owner}`, { timeoutMs: 8_000 }).catch((error) => ({ ok: false, json: null, status: error?.name ?? "error" })));
+  }
+  if (!ok || !json?.snapshot) throw new Error(`phoenix trader ${status}`);
   const snapshot = json.snapshot;
   const registered = snapshot.capabilities?.state !== "uninitialized" && (snapshot.subaccounts ?? []).length > 0;
   const [list, wallet] = await Promise.all([markets({ fetchImpl }).catch(() => []), holdings({ fetchImpl, owner }).catch(() => null)]);
-  const bySymbol = new Map(list.map((m) => [m.symbol, m]));
   const cross = (snapshot.subaccounts ?? []).find((s) => s.subaccountIndex === 0);
+  const positions = positionsOf(snapshot, list);
+  const sol = wallet?.sol ?? null;
+  return {
+    registered,
+    idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
+    usdc: wallet ? Math.floor(wallet.usdc * 100) / 100 : null,
+    sol,
+    // What a trade needs moved across on top of its stake: SOL for the account the first time.
+    setUp: sol != null && sol >= (registered ? SOL_TO_TRADE : SOL_TO_REGISTER) ? 0 : SETUP_USD,
+    positions,
+  };
+}
+
+/// Only the open positions, in one read of the trader's state: for the alerts round, which
+/// reads many owners and needs neither the wallet nor a retry. Without prices it fails rather
+/// than mark every position at its entry.
+export async function positions({ fetchImpl = fetch, owner }) {
+  const [state, list] = await Promise.all([
+    call(fetchImpl, `/v1/trader/state/${owner}`, { timeoutMs: 8_000 }),
+    markets({ fetchImpl }),
+  ]);
+  if (!state.ok || !state.json?.snapshot) throw new Error(`phoenix trader ${state.status}`);
+  return positionsOf(state.json.snapshot, list);
+}
+
+function positionsOf(snapshot, list) {
+  const bySymbol = new Map(list.map((m) => [m.symbol, m]));
   const positions = [];
   for (const sub of snapshot.subaccounts ?? []) {
     for (const p of sub.positions ?? []) {
@@ -185,16 +226,7 @@ export async function account({ fetchImpl = fetch, owner }) {
       });
     }
   }
-  const sol = wallet?.sol ?? null;
-  return {
-    registered,
-    idle: ui(cross?.margin?.withdrawableQuoteCollateral) ?? 0,
-    usdc: wallet ? Math.floor(wallet.usdc * 100) / 100 : null,
-    sol,
-    // What a trade needs moved across on top of its stake: SOL for the account the first time.
-    setUp: sol != null && sol >= (registered ? SOL_TO_TRADE : SOL_TO_REGISTER) ? 0 : SETUP_USD,
-    positions,
-  };
+  return positions;
 }
 
 /// SOL for the wallet, bought with its own USDC in a swap a market maker pays the fee for.
@@ -255,8 +287,8 @@ export function phoenixRefusal(transaction, owner, { onboarder = null } = {}) {
 }
 
 async function register({ fetchImpl, rpc, owner }) {
-  const { ok, json } = await call(fetchImpl, "/v1/exchange/build-register-ixs", { method: "POST", body: { traderAuthority: owner, txFeePayer: owner } });
-  if (!ok || !Array.isArray(json?.instructions)) return refusal(502, "Phoenix couldn't set up your account right now.", "unavailable");
+  const { ok, status, json } = await call(fetchImpl, "/v1/exchange/build-register-ixs", { method: "POST", body: { traderAuthority: owner, txFeePayer: owner } });
+  if (!ok || !Array.isArray(json?.instructions)) return refusal(status === 429 ? 503 : 502, status === 429 ? BUSY : "Phoenix couldn't set up your account right now.", status === 429 ? "busy" : "unavailable");
   const transaction = await compile({ rpc, owner, instructions: json.instructions });
   const wrong = phoenixRefusal(transaction, owner, { onboarder: json.traderOnboarder });
   if (wrong) return { status: 502, body: { error: "The setup didn't match what was asked. Nothing was signed.", reason: "mismatch", detail: wrong } };
@@ -273,10 +305,11 @@ async function moveDollars({ rpc, owner, usdc, direction }) {
 }
 
 async function isolatedOrder({ fetchImpl, rpc, owner, body }) {
-  const { ok, json } = await call(fetchImpl, "/v1/ix/place-isolated-market-order-enhanced", {
+  const { ok, status, json } = await call(fetchImpl, "/v1/ix/place-isolated-market-order-enhanced", {
     method: "POST",
     body: { ...body, authority: owner, flightBuilderAuthority: BUILDER.authority, flightFeeCollectorTrader: BUILDER.trader },
   });
+  if (status === 429) return { refused: refusal(503, BUSY, "busy") };
   if (!ok || !Array.isArray(json?.instructions)) return { refused: refusal(ok ? 502 : 400, said(json) || "Phoenix couldn't build this trade.", "refused") };
   const transaction = await compile({ rpc, owner, instructions: json.instructions });
   const wrong = phoenixRefusal(transaction, owner);
@@ -344,7 +377,8 @@ export async function send({ fetchImpl = fetch, rpc = solanaRpc(undefined, fetch
   const wrong = phoenixRefusal(transaction, owner, { onboarder: step === "register" ? onboarder : null });
   if (wrong) return refusal(400, "That isn't a Phoenix step for this account.", "invalid");
   if (step === "register") {
-    const { ok, json } = await call(fetchImpl, "/v1/exchange/send-register-ixs", { method: "POST", timeoutMs: 30_000, body: { traderAuthority: owner, txFeePayer: owner, transaction } });
+    const { ok, status, json } = await call(fetchImpl, "/v1/exchange/send-register-ixs", { method: "POST", timeoutMs: 30_000, body: { traderAuthority: owner, txFeePayer: owner, transaction } });
+    if (status === 429) return refusal(503, BUSY, "busy");
     if (!ok || !json?.signature) return refusal(502, said(json) || "Phoenix didn't open your account. Nothing was spent.", "rejected");
     return { status: 200, body: { signature: String(json.signature) } };
   }
@@ -445,7 +479,7 @@ const WEEK_MS = 7 * 86_400_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /// One trader's fills, honouring Phoenix's Retry-After: its anonymous limits are low.
-async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
+export async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const response = await fetchImpl(`${API}/v1/trader/${wallet}/trades-history?limit=1000`, { signal: AbortSignal.timeout(15_000), headers: { accept: "application/json" } });
     if (response.status === 429) { await sleep((Number(response.headers?.get?.("retry-after")) || 2) * 1000 + 250); continue; }
@@ -454,6 +488,39 @@ async function historyOf(fetchImpl, wallet, { sleep = wait } = {}) {
     return Array.isArray(body?.data) ? body.data : null;
   }
   return null;
+}
+
+/// A trader's fills as positions, one market and sub-account at a time: a position opens on the
+/// fill from flat and closes on the one back to flat, and a flip closes one and opens the next.
+export function phoenixCycles(fills) {
+  const closed = [], open = new Map();
+  const ordered = (Array.isArray(fills) ? fills : []).filter((f) => f?.marketSymbol && Date.parse(f.timestamp)).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const f of ordered) {
+    const before = num(f.baseLotsBefore) ?? 0, after = num(f.baseLotsAfter) ?? 0, at = Date.parse(f.timestamp);
+    const key = `${f.marketSymbol}:${f.subaccountIndex ?? 0}`, usd = Math.abs(num(f.virtualQuoteLotsDelta) ?? 0), price = num(f.price);
+    const flips = before !== 0 && after !== 0 && Math.sign(after) !== Math.sign(before);
+    let cycle = open.get(key);
+    if (!cycle) {
+      cycle = { market: f.marketSymbol, subaccount: f.subaccountIndex ?? 0, side: (before === 0 ? after : before) > 0 ? "long" : "short", openedAt: before === 0 ? at : null, closedAt: null, pnl: 0, peak: 0, fills: [] };
+      open.set(key, cycle);
+    }
+    // A flip's dollars are split between the close and the open, by lots.
+    const share = flips ? Math.abs(before) / Math.abs(after - before) : 1;
+    cycle.pnl += (num(f.realizedPnl) ?? 0) - (num(f.fees) ?? 0);
+    const unit = price ?? (Math.abs(after - before) ? usd / Math.abs(after - before) : 0);
+    cycle.peak = Math.max(cycle.peak, Math.abs(before) * unit, Math.abs(after) * unit);
+    const label = before === 0 ? "Opened" : after === 0 || flips ? "Closed" : Math.abs(after) > Math.abs(before) ? "Added" : "Reduced";
+    const side = after > before ? "buy" : "sell";
+    cycle.fills.push({ at, label, side, usd: Math.round(usd * share * 100) / 100, price, tx: f.signature ? String(f.signature) : null });
+    if (after === 0 || flips) {
+      cycle.closedAt = at;
+      cycle.pnl = Math.round(cycle.pnl * 100) / 100;
+      closed.push(cycle);
+      open.delete(key);
+      if (flips) open.set(key, { market: f.marketSymbol, subaccount: f.subaccountIndex ?? 0, side: after > 0 ? "long" : "short", openedAt: at, closedAt: null, pnl: 0, peak: Math.abs(after) * unit, fills: [{ at, label: "Opened", side, usd: Math.round(usd * (1 - share) * 100) / 100, price, tx: null }] });
+    }
+  }
+  return { closed, open: [...open.values()] };
 }
 
 /// Phoenix ranks traders across the whole exchange, never per market, and its market fills

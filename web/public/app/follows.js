@@ -1,4 +1,6 @@
 import { $, api, esc, short, knownIdentity, person, toast, handoff, fmtUsd, ago, navigate, hydratePeople } from "./app.js";
+import { me, storedToken, tracked } from "./social.js";
+import { isUnlocked } from "./session.js";
 
 // Following on the web: a list of traders kept in this browser, and alerts about their
 // trades delivered to this browser through its push service. The server treats the browser
@@ -6,9 +8,12 @@ import { $, api, esc, short, knownIdentity, person, toast, handoff, fmtUsd, ago,
 
 const FOLLOWS_KEY = "desk.web.follows";
 const INSTALL_KEY = "desk.web.alerts-install";
-const MAX_FOLLOWS = 40;
+const MAX_FOLLOWS = 25;
 const FEED_MS = 20_000;
 const EVM = /^0x[0-9a-fA-F]{40}$/;
+const SOLANA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/// EVM addresses are kept lowercase; a Solana address is case-sensitive.
+const keyOf = (address) => { const text = String(address ?? ""); return EVM.test(text) ? text.toLowerCase() : SOLANA.test(text) ? text : null; };
 const VERBS = { opened: "Opened", flipped: "Flipped", added: "Added to", reduced: "Trimmed", closed: "Closed" };
 
 const state = { follows: load(), subscribed: false, offered: false, worker: null, feed: null, feedTimer: null };
@@ -17,16 +22,22 @@ function load() {
   try {
     const rows = JSON.parse(localStorage.getItem(FOLLOWS_KEY) ?? "[]");
     if (!Array.isArray(rows)) return [];
-    return rows
-      .filter((row) => row && EVM.test(row.address ?? ""))
-      .map((row) => ({ address: row.address.toLowerCase(), name: typeof row.name === "string" ? row.name : null, at: Number(row.at) || 0 }))
-      .slice(0, MAX_FOLLOWS);
+    return rows.map(clean).filter(Boolean).slice(0, MAX_FOLLOWS);
   } catch { return []; }
 }
-function save() { try { localStorage.setItem(FOLLOWS_KEY, JSON.stringify(state.follows)); } catch {} }
+function clean(row) {
+  const address = keyOf(row?.address);
+  if (!address) return null;
+  const out = { address, name: typeof row.name === "string" && row.name ? row.name : null, at: Number(row.at) || 0 };
+  // Alert settings made on the phone ride along unchanged.
+  if (Number.isFinite(Number(row.minUsd)) && row.minUsd != null) out.minUsd = Number(row.minUsd);
+  if (typeof row.firstBuysOnly === "boolean") out.firstBuysOnly = row.firstBuysOnly;
+  return out;
+}
+function save() { try { localStorage.setItem(FOLLOWS_KEY, JSON.stringify(state.follows)); } catch {} saveToAccount(); }
 
 export const follows = () => state.follows.slice();
-export const isFollowing = (address) => state.follows.some((row) => row.address === String(address ?? "").toLowerCase());
+export const isFollowing = (address) => { const key = keyOf(address); return Boolean(key) && state.follows.some((row) => row.address === key); };
 export const supported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const permission = () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission);
 export const alertsOn = () => permission() === "granted" && state.subscribed;
@@ -86,7 +97,9 @@ async function sync(subscription = null) {
   const json = sub.toJSON();
   const names = {};
   for (const row of state.follows) if (row.name) names[row.address] = row.name;
-  return post({ install: secret, web: { endpoint: json.endpoint, keys: json.keys }, traders: state.follows.map((row) => row.address), names });
+  // Push alerts cover EVM wallets; the feed covers both.
+  const traders = state.follows.map((row) => row.address).filter((address) => EVM.test(address));
+  return post({ install: secret, web: { endpoint: json.endpoint, keys: json.keys }, traders, names });
 }
 
 export async function enableAlerts() {
@@ -129,8 +142,8 @@ export async function disableAlerts() {
 }
 
 export function toggleFollow(address, name = null) {
-  const key = String(address ?? "").toLowerCase();
-  if (!EVM.test(key)) return false;
+  const key = keyOf(address);
+  if (!key) return false;
   const was = isFollowing(key);
   const label = name ?? knownIdentity(address)?.name ?? null;
   if (was) state.follows = state.follows.filter((row) => row.address !== key);
@@ -146,6 +159,59 @@ export function toggleFollow(address, name = null) {
   if (alertsOn()) sync().catch(() => {});
   else if (!was && !state.offered && supported() && permission() === "default") { state.offered = true; openAlerts(); }
   return !was;
+}
+
+/// Following a Desk user turns their trade alerts on too, as on the phone; unfollowing turns them off.
+export function setTracked(address, on, name = null) {
+  const key = keyOf(address);
+  if (!key || isFollowing(key) === on) return;
+  if (on) {
+    if (state.follows.length >= MAX_FOLLOWS) return;
+    state.follows = [{ address: key, name: name ?? knownIdentity(address)?.name ?? null, at: Date.now() }, ...state.follows];
+  } else state.follows = state.follows.filter((row) => row.address !== key);
+  save();
+  announce();
+  if (alertsOn()) sync().catch(() => {});
+}
+
+// The list kept under the Desk account (social-tracked), like the phone's TrackedSync. Once per
+// browser and account the saved list is merged in, this browser's rows first; after that every
+// change is saved 1.5 s after the last. Nothing is saved before that merge, so an empty browser
+// can't wipe the saved list.
+const restoredKey = (address) => `desk.web.tracked.restored.${address}`;
+const account = { timer: null, pending: false, restoring: false };
+const restored = (address) => { try { return localStorage.getItem(restoredKey(address)) === "1"; } catch { return false; } };
+
+async function restoreFromAccount() {
+  const address = me();
+  if (!address || account.restoring) return;
+  if (restored(address)) { if (account.pending) saveToAccount(); return; }
+  // Signing needs the keys in memory; without a token or them, this waits for the next unlock.
+  if (!storedToken(address) && !isUnlocked()) return;
+  account.restoring = true;
+  try {
+    const saved = ((await tracked())?.list ?? []).map(clean).filter(Boolean);
+    try { localStorage.setItem(restoredKey(address), "1"); } catch {}
+    const merged = [...state.follows];
+    for (const row of saved) if (!merged.some((held) => held.address === row.address)) merged.push(row);
+    if (merged.length !== state.follows.length) {
+      state.follows = merged.slice(0, MAX_FOLLOWS);
+      try { localStorage.setItem(FOLLOWS_KEY, JSON.stringify(state.follows)); } catch {}
+      announce();
+      if (alertsOn()) sync().catch(() => {});
+    }
+    if (state.follows.length !== saved.length) saveToAccount();
+  } catch {} finally { account.restoring = false; }
+}
+
+function saveToAccount() {
+  const address = me();
+  if (!address || !restored(address)) return;
+  clearTimeout(account.timer);
+  account.timer = setTimeout(async () => {
+    const list = state.follows.map((row) => ({ address: row.address, name: (row.name ?? "").slice(0, 24), minUsd: row.minUsd ?? 250, firstBuysOnly: row.firstBuysOnly ?? false }));
+    try { await tracked(list); account.pending = false; } catch { account.pending = true; }
+  }, 1500);
 }
 
 function announce() {
@@ -245,6 +311,9 @@ function feedHTML() {
 
 export function startFollows() {
   paintBell();
+  document.addEventListener("session", restoreFromAccount);
+  document.addEventListener("wallet", restoreFromAccount);
+  restoreFromAccount();
   // The list lives in the markets panel's Following tab, which comes and goes.
   document.addEventListener("click", (event) => {
     if (!event.target.closest("#alerts")) return;

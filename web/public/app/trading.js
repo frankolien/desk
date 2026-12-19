@@ -1,4 +1,4 @@
-import { PERPS, PREDICTION, QUOTED, SWAPS, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
+import { PERPS, PHOENIX, PREDICTION, QUOTED, SWAPS, Refused, postJSON, signSolana, topUpSolana } from "./bets.js";
 import { deriveSolanaKey } from "./keys.js";
 import { session } from "./session.js";
 
@@ -93,6 +93,91 @@ export function closePerp(position) {
     const trade = await postJSON("/api/market-snapshot?view=perp-close", { owner: key.address, position });
     await postJSON("/api/market-snapshot?view=perp-send", { transaction: signSolana(trade.transaction, key, PERPS), action: trade.action });
     return trade;
+  });
+}
+
+// ---------- Phoenix ----------
+
+const phoenixAccount = async (who) => {
+  const response = await fetch(`/api/market-snapshot?view=phx-account&owner=${who}`, { cache: "no-store" }).catch(() => null);
+  return response?.ok ? response.json().catch(() => null) : null;
+};
+
+/// Waits until Phoenix's view of the account shows what a sent step did (the phone's waitForStep).
+async function phoenixLanded(step, who, before) {
+  for (let i = 0; i < 20; i += 1) {
+    await wait(1_200);
+    const now = await phoenixAccount(who);
+    if (!now) continue;
+    if (step === "fuel" && (now.setUp === 0 || (now.sol ?? 0) > (before?.sol ?? 0) + 0.001)) return;
+    if (step === "register" && now.registered) return;
+    if (step === "deposit" && now.idle > (before?.idle ?? 0) + 0.009) return;
+    if (step === "close" && (now.positions.length < (before?.positions?.length ?? 0) || now.idle > (before?.idle ?? 0) + 0.009)) return;
+    if (!["fuel", "register", "deposit", "close"].includes(step)) return;
+  }
+  throw new Refused("Phoenix is taking longer than usual. Your money is safe; try again in a moment.");
+}
+
+/// Opens an isolated Phoenix position, as the phone does: dollars moved across if the Solana
+/// side is short, then each step signed as the server builds it (SOL for fees, the account the
+/// first time, the dollars it needs, the order), each landing before the next is built. With
+/// `cover`, the price-touch market is bought after, under the same unlock.
+export function openPhoenix({ symbol, side, usd, leverage, cover = null, progress = () => {} }) {
+  return withKey(async (key, current) => {
+    const who = key.address;
+    let account = await phoenixAccount(who);
+    if (!account || account.usdc == null) throw new Refused("Your balance couldn't be read just now, so nothing was moved. Try again in a moment.");
+    const needs = Math.max(0, usd - (account.idle ?? 0)) + (cover ? cover.usd : 0) + (account.setUp ?? 0);
+    if (needs - account.usdc > 0.005) {
+      await topUpSolana({ current, owner: who, short: needs - account.usdc, progress, arrived: async () => ((await phoenixAccount(who))?.usdc ?? 0) >= needs - 0.005 });
+      account = await phoenixAccount(who);
+    }
+    let trade = null;
+    for (let i = 0; i < 6 && !trade; i += 1) {
+      const step = await postJSON("/api/market-snapshot?view=phx-open", { owner: who, symbol, side, usd, leverage });
+      if (!step.transaction) break;
+      if (step.step === "fuel") {
+        progress("Setting up…");
+        await postJSON("/api/market-snapshot?view=bet-fuel-send", { transaction: signSolana(step.transaction, key, QUOTED), request: step.request ?? "" });
+      } else {
+        progress(step.step === "register" ? "Opening your Phoenix account…" : step.step === "deposit" ? "Moving money to Phoenix…" : "Opening your trade…");
+        await postJSON("/api/market-snapshot?view=phx-send", { owner: who, step: step.step === "order" ? "order" : step.step, transaction: signSolana(step.transaction, key, PHOENIX), ...(step.onboarder ? { onboarder: step.onboarder } : {}) });
+        if (step.step === "order") { trade = step; break; }
+      }
+      await phoenixLanded(step.step, who, account);
+      account = await phoenixAccount(who) ?? account;
+    }
+    if (!trade) throw new Refused("Phoenix didn't take this trade. Nothing was spent on it.");
+    if (!cover) return trade;
+    progress("Covering it…");
+    try {
+      const order = await postJSON("/api/market-snapshot?view=bet-order", { owner: who, event: cover.event, market: cover.market, side: cover.side, usd: cover.usd, price: cover.price, purpose: "protect" });
+      await postJSON("/api/market-snapshot?view=bet-send", { transaction: signSolana(order.transaction, key, PREDICTION) });
+      return { ...trade, covered: true, cover: order };
+    } catch {
+      return { ...trade, covered: false };
+    }
+  });
+}
+
+/// Closes a Phoenix position whole: the position, then its dollars back to the Solana wallet.
+/// Resolves to what it paid back, as the server last estimated it.
+export function closePhoenix({ symbol, progress = () => {} }) {
+  return withKey(async (key) => {
+    const who = key.address;
+    let account = await phoenixAccount(who);
+    let back = null;
+    for (let i = 0; i < 4; i += 1) {
+      const step = await postJSON("/api/market-snapshot?view=phx-close", { owner: who, symbol });
+      if (!step.transaction) break;
+      progress(step.step === "close" ? "Closing…" : "Moving money back…");
+      await postJSON("/api/market-snapshot?view=phx-send", { owner: who, step: step.step, transaction: signSolana(step.transaction, key, PHOENIX) });
+      if (step.step === "close") back = step.receive ?? null;
+      if (step.step === "withdraw") break;
+      await phoenixLanded(step.step, who, account);
+      account = await phoenixAccount(who) ?? account;
+    }
+    return back;
   });
 }
 

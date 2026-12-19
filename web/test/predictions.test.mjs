@@ -82,9 +82,10 @@ test("live and soon: games being played first, then what ends soonest, no price 
 test("history takes four tokens at most and only numbers, and keeps points inside the range", async () => {
   const now = 1_800_000_000_000;
   const asked = [];
-  const fetchImpl = async (url) => { asked.push(url); return new Response(JSON.stringify({ history: [{ t: now / 1000 - 90_000, p: 0.2 }, { t: now / 1000 - 60, p: 0.25 }] })); };
+  const fetchImpl = async (url) => { asked.push(url); return new Response(JSON.stringify({ data: [{ timestamp: now / 1000 - 90_000, price: 0.2 }, { timestamp: now / 1000 - 60, price: 0.25 }] })); };
   const out = await history({ fetchImpl, tokens: "1,2,3,4,5,abc,1", range: "1D", now });
   assert.equal(asked.length, 4);
+  assert.match(String(asked[0]), /^https:\/\/data-api\.polymarket\.com\/v2\/prices-history\?tokenId=1&interval=1d&bucketSeconds=900$/);
   assert.deepEqual(out.series[0].points, [[now / 1000 - 60, 0.25]]);
   assert.equal((await history({ fetchImpl, tokens: "1", range: "bogus", now })).range, "ALL");
   const down = await history({ fetchImpl: async () => { throw new Error("down"); }, tokens: "1", now });

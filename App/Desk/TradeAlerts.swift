@@ -110,6 +110,16 @@ final class TradeAlerts {
     }()
     private static let depositsKey = "desk.alerts.deposits"
     private(set) var depositAlerts = UserDefaults.standard.object(forKey: "desk.alerts.deposits") as? Bool ?? true
+    private static let perpsKey = "desk.alerts.perps"
+    /// Moves on the perps this person holds on Jupiter or Phoenix, read by the server from their Solana address.
+    private(set) var perpAlerts = UserDefaults.standard.object(forKey: "desk.alerts.perps") as? Bool ?? true
+    private static let feedKey = "desk.alerts.feed"
+    /// Now and then, a real trade from the feed: at most two a day, never at night.
+    private(set) var feedAlerts = UserDefaults.standard.object(forKey: "desk.alerts.feed") as? Bool ?? true
+    private static let sentSolanaKey = "desk.alerts.sentSolana"
+    private static let sentZoneKey = "desk.alerts.sentZone"
+    /// The Solana address this person's perps and bets live at, once Desk has learned it.
+    var solanaOwner: String? { me.flatMap { UserDefaults.standard.string(forKey: "desk.predictions.owner." + $0) } }
     private static let dirtyKey = "desk.alerts.needsSync"
     private static let mutedMigratedKey = "desk.alerts.mutedMigrated"
     private static let sentMeKey = "desk.alerts.sentMe"
@@ -243,8 +253,10 @@ final class TradeAlerts {
         await refreshPermission()
         if permission == .allowed { alertFollowed() }
         let wantsAlerts = !alerted.isEmpty || priceAlerts || !TrackedWallets.shared.list.isEmpty || !targets.isEmpty || !holdingAlerts.isEmpty
-            || (me != nil && depositAlerts)
-        if needsSync, deviceToken != nil { scheduleSync() }
+            || (me != nil && (depositAlerts || perpAlerts || feedAlerts))
+        let moved = UserDefaults.standard.string(forKey: Self.sentZoneKey) != TimeZone.current.identifier
+            || UserDefaults.standard.string(forKey: Self.sentSolanaKey) != solanaOwner
+        if needsSync || (moved && lastSyncedAt != nil), deviceToken != nil { scheduleSync() }
         guard (permission == .allowed && wantsAlerts) || !copying.isEmpty else { return }
         UIApplication.shared.registerForRemoteNotifications()
     }
@@ -281,6 +293,43 @@ final class TradeAlerts {
         if on { UIApplication.shared.registerForRemoteNotifications() }
         scheduleSync()
         return true
+    }
+
+    @discardableResult
+    func setPerpAlerts(_ on: Bool) async -> Bool {
+        guard await allowIfTurningOn(on) else { return false }
+        perpAlerts = on
+        UserDefaults.standard.set(on, forKey: Self.perpsKey)
+        if on { UIApplication.shared.registerForRemoteNotifications() }
+        scheduleSync()
+        return true
+    }
+
+    @discardableResult
+    func setFeedAlerts(_ on: Bool) async -> Bool {
+        guard await allowIfTurningOn(on) else { return false }
+        feedAlerts = on
+        UserDefaults.standard.set(on, forKey: Self.feedKey)
+        if on { UIApplication.shared.registerForRemoteNotifications() }
+        scheduleSync()
+        return true
+    }
+
+    private func allowIfTurningOn(_ on: Bool) async -> Bool {
+        guard on else { return true }
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        await refreshPermission()
+        return permission == .allowed
+    }
+
+    /// The Solana address was just learned or changed: the server reads perps from it.
+    func solanaOwnerChanged() {
+        guard UserDefaults.standard.string(forKey: Self.sentSolanaKey) != solanaOwner else { return }
+        if deviceToken != nil { scheduleSync() }
+        else if permission == .allowed, perpAlerts { UIApplication.shared.registerForRemoteNotifications() }
     }
 
     func targets(for market: String) -> [PriceTarget] {
@@ -419,7 +468,8 @@ final class TradeAlerts {
         openedToCopy = false
         openedTrader = nil
         opensProfile = false
-        for key in [Self.storageKey, Self.nicknameKey, Self.tokenKey, Self.primerKey, Self.copyingKey, Self.mutedKey, Self.meKey, Self.sentMeKey] {
+        for key in [Self.storageKey, Self.nicknameKey, Self.tokenKey, Self.primerKey, Self.copyingKey, Self.mutedKey, Self.meKey, Self.sentMeKey,
+                    Self.sentSolanaKey, Self.sentZoneKey] {
             UserDefaults.standard.removeObject(forKey: key)
         }
         deviceToken = nil
@@ -517,6 +567,8 @@ final class TradeAlerts {
         let confirm = confirmOnSync
         let sentTargets = targets
         let sentMe = sendsDeposits ? me : nil
+        let solana = solanaOwner
+        let zone = TimeZone.current.identifier
         #if DEBUG
         let environment = "sandbox"
         #else
@@ -536,8 +588,13 @@ final class TradeAlerts {
             "holdings": holdingAlerts.map { ["chainIndex": $0.chainIndex, "contract": $0.contract, "symbol": $0.symbol, "anchor": $0.anchor, "step": $0.step, "up": $0.up, "down": $0.down] as [String: Any] },
             "confirm": confirm,
             "moves": 2,
+            "perpAlerts": perpAlerts && permission == .allowed,
+            "feedAlerts": feedAlerts && permission == .allowed,
+            "tz": zone,
         ]
         if let sentMe { body["me"] = ["address": sentMe, "networks": ["mainnet", "testnet"]] }
+        if let me { body["account"] = me }
+        if let solana { body["solana"] = solana }
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -563,6 +620,8 @@ final class TradeAlerts {
         needsSync = false
         problem = nil
         UserDefaults.standard.set(sentMe != nil, forKey: Self.sentMeKey)
+        UserDefaults.standard.set(solana, forKey: Self.sentSolanaKey)
+        UserDefaults.standard.set(zone, forKey: Self.sentZoneKey)
         lastSyncedAt = .now
         UserDefaults.standard.set(lastSyncedAt, forKey: Self.lastSyncKey)
     }
@@ -674,7 +733,7 @@ final class DeskAppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UN
     }
 
     #if DEBUG
-    /// `-tap-notification trade|summary|wallet|wallet-buy|price` runs the tap handler at launch
+    /// `-tap-notification trade|summary|wallet|wallet-buy|price|holding|perp|perp-phoenix|feed` runs the tap handler at launch
     /// with the payload the server sends for that alert, the way a cold-start tap would;
     /// `wallet-buy` presses the notification's Buy the Same.
     static func debugTap() {
@@ -687,6 +746,9 @@ final class DeskAppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UN
             "wallet-buy": ["type": "wallet", "event": "buy", "wallet": "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", "token": "0x527d86b0820a72f7dfb937fe1da0c649019b7777", "symbol": "GOCHI", "chainIndex": "143"],
             "price": ["type": "price", "kind": "target", "market": "BTC", "level": 82000.0, "direction": "up", "mark": 82010.5],
             "holding": ["type": "holding", "chainIndex": "143", "token": "0x3bd359c1119da7da1d913d1c4d2b7c461115433a", "symbol": "MON", "direction": "down", "percent": -7.0, "price": 0.0186],
+            "perp": ["type": "perp", "event": "step", "venue": "jupiter", "market": "SOL", "side": "long", "entry": 140.2, "mark": 143.6],
+            "perp-phoenix": ["type": "perp", "event": "warning", "venue": "phoenix", "market": "ETH", "side": "short", "entry": 3000, "mark": 3540],
+            "feed": ["type": "feed", "post": "kol:debug", "owner": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", "kind": "buy", "symbol": "SOL"],
         ]
         guard let desk = payloads[arguments[index + 1]], let data = try? JSONSerialization.data(withJSONObject: desk) else { return }
         Task { @MainActor in
@@ -723,6 +785,16 @@ final class DeskAppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UN
         if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "price",
            let market = desk["market"] as? String {
             await MainActor.run { MarketOpenRequest.shared.open(market) }
+            return
+        }
+        if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "perp",
+           let market = desk["market"] as? String, let venue = desk["venue"] as? String, ["jupiter", "phoenix"].contains(venue) {
+            await MainActor.run { MarketOpenRequest.shared.open(market, venue: venue) }
+            return
+        }
+        if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "feed",
+           let owner = desk["owner"] as? String, !owner.isEmpty {
+            await MainActor.run { FeedOpenRequest.shared.open(owner: owner) }
             return
         }
         if let desk = userInfo["desk"] as? [String: Any], desk["type"] as? String == "wallet",

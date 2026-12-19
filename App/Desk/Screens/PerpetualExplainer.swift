@@ -19,7 +19,7 @@ struct PerpetualExplainer: View {
         Point(symbol: "dial.medium", title: "Leverage cuts both ways",
               body: "$100 at 10× moves like $1,000, up and down."),
         Point(symbol: "exclamationmark.triangle.fill", title: "Liquidation ends it",
-              body: "Move far enough against you and Perpl closes it. No call first."),
+              body: "Move far enough against you and the exchange closes it. No call first."),
         Point(symbol: "clock.arrow.2.circlepath", title: "Funding is the rent",
               body: "On a schedule, one side pays the other to keep the price in line."),
     ]

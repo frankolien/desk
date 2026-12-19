@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MARKETS, checkTrade, close, leaders, marketDetail, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
+import { MARKETS, checkTrade, close, jupiterCycles, leaders, marketDetail, marketHolders, topHolders, decodePosition, CUSTODIES, open, poolSide, protection, record, send, summarizePosition, traderProfile, tradeRow } from "../api/_jupiter-perps.mjs";
 
 const OWNER = "F8uV78sNWXBSWxJwcbp68nscHZfAP3mBN3HzMLXJk7Re";
 const OTHER = "AhHdYm4exzexzUdndkUoj9SQUGq3PA1ruFhTQD5LEKQ7";
@@ -208,4 +208,83 @@ test("a history Jupiter wouldn't hand over is an error, not a trader with no tra
   const retried = await traderProfile({ fetchImpl: once, owner: OWNER, retryMs: 0 });
   assert.equal(retried.status, 200);
   assert.equal(retried.body.week.closes, 1);
+});
+
+test("trades become positions read back from what is open now: opened, added, reduced, closed", () => {
+  const t = (action, size, at, pnl = null, position = "P1", side = "long") => ({ market: "SOL", side, action, size, price: 50, pnl, at, tx: `tx${at}`, position });
+  // Newest first, as Jupiter lists them: a long open now at $300, and an earlier one closed.
+  const trades = [t("Increase", 100, 900), t("Increase", 200, 800), t("Decrease", 150, 500, 30), t("Decrease", 50, 400, -10), t("Increase", 200, 300)];
+  const cycles = jupiterCycles(trades, [{ id: "P1", market: "SOL", side: "long", size: 300 }]);
+  const open = cycles.find((c) => c.closedAt == null), closed = cycles.find((c) => c.closedAt != null);
+  assert.deepEqual(open.fills.map((f) => f.label), ["Added", "Opened"]);
+  assert.equal(open.openedAt, 800_000);
+  assert.deepEqual(closed.fills.map((f) => [f.label, f.side]), [["Closed", "sell"], ["Reduced", "sell"], ["Opened", "buy"]]);
+  assert.deepEqual([closed.openedAt, closed.closedAt, closed.pnl, closed.peak], [300_000, 500_000, 20, 200]);
+  // A short adds with sells; one whose history starts part-way has no opening time.
+  const short = jupiterCycles([t("Decrease", 80, 700, 5, "P2", "short"), t("Increase", 30, 600, null, "P2", "short")], []);
+  assert.deepEqual(short[0].fills.map((f) => [f.label, f.side]), [["Closed", "buy"], ["Added", "sell"]]);
+  assert.equal(short[0].openedAt, null);
+});
+
+test("a market's holders are its top traders' open positions there, largest first, with when each opened", async () => {
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(String(url));
+    if (url.includes("/top-traders")) return reply({ topTradersByPnl: [{ owner: OWNER }, { owner: "bad" }], topTradersByVolume: [{ owner: OTHER }, { owner: OWNER }] });
+    if (url.includes(`walletAddress=${OWNER}`)) return reply({ dataList: [{ positionPubkey: "A", marketMint: MARKETS.SOL.mint, side: "short", size: "1000", entryPrice: "50", collateral: "100", leverage: "10", pnlAfterFeesUsd: "12", createdTime: 1796000000 }, { positionPubkey: "B", marketMint: MARKETS.BTC.mint, side: "long", size: "9000" }] });
+    if (url.includes(`walletAddress=${OTHER}`)) return reply({ dataList: [{ positionPubkey: "C", marketMint: MARKETS.SOL.mint, side: "long", size: "5000", entryPrice: "40" }] });
+    return reply({}, 404);
+  };
+  const out = await topHolders({ fetchImpl, market: "sol", now: Date.parse("2026-12-05T00:00:00Z") });
+  assert.equal(out.status, 200);
+  assert.equal(asked.filter((u) => u.includes("/positions?")).length, 2, "each trader once");
+  assert.deepEqual(out.body.holders.map((h) => [h.address, h.side, h.size, h.units]), [[OTHER, "long", 5000, 125], [OWNER, "short", 1000, 20]]);
+  assert.equal(out.body.holders[1].openedAt, 1796000000000);
+  assert.equal((await marketHolders({ fetchImpl, market: "DOGE", store: null })).status, 400);
+  assert.equal((await topHolders({ fetchImpl: async () => reply({}, 500), market: "SOL" })).status, 502);
+});
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const fromBase58 = (text) => { let n = 0n; for (const c of text) n = n * 58n + BigInt(B58.indexOf(c)); const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; } return Buffer.from(out.length < 32 ? [...Array(32 - out.length).fill(0), ...out] : out); };
+function positionBytes({ owner, side, entry, size, collateral, opened }) {
+  const b = Buffer.alloc(216);
+  fromBase58(owner).copy(b, 8);
+  fromBase58(CUSTODIES.SOL).copy(b, 72);
+  b.writeBigInt64LE(BigInt(opened), 136);
+  b[152] = side === "short" ? 2 : 1;
+  b.writeBigUInt64LE(BigInt(Math.round(entry * 1e6)), 153);
+  b.writeBigUInt64LE(BigInt(Math.round(size * 1e6)), 161);
+  b.writeBigUInt64LE(BigInt(Math.round(collateral * 1e6)), 169);
+  return b;
+}
+
+test("a position account decodes to its owner, side, entry, size and collateral; a closed one to nothing", () => {
+  const p = decodePosition(positionBytes({ owner: OWNER, side: "short", entry: 54.87, size: 540326.81, collateral: 21617.22, opened: 1797430484 }));
+  assert.deepEqual(p, { owner: OWNER, custody: CUSTODIES.SOL, openedAt: 1797430484000, side: "short", entry: 54.87, size: 540326.81, collateral: 21617.22 });
+  assert.equal(decodePosition(positionBytes({ owner: OWNER, side: "long", entry: 50, size: 0, collateral: 0, opened: 1 })), null);
+});
+
+test("holders are everyone open on the market, read from the chain after the answer and kept", async () => {
+  const kept = new Map();
+  const store = { get: async (k) => kept.get(k) ?? null, set: async (k, v, o) => { if (o?.nx && kept.has(k)) return null; kept.set(k, v); return "OK"; }, del: async (k) => kept.delete(k) };
+  const accounts = { A: positionBytes({ owner: OWNER, side: "long", entry: 50, size: 1000, collateral: 100, opened: 1797000000 }), B: positionBytes({ owner: OTHER, side: "short", entry: 60, size: 3000, collateral: 300, opened: 1797000100 }), C: positionBytes({ owner: OTHER, side: "long", entry: 55, size: 0, collateral: 0, opened: 1 }) };
+  const rpc = async (method, params) => {
+    if (method === "getProgramAccounts") {
+      assert.deepEqual(params[1].filters, [{ dataSize: 216 }, { memcmp: { offset: 72, bytes: CUSTODIES.SOL } }]);
+      return Object.entries(accounts).map(([pubkey, b]) => ({ pubkey, account: { data: [b.subarray(161, 169).toString("base64"), "base64"] } }));
+    }
+    return { value: params[0].map((k) => ({ data: [accounts[k].subarray(0, 177).toString("base64"), "base64"] })) };
+  };
+  const jobs = [];
+  const fetchImpl = async (url) => (String(url).includes("/market-stats") ? reply({ price: "55" }) : reply({ topTradersByPnl: [], topTradersByVolume: [] }));
+  const first = await marketHolders({ fetchImpl, market: "SOL", store, rpc, background: (w) => jobs.push(w), now: 1797500000000 });
+  assert.equal(first.status, 200);
+  assert.notEqual(first.body.everyone, true, "nothing read yet: the top traders answer");
+  await Promise.all(jobs);
+  const next = await marketHolders({ fetchImpl, market: "SOL", store, rpc, background: (w) => jobs.push(w), now: Date.now() });
+  assert.equal(next.body.everyone, true);
+  assert.equal(next.body.count, 2);
+  assert.deepEqual(next.body.holders.map((h) => [h.address, h.side, h.size, h.leverage]), [[OTHER, "short", 3000, 10], [OWNER, "long", 1000, 10]]);
+  assert.equal(next.body.holders[1].pnl, 100, "1000 long from 50 at 55");
+  assert.deepEqual(next.body.longs, { count: 1, size: 1000 });
 });

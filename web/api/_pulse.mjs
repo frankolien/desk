@@ -157,6 +157,9 @@ async function heldSmartMoney(store) {
   } catch { return []; }
 }
 
+/// Where the built feed is kept, for the pulse view and the feed push alike.
+export const PULSE_KEY = "swr:pulse:1";
+
 export async function pulse({ fetchImpl = fetch, store = null, now = Date.now() }) {
   const [bettors, perpBoard, smart, items, shared, kols] = await Promise.all([
     betLeaders({ fetchImpl }).then((b) => b.traders.slice(0, BETTORS)).catch(() => []),

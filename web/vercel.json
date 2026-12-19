@@ -22,6 +22,14 @@
   },
   "rewrites": [
     {
+      "source": "/",
+      "destination": "/app/index.html"
+    },
+    {
+      "source": "/about",
+      "destination": "/about/index.html"
+    },
+    {
       "source": "/.well-known/openai-apps-challenge",
       "destination": "/api/v1?path=openai-apps-challenge"
     },
@@ -145,7 +153,7 @@
       ]
     },
     {
-      "source": "/",
+      "source": "/about",
       "headers": [
         {
           "key": "Content-Security-Policy",
@@ -190,11 +198,20 @@
       ]
     },
     {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self' https://perp-api.phoenix.trade wss://app.perpl.xyz https://rpc.monad.xyz https://api.hyperliquid.xyz wss://api.hyperliquid.xyz wss://ws-live-data.polymarket.com wss://ws-subscriptions-clob.polymarket.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        }
+      ]
+    },
+    {
       "source": "/app(/.*)?",
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self' wss://app.perpl.xyz https://rpc.monad.xyz https://api.hyperliquid.xyz wss://api.hyperliquid.xyz wss://ws-live-data.polymarket.com wss://ws-subscriptions-clob.polymarket.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+          "value": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self' https://perp-api.phoenix.trade wss://app.perpl.xyz https://rpc.monad.xyz https://api.hyperliquid.xyz wss://api.hyperliquid.xyz wss://ws-live-data.polymarket.com wss://ws-subscriptions-clob.polymarket.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         }
       ]
     },

@@ -278,25 +278,32 @@ final class AppModel {
         }
     }
 
-    /// How long one Face ID keeps trading open. Locking, the screen locking, or five minutes in
-    /// the background end it sooner, all through `lock()`.
-    static let tradingSessionLength: Duration = .seconds(30 * 60)
-
     /// The wallet and Solana keys, kept after a Face ID so trades within a session are a hold,
     /// not a prompt each (asked for on 20 Nov 2026: by the time Face ID and its checks were
     /// done, live prices had moved). Memory only, never stored.
-    private var moneyKeys: (wallet: WalletKey, solana: SolanaKey, until: ContinuousClock.Instant)?
+    private var moneyKeys: (wallet: WalletKey, solana: SolanaKey)?
 
     var isTradingSessionOpen: Bool { sessionKeys() != nil }
 
+    /// In memory, or back from the Keychain where sign-in left them (`MoneyKeyVault`): after the
+    /// first Face ID, trades and bets never ask again until Lock or sign-out.
     private func sessionKeys() -> (wallet: WalletKey, solana: SolanaKey)? {
-        guard let held = moneyKeys else { return nil }
-        guard ContinuousClock.now < held.until else { moneyKeys = nil; return nil }
-        return (held.wallet, held.solana)
+        if let held = moneyKeys { return held }
+        guard let address, let kept = MoneyKeyVault.load(address: address) else { return nil }
+        moneyKeys = kept
+        return kept
     }
 
     private func keep(_ wallet: WalletKey, _ solana: SolanaKey) {
-        moneyKeys = (wallet, solana, ContinuousClock.now + Self.tradingSessionLength)
+        moneyKeys = (wallet, solana)
+        MoneyKeyVault.keep(wallet: wallet, solana: solana)
+        SolanaLink.sendOnce(wallet: wallet, solana: solana)
+    }
+
+    /// Sending money out of Desk is the one thing that still asks, so an unlocked phone in the
+    /// wrong hands can trade but not take the balance away.
+    static func confirmSend(_ reason: String) async throws {
+        guard await LocalAuth.confirm(reason) else { throw PasskeyFailure.cancelledByUser }
     }
 
     func saveProfile(name: String, image: Data?, tag: String? = nil, bio: String? = nil) async throws -> String? {
@@ -1260,6 +1267,7 @@ final class AppModel {
         guard source == .trading || destination != nil else { return }
         withdrawal = .confirming
         do {
+            if destination != nil { try await Self.confirmSend("Send \(amount.display())") }
             let rest = PerplREST(configuration: try network.perpl())
             let context = try await rest.context()
             let addresses = try ExchangeAddresses(context: context, pinnedTo: network)
@@ -1402,8 +1410,16 @@ final class AppModel {
         return nil
     }
 
+    /// Lock, chosen by the person: the kept keys are forgotten too, so the next trade asks for
+    /// Face ID and keeps them again.
+    func lockKeys() async {
+        if let address { MoneyKeyVault.forget(address: address) }
+        await lock()
+    }
+
     func endSession() async {
         if let address {
+            MoneyKeyVault.forget(address: address)
             TradingKeyVault.forget(address: address, network: network.rawValue)
             ClosedPositionsStore.shared.forget(address: address.checksummed)
         }
@@ -1456,14 +1472,11 @@ final class AppModel {
         let absence = await session.absence
         await session.enterForeground()
         if await session.isOpen == false, isKeyUnlocked { await lock() }
-        if isKeyUnlocked, let absence, absence >= SigningSession.backgroundGrace,
-           await LocalAuth.confirm("Unlock Desk") == false {
-            await lock()
-        }
-        guard !isKeyUnlocked, address != nil, stage == .trading else { return }
-        await unlock()
+        _ = absence
     }
 
+    /// What the app does by itself (the screen locking, time in the background): keys leave
+    /// memory and come back from the Keychain at the next trade, with no prompt.
     func lock() async {
         moneyKeys = nil
         await session.end()

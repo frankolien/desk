@@ -10,6 +10,7 @@ import ODDS from "./_updown-odds.mjs";
 
 const GAMMA = "https://gamma-api.polymarket.com";
 const CLOB = "https://clob.polymarket.com";
+const DATA = "https://data-api.polymarket.com";
 const SITE = "https://polymarket.com";
 
 /// Desk's categories and the Polymarket tag each reads. Trending is every tag.
@@ -28,10 +29,10 @@ export const CATEGORIES = [
 const BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
 export const RANGES = {
-  "4H": { interval: "6h", fidelity: 5, seconds: 4 * 3600 },
-  "1D": { interval: "1d", fidelity: 15, seconds: 86_400 },
-  "1W": { interval: "1w", fidelity: 120, seconds: 7 * 86_400 },
-  ALL: { interval: "max", fidelity: 720, seconds: null },
+  "4H": { interval: "1d", bucket: 300, seconds: 4 * 3600 },
+  "1D": { interval: "1d", bucket: 900, seconds: 86_400 },
+  "1W": { interval: "1w", bucket: 3600, seconds: 7 * 86_400 },
+  ALL: { interval: "all", bucket: 43_200, seconds: null },
 };
 
 const number = (value) => { const n = Number(value); return Number.isFinite(n) ? n : null; };
@@ -150,9 +151,9 @@ export async function history({ fetchImpl = fetch, tokens, range = "ALL", now = 
   const since = span.seconds ? Math.floor(now / 1000) - span.seconds : 0;
   const series = await Promise.all(wanted.map(async (token) => {
     try {
-      const body = await read(fetchImpl, `${CLOB}/prices-history?market=${token}&interval=${span.interval}&fidelity=${span.fidelity}`);
-      const points = (Array.isArray(body?.history) ? body.history : [])
-        .map((p) => [number(p.t), clamp(number(p.p))]).filter(([t, p]) => t != null && p != null && t >= since);
+      const body = await read(fetchImpl, `${DATA}/v2/prices-history?tokenId=${token}&interval=${span.interval}&bucketSeconds=${span.bucket}`);
+      const points = (Array.isArray(body?.data) ? body.data : [])
+        .map((p) => [number(p.timestamp), clamp(number(p.price))]).filter(([t, p]) => t != null && p != null && t >= since);
       return { token, points };
     } catch {
       return { token, points: [] };

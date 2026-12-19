@@ -5,6 +5,19 @@ holds no key that can trade or withdraw for anyone.
 
 ## Deploy
 
+The site and its API run on the Railway service `desk-web` (project `desk-worker`), served
+by `server.mjs`, which reads `vercel.json` for rewrites and headers and runs `api/*.mjs`
+the way Vercel did. Ship it with:
+
+```sh
+./deploy-web.sh
+```
+
+It stages `Dockerfile.web` and `railway.web.json` as the build, so the worker's `Dockerfile`
+and `railway.json` are untouched. `node server.mjs` runs it locally on `PORT` (3000).
+
+The Vercel project is kept for reference only:
+
 ```sh
 vercel deploy --prod --yes
 ```

@@ -40,9 +40,10 @@ http.createServer(async (req, res) => {
     return;
   }
   let path = normalize(url.pathname);
-  if (path === "/") path = "/index.html";
-  // As vercel.json rewrites it: every /app route without a file extension is the app shell.
-  if (/^\/app(\/|$)/.test(path) && !extname(path)) path = "/app/index.html";
+  // As vercel.json rewrites it: the root and every /app route without a file extension is the
+  // app shell, and the other pages are folders with an index.html.
+  if (path === "/" || (/^\/app(\/|$)/.test(path) && !extname(path))) path = "/app/index.html";
+  else if (!extname(path)) path = join(path, "index.html");
   try {
     const body = await readFile(join(ROOT, path));
     res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", ...(path.startsWith("/app/") ? APP_HEADERS : {}) });

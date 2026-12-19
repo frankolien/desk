@@ -155,6 +155,11 @@ struct SignalsScreen: View {
                 DeskMenuLinks.shared.opensFollowing = false
                 section = .traders
             }
+            .onChange(of: FeedOpenRequest.shared.pending, initial: true) { _, owner in
+                guard owner != nil, let owner = FeedOpenRequest.shared.take() else { return }
+                section = .feed
+                peekTrader = PeekTrader(address: owner)
+            }
             #if DEBUG
             .task {
                 let arguments = ProcessInfo.processInfo.arguments

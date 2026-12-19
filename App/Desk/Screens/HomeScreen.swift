@@ -48,6 +48,7 @@ struct HomeScreen: View {
     @State private var openToken: TokenOpenRequest.Target?
     /// A Solana perp's market, pushed from its row.
     @State private var openSolanaPerp: String?
+    @State private var openPhoenixPerp: String?
     /// Everything this screen presents as a sheet goes through one slot: separate `.sheet`
     /// modifiers on one view leave the next one unable to open until something redraws.
     @State private var overlay: Overlay?
@@ -75,6 +76,12 @@ struct HomeScreen: View {
     private var total: Money? {
         let tokens = Showcase.spotTrading ? spot.holdings.compactMap(\.value).reduce(0, +) : 0
         return PositionContext.worth(model: model, market: market, tokensUSD: tokens)
+    }
+
+    /// Dollars a trade can spend now: the Solana balance, plus anything left on the Monad side.
+    private var readyToTrade: Double {
+        let monad = (model.collateral.value ?? .zero) + (model.walletAUSD.value ?? .zero)
+        return PredictionsAccount.shared.dollars + Double(monad.raw) / 1_000_000
     }
 
     private var totalInCurrency: String {
@@ -255,6 +262,9 @@ struct HomeScreen: View {
         }
         .navigationDestination(item: $openSolanaPerp) { symbol in
             PerpMarketHost(app: model, venue: .jupiter, symbol: symbol)
+        }
+        .navigationDestination(item: $openPhoenixPerp) { symbol in
+            PerpMarketHost(app: model, venue: .phoenix, symbol: symbol)
         }
         .sheet(item: $overlay, onDismiss: { if Showcase.spotTrading { Task { await spot.refresh() } } }) { overlay in
             switch overlay {
@@ -621,7 +631,7 @@ struct HomeScreen: View {
                     Text("Available to trade")
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(DeskColor.nightText.color)
-                    Text(hidesBalance ? "•••••" : "\(model.collateral.value?.dollars ?? Unavailable.text) desk · \(model.walletAUSD.value?.dollars ?? Unavailable.text) wallet")
+                    Text(hidesBalance ? "•••••" : "\(DisplayCurrency.shared.format(readyToTrade)) in your balance")
                         .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(DeskColor.nightMuted.color)
                         .lineLimit(1)
@@ -724,7 +734,7 @@ struct HomeScreen: View {
     private var ledger: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + openBets.count + solanaTokens.count))" : "Closed (\(model.closedTrades.count + (BetHistoryStore.shared.history?.rows.filter { $0.outcome != .open }.count ?? 0)))")
+                Text(book == .open ? "Positions (\(positionContexts.count + (Showcase.spotTrading ? spot.holdings.count : 0) + solanaPerps.count + phoenixPerps.count + openBets.count + solanaTokens.count))" : "Closed (\(model.closedTrades.count + (BetHistoryStore.shared.history?.rows.filter { $0.outcome != .open }.count ?? 0)))")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(DeskColor.nightText.color)
                 Spacer()
@@ -800,6 +810,8 @@ struct HomeScreen: View {
     /// Perps on Solana, part of the same book as Perpl's.
     private var solanaPerps: [SolanaPerpPosition] { SolanaPerpsAccount.shared.positions }
 
+    private var phoenixPerps: [PhoenixPosition] { PhoenixPerps.shared.positions }
+
     /// Bets still running or won and waiting, as Your bets lists them.
     private var openBets: [Bet] {
         PredictionsAccount.shared.bets.filter { !$0.claimed }
@@ -815,9 +827,10 @@ struct HomeScreen: View {
         let perps = filter == .tokens ? [] : positionContexts
         let tokens = filter == .perps || !Showcase.spotTrading ? [] : spot.holdings
         let solana = filter == .tokens ? [] : solanaPerps
+        let phoenix = filter == .tokens ? [] : phoenixPerps
         let bets = filter == .all ? openBets : []
         let memes = filter == .perps ? [] : solanaTokens
-        if perps.isEmpty && tokens.isEmpty && solana.isEmpty && bets.isEmpty && memes.isEmpty {
+        if perps.isEmpty && tokens.isEmpty && solana.isEmpty && phoenix.isEmpty && bets.isEmpty && memes.isEmpty {
             emptyLine(filter == .tokens ? "No tokens bought through Desk yet" : unreadBookLine ?? "No open positions",
                       action: unreadBookAction)
         } else {
@@ -854,6 +867,17 @@ struct HomeScreen: View {
                     detail: String(format: "%+.1f%% on margin", position.pnlPercent),
                     tint: position.pnl >= 0 ? DeskColor.rise : DeskColor.fall) {
                         openSolanaPerp = position.market
+                    }
+            }
+            ForEach(phoenix) { position in
+                ledgerRow(
+                    mark: { MarketTokenLogo(symbol: position.symbol, size: 40, remoteURL: position.logo.flatMap(URL.init(string:))) },
+                    title: "\(position.isLong ? "Long" : "Short") \(position.symbol)" + (position.leverage.map { " · \(Int($0.rounded()))×" } ?? ""),
+                    subtitle: (position.liquidation.map { "Liq. " + SolanaPerpFormat.price($0) } ?? "Liq. \(Unavailable.text)") + " · Phoenix",
+                    value: hidesBalance ? "•••••" : signedDollarText(position.pnl),
+                    detail: position.pnlPercent.map { String(format: "%+.1f%% on margin", $0) },
+                    tint: position.pnl >= 0 ? DeskColor.rise : DeskColor.fall) {
+                        openPhoenixPerp = position.symbol
                     }
             }
             ForEach(memes) { held in
@@ -990,7 +1014,7 @@ struct HomeScreen: View {
 
     private var sessionRow: some View {
         Button {
-            Task { if model.isKeyUnlocked { await model.lock() } else { _ = await model.unlock() } }
+            Task { if model.isKeyUnlocked { await model.lockKeys() } else { _ = await model.unlock() } }
         } label: {
             HStack(spacing: 12) {
                 MonochromeSymbolMark(symbol: model.isKeyUnlocked ? "faceid" : "lock.fill", size: 40)

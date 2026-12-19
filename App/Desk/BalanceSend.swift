@@ -50,6 +50,7 @@ enum BalanceSend {
                      progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Outcome {
         let raw = UInt64((usd * 1_000_000).rounded(.down))
         let amount = Double(raw) / 1_000_000
+        try await AppModel.confirmSend(String(format: "Send $%.2f", amount))
         return try await model.withSolana { solana in
             let owner = solana.address
             // Winnings are swapped to USDC first, at most once, then the send itself.

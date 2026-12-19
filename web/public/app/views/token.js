@@ -1,7 +1,9 @@
-import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown } from "../app.js";
+import { $, $$, esc, api, poll, fmtUsd, fmtSmall, fmtCompact, fmtPct, fmtAmount, short, ago, dirClass, logo, nativeLogo, person, hydratePeople, handoff, identity, knownIdentity, navigate, connectedWallet, chartOptions, candleOptions, volumeColor, chartLegend, chartCountdown, trackCandles } from "../app.js";
 import { isUnlocked, onSession, session } from "../session.js";
 import { balances, refreshBalances } from "../balance.js";
 import { isWatching, knownToken, toggleWatching } from "../discover.js";
+import { togglePicker } from "../picker.js";
+import { colorButton } from "../chartmode.js";
 import { mountPositions } from "../positions.js";
 import { Refused, buyToken, sellToken } from "../trading.js";
 import { allowance, call as chainCall, explorerTx, monBalance, sendCall, tokenBalance, tokenDecimals, waitForReceipt } from "../chain.js";
@@ -169,6 +171,8 @@ const flash = (node, text, dir) => {
 
 export default async function mount(el, { chainIndex, address, query = {} }) {
   const key = `${chainIndex}:${address}`;
+  // The launch read (bundlers, snipers, insiders) only exists for Monad tokens.
+  const shownTabs = String(chainIndex) === "143" ? TABS : TABS.filter(([id]) => !EARLY_TABS.includes(id));
   const aborter = new AbortController();
   const signal = aborter.signal;
   let dead = false;
@@ -195,13 +199,14 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
           <span class="rule"></span>
           <span id="tk-scale" style="display:contents"><button type="button" data-scale="price" aria-selected="true">Price</button><button type="button" data-scale="mc" aria-selected="false">MCap</button></span>
           <span class="gap"></span>
+          ${colorButton()}
           <button type="button" id="tk-faces-toggle" aria-pressed="${facesOn}" title="Show who traded, on the candles">Traders</button>
           <button type="button" id="tk-focus" aria-pressed="false" title="Full screen · F">Full screen</button>
         </div>
         <div class="cbody"><div class="cchart tk-chart" id="tk-chart"><div class="tk-faces" id="tk-faces"></div><div class="card tk-tip" id="tk-tip" hidden></div></div></div>
       </section>
       <section class="pane bpane">
-        <div class="bhead" id="tk-tabs">${TABS.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
+        <div class="bhead" id="tk-tabs">${shownTabs.map(([id, label]) => `<button type="button" data-tab="${id}" aria-selected="false">${label}<i class="tk-n" data-count="${id}"></i></button>`).join("")}</div>
         <div class="bbody table-wrap" id="tk-table">${[1, 2, 3, 4].map(() => `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`).join("")}</div>
       </section>
     </div>
@@ -266,7 +271,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   const stat = (label, id, value, lead = false) => `<div class="astat${lead ? " lead" : ""}"><span>${label}</span><b id="${id}">${value}</b></div>`;
   const watchKey = key;
   q("#tk-head").innerHTML = `
-    <div class="ahead-id">${logo(row?.logoURL, symbol, 36)}
+    <div class="ahead-id"><button class="pick" type="button" data-pick aria-haspopup="dialog" aria-expanded="false" title="All tokens">${logo(row?.logoURL, symbol, 36)}<svg class="pick-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="ahead-name">
         <b><span>${esc(name)}</span>
           <button class="ahead-act" type="button" id="tk-star" aria-label="Add to your watchlist" aria-pressed="${isWatching(watchKey)}">${icon("i-star")}</button>
@@ -303,6 +308,8 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   });
 
   el.addEventListener("click", async (event) => {
+    const pick = event.target.closest("[data-pick]");
+    if (pick) { togglePicker(pick, { current: address, mode: "tokens" }); return; }
     const button = event.target.closest("[data-copy]");
     if (!button) return;
     try { await navigator.clipboard.writeText(button.dataset.copy); } catch { return; }
@@ -334,8 +341,9 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
   let solHeld = null;
   const AUSD = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
   const GAS_RESERVE = 10n ** 16n;
-  const canBuy = onMonad || onSolana || row?.buyable !== false;
-  const canSell = onMonad || onSolana;
+  // Off Solana a trade here was paid with Monad money, which the web no longer offers.
+  const canBuy = onSolana;
+  const canSell = onSolana;
   let quote = null;
   let quoteAt = 0;
   let quoteError = null;
@@ -450,7 +458,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (onSolana) {
       sub = buying ? (connectedWallet() && have != null ? `<span>Balance</span><b>${fmtUsd(have)}</b>` : "")
         : (solHeld != null ? `<span>You hold</span><b>${fmtAmount(solHeld)} ${esc(symbol)}</b>` : "");
-    } else if (signer) {
+    } else if (signer && (buying ? canBuy : canSell)) {
       sub = buying
         ? (inAUSD() ? (ausd != null ? `<span>Balance</span><b>${fmtAmount(Number(readable(ausd, 6)), 2)}</b>` : "") : (balance != null ? `<span>Balance</span><b>${fmtMON(balance)} MON</b>` : ""))
         : (held != null && decimals != null ? `<span>You hold</span><b>${fmtAmount(Number(readable(held, decimals)))} ${esc(symbol)}</b>` : "");
@@ -458,7 +466,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     q("#tk-ticket-sub").innerHTML = sub;
     q("#tk-ticket-sub").hidden = !sub;
     const pay = q("#tk-pay");
-    pay.hidden = Boolean(trade) || !onMonad || !signer;
+    pay.hidden = Boolean(trade) || !onMonad || !signer || !(buying ? canBuy : canSell);
     q("#tk-pay-label").textContent = buying ? "Pay with" : "Receive";
     $$("[data-pay]", pay).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.pay === currency())));
     q("#tk-chips").innerHTML = buying
@@ -748,7 +756,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     if (chart || !window.LightweightCharts) return;
     const LW = window.LightweightCharts;
     chart = LW.createChart(chartEl, chartOptions(LW, { width: chartEl.clientWidth, height: chartEl.clientHeight, localization: { priceFormatter } }));
-    candleSeries = chart.addCandlestickSeries(candleOptions({ priceFormat: { type: "custom", minMove: 10 ** -precisionFor(price), formatter: priceFormatter } }));
+    candleSeries = trackCandles(chart.addCandlestickSeries(candleOptions({ priceFormat: { type: "custom", minMove: 10 ** -precisionFor(price), formatter: priceFormatter } })));
     volumeSeries = chart.addHistogramSeries({ priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
     legend = chartLegend(chartEl, { title: `${symbol} / USD`, bar, format: (v) => priceFormatter(v).replace(/^\$/, "") });
@@ -789,6 +797,9 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     volumeSeries.setData(candles.map(toVolume));
     schedulePlace();
   };
+
+  const onColors = () => { if (volumeSeries) volumeSeries.setData(candles.map(toVolume)); };
+  document.addEventListener("candlecolors", onColors);
 
   const liveCandle = (p, at) => {
     if (!chart || !candles.length) return;
@@ -925,7 +936,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     Promise.all(fresh.map((a) => identity(a))).then((ids) => { if (!dead && ids.some(Boolean)) then(); });
   };
 
-  const TAB_IDS = TABS.map(([id]) => id);
+  const TAB_IDS = shownTabs.map(([id]) => id);
   let tab = TAB_IDS.includes(query.tab) ? query.tab : "trades";
   $$("[data-tab]", el).forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
   let trades = [];
@@ -1033,12 +1044,12 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
         ? (reasons.length ? reasons.map((x) => `<div class="line ${esc(x.severity ?? "info")}"><i></i><span>${esc(x.text)}</span></div>`).join("") : `<div class="line"><i></i><span>Nothing stood out.</span></div>`)
           + facts.map((f) => `<div class="line muted"><i></i><span>${esc(f.text)}</span></div>`).join("")
         : `<div class="line muted"><i></i><span>No checks ran for this token.</span></div>`}</div>
-      ${r ? `<div class="checked">Checked${r.checkedAt ? ` ${ago(r.checkedAt)}` : ""} · OKX, nad.fun, on-chain</div>` : ""}`;
+      ${r ? `<div class="checked">Checked${r.checkedAt ? ` ${ago(r.checkedAt)}` : ""} · ${String(chainIndex) === "143" ? "OKX, nad.fun, on-chain" : "OKX, on-chain"}</div>` : ""}`;
   };
 
   const earlyLine = () => {
     const s = early.status;
-    const text = s === "unsupported" ? "Read on Monad only for now."
+    const text = s === "unsupported" ? "Not read for this token."
       : s === "indexing" || s === "loading" ? "Reading the launch from the chain…"
       : s === "stale" ? "The launch is still being read. Try again in a minute."
       : "The launch could not be read right now.";
@@ -1249,6 +1260,7 @@ export default async function mount(el, { chainIndex, address, query = {} }) {
     try { stopPositions?.(); document.removeEventListener("balances", onBalances); } catch {}
     countdown?.remove();
     document.removeEventListener("wallet", onWallet);
+    document.removeEventListener("candlecolors", onColors);
     if (stopSession) stopSession();
     clearTimeout(quoteTimer);
     if (onKey) document.removeEventListener("keydown", onKey);

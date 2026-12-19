@@ -1,10 +1,13 @@
 import { isFollowing, startFollows, toggleFollow } from "./follows.js";
 import { PasskeyError, RP_ORIGIN, createPasskey, passkeysAvailable, signInWithPasskey } from "./passkey.js";
-import { isUnlocked, lock, onSession, session, unlockWithPRF } from "./session.js";
+import { isUnlocked, lock, onSession, restoreSession, session, unlockWithPRF } from "./session.js";
 import { deriveSolanaKey } from "./keys.js";
-import { startDiscover, showTab } from "./discover.js";
 import { MAJORS, onLive, perpMarket, perpMarkets, perpPrice, startLive } from "./live.js";
 import { startBalances } from "./balance.js";
+import { followDeskUser, isMe, list as socialList, socialBar, startUnread } from "./social.js";
+
+// Glass bends light only where the browser runs SVG filters inside backdrop-filter: Chromium.
+if (navigator.userAgentData?.brands?.some((b) => /Chromium/.test(b.brand))) document.documentElement.classList.add("lg-refract");
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -184,9 +187,12 @@ let identityQueue = new Set();
 let identityTimer = null;
 const identityWaiters = [];
 
+/// EVM addresses are kept lowercase; a Solana address is case-sensitive and kept as it is.
+const identityKey = (address) => { const text = String(address ?? ""); return /^0x[0-9a-fA-F]{40}$/.test(text) ? text.toLowerCase() : text; };
+
 export function identity(address) {
-  const key = String(address ?? "").toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(key)) return Promise.resolve(null);
+  const key = identityKey(address);
+  if (!/^0x[0-9a-f]{40}$/.test(key) && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)) return Promise.resolve(null);
   if (identities.has(key)) return Promise.resolve(identities.get(key));
   identityQueue.add(key);
   return new Promise((resolve) => {
@@ -212,7 +218,7 @@ async function flushIdentities() {
   if (identityQueue.size) identityTimer = setTimeout(flushIdentities, 10);
 }
 
-export const knownIdentity = (address) => identities.get(String(address ?? "").toLowerCase()) ?? null;
+export const knownIdentity = (address) => identities.get(identityKey(address)) ?? null;
 
 export function person(address, id = knownIdentity(address), { size = 24, via = true, link = true } = {}) {
   const name = id?.name ?? short(address);
@@ -258,23 +264,53 @@ export function sparkline(values, { width = 96, height = 28, up = null } = {}) {
   </svg>`;
 }
 
-export const CANDLE_UP = "#26a69a";
-export const CANDLE_DOWN = "#ef5350";
+/// Candle colours: a preset or the person's own pair, remembered in this browser. CANDLE_UP and
+/// CANDLE_DOWN are live bindings, so every importer reads the current pair.
+export const CANDLE_PRESETS = [
+  ["classic", "Classic", "#26a69a", "#ef5350"],
+  ["vivid", "Vivid", "#22c55e", "#ef4444"],
+  ["mono", "Black & white", "#ececee", "#55555c"],
+  ["muted", "Muted", "#8fcfb0", "#d8919a"],
+  ["contrast", "Blue & orange", "#3b82f6", "#f59e0b"],
+];
+const CANDLE_KEY = "desk.web.candles";
+const isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c ?? ""));
+function savedCandles() {
+  try { const c = JSON.parse(localStorage.getItem(CANDLE_KEY) ?? "null"); if (isHex(c?.up) && isHex(c?.down)) return c; } catch {}
+  return { up: CANDLE_PRESETS[0][2], down: CANDLE_PRESETS[0][3] };
+}
+export let CANDLE_UP = savedCandles().up;
+export let CANDLE_DOWN = savedCandles().down;
+const liveCandles = new Set();
+/// Keeps a candlestick series in step with the colours as they change.
+export function trackCandles(series) { if (series) liveCandles.add(new WeakRef(series)); return series; }
+export function setCandleColors(up, down) {
+  if (!isHex(up) || !isHex(down)) return;
+  CANDLE_UP = up; CANDLE_DOWN = down;
+  try { localStorage.setItem(CANDLE_KEY, JSON.stringify({ up, down })); } catch {}
+  for (const ref of liveCandles) {
+    const series = ref.deref();
+    if (!series) { liveCandles.delete(ref); continue; }
+    try { series.applyOptions(candleOptions()); } catch { liveCandles.delete(ref); }
+  }
+  document.dispatchEvent(new CustomEvent("candlecolors", { detail: { up, down } }));
+}
+export const tint = (hex, alpha) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${alpha})`;
 
 export function chartOptions(LW, extra = {}) {
   return {
     layout: { background: { type: "solid", color: "transparent" }, textColor: "#b2b5be", fontFamily: getComputedStyle(document.body).fontFamily, fontSize: 12 },
-    grid: { vertLines: { color: "rgba(255,255,255,0.07)", style: LW.LineStyle.Dotted }, horzLines: { color: "rgba(255,255,255,0.07)", style: LW.LineStyle.Dotted } },
+    grid: { vertLines: { color: "rgba(255,255,255,0.05)", style: LW.LineStyle.Dotted }, horzLines: { color: "rgba(255,255,255,0.05)", style: LW.LineStyle.Dotted } },
     rightPriceScale: { borderColor: "rgba(255,255,255,0.12)", scaleMargins: { top: 0.1, bottom: 0.24 }, entireTextOnly: true },
     timeScale: { borderColor: "rgba(255,255,255,0.12)", timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8, minBarSpacing: 2 },
-    crosshair: { mode: LW.CrosshairMode.Normal, vertLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#363a45" }, horzLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#363a45" } },
+    crosshair: { mode: LW.CrosshairMode.Normal, vertLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#26262a" }, horzLine: { color: "rgba(255,255,255,0.45)", width: 1, style: LW.LineStyle.Dashed, labelBackgroundColor: "#26262a" } },
     handleScale: { axisPressedMouseMove: true },
     ...extra,
   };
 }
 
 export const candleOptions = (extra = {}) => ({ upColor: CANDLE_UP, downColor: CANDLE_DOWN, borderUpColor: CANDLE_UP, borderDownColor: CANDLE_DOWN, wickUpColor: CANDLE_UP, wickDownColor: CANDLE_DOWN, ...extra });
-export const volumeColor = (up) => (up ? "rgba(38,166,154,0.4)" : "rgba(239,83,80,0.4)");
+export const volumeColor = (up) => tint(up ? CANDLE_UP : CANDLE_DOWN, 0.32);
 
 export function chartLegend(host, { title, bar, format }) {
   const el = document.createElement("div");
@@ -361,7 +397,7 @@ function paintWalletButton() {
     ? `<span class="logo logo-28"><img src="${esc(id.avatar)}" alt="" referrerpolicy="no-referrer" data-fallback></span>`
     : `<span class="logo logo-28" style="background:linear-gradient(135deg,hsl(${hue(wallet.address)} 60% 45%),hsl(${(hue(wallet.address) + 40) % 360} 60% 30%))"></span>`;
   button.className = "wallet-pill";
-  const key = wallet.via === "passkey" ? `<i class="key ${isUnlocked() ? "on" : "off"}" title="${isUnlocked() ? "Keys in memory. Lock from the menu." : "Locked. Unlock with your passkey to trade."}"></i>` : "";
+  const key = wallet.via === "passkey" ? `<i class="key ${isUnlocked() ? "on" : "off"}" title="${isUnlocked() ? "Signed in on this browser. Lock from the menu." : "Locked. Unlock with your passkey to trade."}"></i>` : "";
   button.innerHTML = `${face}${id?.name ? `<span>${esc(id.name)}</span>` : wallet.via === "passkey" ? `<span>Account</span>` : `<span class="addr">${esc(short(wallet.address))}</span>`}${key}<svg width="14" height="14" style="color:var(--muted);transform:rotate(90deg)"><use href="#i-chevron"/></svg>`;
   const menu = $("#wallet-menu");
   if (menu) {
@@ -394,6 +430,8 @@ function startWallet() {
   // A page that needs the keys (the ticket, a Close button) asks for the passkey this way.
   document.addEventListener("desk:unlock", () => { if (wallet?.via === "passkey" || !wallet) { if (!wallet) open(); passkeyFlow("signin"); } });
   if (new URLSearchParams(location.search).get("signin")) setTimeout(open, 300);
+  // Signed in before on this browser: the keys come back with no prompt.
+  if (wallet?.via === "passkey" && !isUnlocked()) restoreSession(wallet.address);
 
   /// The passkey ceremony, then the keys into memory, then the account on screen. A browser
   /// that will not use Desk's passkey from this origin is sent to the relying party's own.
@@ -407,12 +445,13 @@ function startWallet() {
       // read them without the passkey. Its key is wiped at once.
       const solanaKey = deriveSolanaKey(prf);
       const solana = solanaKey.address;
+      linkSolana(current, solanaKey);
       solanaKey.seed.fill(0);
       prf.fill(0);
       // Unlocking the account already on screen stays on the page; a new account lands on its portfolio.
       if (wallet?.address?.toLowerCase() === current.address.toLowerCase()) { setWallet({ ...wallet, via: "passkey", solana, at: Date.now() }); close(); }
       else adopt(current.address, "passkey", solana, { stay: true });
-      toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · keys stay in this tab until you lock` });
+      toast({ title: kind === "create" ? "Your account is open" : "Signed in", sub: `${short(current.address)} · you stay signed in here until you lock or sign out` });
     } catch (error) {
       if (error instanceof PasskeyError && error.code === "origin") {
         note.innerHTML = `This browser only uses Desk's passkey on its home address. <a href="${RP_ORIGIN}${location.pathname}?signin=1" style="text-decoration:underline">Continue there</a>.`;
@@ -422,6 +461,19 @@ function startWallet() {
       note.textContent = error instanceof PasskeyError ? error.message : "The passkey step didn't finish.";
       sheet.hidden = false;
     }
+  }
+  /// Once per Solana address: both keys sign, so the account's Desk name shows on its Solana
+  /// address too. Signed while the seed is still here; the post goes on in the background.
+  function linkSolana(current, solanaKey) {
+    const evm = current.address.toLowerCase(), solana = solanaKey.address, stored = `desk.link.${solana}`;
+    try { if (localStorage.getItem(stored) === evm) return; } catch { return; }
+    const timestamp = Date.now();
+    const message = `Desk link\n${evm}\n${solana}\n${timestamp}`;
+    const solanaSignature = btoa(String.fromCharCode(...solanaKey.sign(new TextEncoder().encode(message))));
+    current.wallet.account.signMessage({ message })
+      .then((signature) => fetch("/api/traders?view=link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: evm, solana, timestamp, signature, solanaSignature }) }))
+      .then((response) => { if (response.ok) localStorage.setItem(stored, evm); })
+      .catch(() => {});
   }
   document.addEventListener("click", (event) => { if (!sheet.hidden && !event.target.closest("#connect-sheet, #connect")) close(); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) close(); });
@@ -490,23 +542,34 @@ function startWallet() {
 
 // `asset` routes are things to trade: the last one opened is where /app lands next time.
 const ROUTES = [
-  { pattern: /^\/app\/?$/, view: "home", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/markets\/?$/, view: "home", section: "trade", params: () => ({ tab: "tokens" }) },
-  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
-  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/predict\/?$/, view: "predict", section: "trade", asset: true, params: () => ({}) },
-  { pattern: /^\/app\/perps\/?$/, view: "perps", section: "trade", params: () => ({}) },
-  { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "trade", asset: true, params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/(app\/?)?$/, view: "home", section: "perps", params: () => ({}) },
+  { pattern: /^\/app\/markets\/?$/, view: "home", section: "perps", params: () => ({}) },
+  { pattern: /^\/app\/trade\/([A-Za-z0-9]{1,12})\/?$/, view: "trade", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/traders\/?$/, view: "traders", section: "traders", params: () => ({}) },
+  { pattern: /^\/app\/predict\/?$/, view: "predictions", section: "predict", params: () => ({}) },
+  { pattern: /^\/app\/predict\/([A-Za-z0-9_-]{1,64})\/?$/, view: "event", section: "predict", asset: "predict", params: (m) => ({ id: m[1] }) },
+  { pattern: /^\/app\/updown\/?$/, view: "predict", section: "predict", asset: "predict", params: () => ({}) },
+  { pattern: /^\/app\/perps\/?$/, view: "home", section: "perps", params: () => ({ kind: "perps" }) },
+  { pattern: /^\/app\/perps\/([A-Za-z]{2,6})\/?$/, view: "perps", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/phoenix\/([A-Za-z0-9]{1,12})\/?$/, view: "phoenix", section: "perps", asset: "perps", params: (m) => ({ market: m[1].toUpperCase() }) },
+  { pattern: /^\/app\/spot\/?$/, view: "home", section: "spot", params: () => ({ kind: "spot" }) },
   { pattern: /^\/app\/portfolio\/?$/, view: "wallet", section: "portfolio", params: () => ({}) },
   { pattern: /^\/app\/wallet\/([A-Za-z0-9]{20,64})\/?$/, view: "wallet", section: "portfolio", params: (m) => ({ address: m[1] }) },
-  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "trade", asset: true, params: (m) => ({ chainIndex: m[1], address: m[2] }) },
+  { pattern: /^\/app\/token\/(\d{1,10})\/([A-Za-z0-9]{20,64})\/?$/, view: "token", section: "spot", asset: "spot", params: (m) => ({ chainIndex: m[1], address: m[2] }) },
+  { pattern: /^\/app\/messages\/?$/, view: "messages", section: "messages", params: () => ({}) },
+  { pattern: /^\/app\/messages\/(0x[0-9a-fA-F]{40})\/?$/, view: "messages", section: "messages", params: (m) => ({ address: m[1] }) },
+  { pattern: /^\/app\/docs\/?$/, view: "docs", section: "docs", params: () => ({}) },
+  { pattern: /^\/app\/position\/([A-Za-z0-9]{20,64})\/([a-z0-9]{1,16})\/([A-Za-z0-9:]{1,64})\/?$/, view: "position", section: "traders", params: (m) => ({ address: m[1], venue: m[2], asset: m[3] }) },
   // trydesk.trade/@frank: the link on a share card's QR. Resolved to the wallet page.
   { pattern: /^\/@([A-Za-z][A-Za-z0-9_]{2,19})\/?$/, view: "tag", section: "portfolio", params: (m) => ({ tag: m[1].toLowerCase() }) },
 ];
 
+/// Where each section opens when nothing of its kind was opened before.
+const FIRST = { perps: "/app/perps/BTC", predict: "/app/predict", spot: "/app/token/501/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" };
+
 const LAST_KEY = "desk.web.last";
 /// The pages built as a trading page (chart, table, ticket), which fill the window.
-const TERMINALS = new Set(["perps", "token", "predict", "trade"]);
+const TERMINALS = new Set(["perps", "phoenix", "token", "predict", "trade", "event"]);
 let unmount = null;
 let mountToken = 0;
 
@@ -529,14 +592,15 @@ async function render() {
   if (!route) return navigate("/app", { replace: true });
   const params = { ...route.params(path.match(route.pattern)), query: Object.fromEntries(new URLSearchParams(location.search)) };
   if (route.view === "home") {
-    if (params.tab) showTab(params.tab);
+    // The terminal opens on what was traded last: in that section, or anywhere.
+    const kind = params.kind ?? null;
     let last = null;
-    try { last = localStorage.getItem(LAST_KEY); } catch {}
-    const known = last && last !== path && ROUTES.some((r) => r.asset && r.pattern.test(last.split("?")[0]));
-    history.replaceState({}, "", known ? last : "/app/perps/BTC");
+    try { last = localStorage.getItem(kind ? `${LAST_KEY}.${kind}` : LAST_KEY); } catch {}
+    const known = last && last !== path && ROUTES.some((r) => r.asset && (!kind || r.asset === kind) && r.pattern.test(last.split("?")[0]));
+    history.replaceState({}, "", known ? last : FIRST[kind ?? "perps"]);
     return render();
   }
-  if (route.asset) { try { localStorage.setItem(LAST_KEY, path + location.search); } catch {} }
+  if (route.asset) { try { localStorage.setItem(LAST_KEY, path + location.search); localStorage.setItem(`${LAST_KEY}.${route.asset}`, path + location.search); } catch {} }
   // ?person=0x… opens that trader's drawer over the page, so a trader can be linked to.
   if (/^0x[0-9a-fA-F]{40}$/.test(params.query.person ?? "")) openPerson(params.query.person);
   const token = ++mountToken;
@@ -577,6 +641,55 @@ async function render() {
     view.innerHTML = `<div class="empty">This page could not load.<br><span class="faint">${esc(error.message)}</span></div>`;
   }
 }
+
+// The candle colours: a small panel under the chart's colour button, with the presets and a
+// pair of pickers for any other colours.
+function openCandleColors(button) {
+  const open = $("#cpop");
+  const wasOpen = Boolean(open) && button.getAttribute("aria-expanded") === "true";
+  if (open) open.remove();
+  $$("[data-candle-colors]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  if (wasOpen) return;
+  const box = button.getBoundingClientRect();
+  const pop = document.createElement("div");
+  pop.id = "cpop"; pop.className = "cpop";
+  pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Candle colours");
+  const paint = () => {
+    const custom = !CANDLE_PRESETS.some(([, , up, down]) => up === CANDLE_UP && down === CANDLE_DOWN);
+    pop.innerHTML = `<div class="cpop-title">Candle colours</div>
+      ${CANDLE_PRESETS.map(([id, name, up, down]) => `<button type="button" class="cpop-row" data-preset="${id}" aria-pressed="${up === CANDLE_UP && down === CANDLE_DOWN}">
+        <span class="cpop-sw"><i style="background:${up}"></i><i style="background:${down}"></i></span>${esc(name)}<svg class="cpop-on"><use href="#i-check"/></svg></button>`).join("")}
+      <div class="cpop-custom${custom ? " on" : ""}"><span>Your own</span>
+        <label>Up <input type="color" data-pick-up value="${CANDLE_UP}"></label>
+        <label>Down <input type="color" data-pick-down value="${CANDLE_DOWN}"></label></div>`;
+  };
+  paint();
+  document.body.append(pop);
+  const width = 240;
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, box.right - width))}px`;
+  pop.style.top = `${box.bottom + 6}px`;
+  button.setAttribute("aria-expanded", "true");
+  const apply = (up, down) => {
+    setCandleColors(up, down);
+    for (const b of $$("[data-candle-colors]")) b.innerHTML = `<i style="background:${up}"></i><i style="background:${down}"></i>`;
+  };
+  pop.addEventListener("click", (event) => {
+    const preset = event.target.closest("[data-preset]");
+    if (!preset) return;
+    const [, , up, down] = CANDLE_PRESETS.find(([id]) => id === preset.dataset.preset);
+    apply(up, down); paint();
+  });
+  pop.addEventListener("input", () => apply($("[data-pick-up]", pop).value, $("[data-pick-down]", pop).value));
+  pop.addEventListener("change", paint);
+  const close = () => { pop.remove(); button.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", away); };
+  const away = (event) => { if (!pop.contains(event.target) && !event.target.closest("[data-candle-colors]")) close(); };
+  setTimeout(() => document.addEventListener("pointerdown", away), 0);
+  document.addEventListener("route", close, { once: true });
+}
+document.addEventListener("click", (event) => {
+  const colors = event.target.closest("[data-candle-colors]");
+  if (colors) { event.preventDefault(); openCandleColors(colors); }
+});
 
 document.addEventListener("click", (event) => {
   const who = event.target.closest("a.person[data-person]");
@@ -707,14 +820,18 @@ function startSearch() {
     const mine = ++seq;
     const wantsPerson = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|@[\w.-]+|[\w-]+\.(nad|eth))$/i.test(q);
     body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
-    const [tokens, people] = await Promise.all([
+    const [tokens, people, all] = await Promise.all([
       api(`/api/token-discovery?q=${encodeURIComponent(q)}`, { ttl: 30_000 }).then((out) => out.tokens ?? []).catch(() => []),
       wantsPerson ? api(`/api/traders?view=lookup&q=${encodeURIComponent(q)}`, { ttl: 60_000 }).catch(() => null) : Promise.resolve(null),
+      api("/api/market-snapshot?view=perps-all", { ttl: 30_000 }).then((out) => out.markets ?? []).catch(() => []),
     ]);
     if (mine !== seq) return;
     const starts = (name) => name.toLowerCase().startsWith(q.toLowerCase());
     const majors = perpMarkets().filter((m) => starts(m.symbol) || starts(m.name ?? "")).map((m) => ({ name: m.symbol, href: `/app/perps/${m.symbol}`, leverage: 50, price: `$${fmtPrice(perpPrice(m.symbol) ?? m.price, 2)}`, change: m.change / 100 }));
-    const perps = [...majors, ...marketsNow.filter((m) => starts(m.name) && !majors.some((x) => x.name === m.name)).map((m) => ({ name: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, price: `$${fmtPrice(m.mark, m.priceDecimals)}`, change: m.change }))];
+    const venueHref = (m) => { const v = m.venueSymbol ?? m.symbol; return m.venue === "jupiter" ? `/app/perps/${v}` : m.venue === "phoenix" ? `/app/phoenix/${v}` : `/app/trade/${v}`; };
+    const perps = all.length
+      ? all.filter((m) => starts(m.symbol) || starts(m.name ?? "")).slice(0, 8).map((m) => ({ name: m.symbol, logo: m.logo, href: venueHref(m), leverage: m.maxLeverage, price: `$${fmtPrice(m.venue === "jupiter" ? perpPrice(m.symbol) ?? m.price : m.price, m.price >= 100 ? 2 : 4)}`, change: (m.change ?? 0) / 100 }))
+      : [...majors, ...marketsNow.filter((m) => starts(m.name) && !majors.some((x) => x.name === m.name)).map((m) => ({ name: m.name, href: `/app/trade/${m.name}`, leverage: m.maxLeverage, price: `$${fmtPrice(m.mark, m.priceDecimals)}`, change: m.change }))];
     let html = "";
     rows = [];
     if (people?.address) {
@@ -727,7 +844,7 @@ function startSearch() {
     }
     if (perps.length) {
       html += `<div class="search-section">Perps</div>` + perps.map((m) => { rows.push(1); return `<div class="search-row" data-href="${esc(m.href)}">
-        ${logo(MARKET_LOGOS[m.name], m.name, 28)}<div class="name"><b>${esc(m.name)}</b><span>Long or short, up to ${Math.round(m.leverage)}×</span></div>
+        ${logo(MARKET_LOGOS[m.name] ?? m.logo, m.name, 28)}<div class="name"><b>${esc(m.name)}</b><span>Long or short, up to ${Math.round(m.leverage)}×</span></div>
         <div class="right"><b class="num">${m.price}</b><small class="num ${dirClass(m.change)}">${fmtPct(m.change)}</small></div></div>`; }).join("");
     }
     if (tokens.length) {
@@ -743,65 +860,112 @@ function startSearch() {
 
 startWallet();
 $("#handoff").addEventListener("click", (event) => { if (event.target === $("#handoff") || event.target.closest("[data-close]")) $("#handoff").hidden = true; });
-startDiscover();
 startLive();
 startMarkets();
 startStatus();
 startBalances();
 startSearch();
-// A trader in a drawer over the current page: who they are, what they hold on Perpl and
-// what they closed. The page underneath does not move; the full page is one tap away.
+// A trader in a drawer over the current page: who they are, what they have open on Jupiter
+// and Phoenix, and what they closed. The page underneath does not move; the full page is one tap away.
 
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let personAddress = null;
 let personTab = "positions";
-let personData = { trader: null, history: null, token: 0 };
+let personData = { positions: null, history: null, list: null, token: 0 };
+let personBar = null;
 
-export function openPerson(address) {
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address ?? "")) return;
+/// `tab` "followers" or "following" opens on that list of a Desk user.
+export function openPerson(address, { tab = "positions" } = {}) {
+  const evm = /^0x[0-9a-fA-F]{40}$/.test(address ?? "");
+  if (!evm && !SOLANA_ADDRESS.test(address ?? "")) return;
   personAddress = address;
   personTab = "positions";
-  personData = { trader: null, history: null, token: personData.token + 1 };
+  personData = { positions: null, history: null, list: null, token: personData.token + 1 };
   const token = personData.token;
+  const mine = () => personData.token === token;
   $("#person").hidden = false;
   $("#person-full").setAttribute("href", `/app/wallet/${address}`);
   $$("#person-tabs [data-ptab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.ptab === personTab)));
+  personBar?.destroy();
+  personBar = null;
+  personBar = socialBar($("#person-social"), address, { onList: showPersonList, onChange: paintPersonFollow });
+  if (evm && (tab === "followers" || tab === "following")) showPersonList(tab);
   paintPersonHead();
   paintPersonBody();
   const id = knownIdentity(address);
-  if (!id) identity(address).then(() => { if (personData.token === token) paintPersonHead(); });
-  api(`/api/traders?view=trader&address=${encodeURIComponent(address)}`, { ttl: 10_000 })
-    .then((out) => { if (personData.token !== token) return; personData.trader = out.traders?.[0] ?? { positions: [] }; paintPersonHead(); paintPersonBody(); })
-    .catch(() => { if (personData.token === token) { personData.trader = { positions: [], failed: true }; paintPersonBody(); } });
-  api(`/api/traders?view=history&address=${encodeURIComponent(address)}`, { ttl: 120_000 })
-    .then((out) => { if (personData.token !== token) return; personData.history = out ?? { trades: [] }; paintPersonHead(); if (personTab === "closed") paintPersonBody(); })
-    .catch(() => { if (personData.token === token) { personData.history = { trades: [] }; if (personTab === "closed") paintPersonBody(); } });
+  if (!id) identity(address).then(() => { if (mine()) paintPersonHead(); });
+  // Desk's perps are on Solana; an Ethereum-style address has none to show.
+  if (evm) {
+    personData.positions = [];
+    personData.history = { trades: [] };
+    paintPersonHead(); paintPersonBody();
+    return;
+  }
+  const owner = encodeURIComponent(address);
+  Promise.all([
+    api(`/api/market-snapshot?view=perps&owner=${owner}`, { ttl: 10_000 }).catch(() => null),
+    api(`/api/market-snapshot?view=phx-account&owner=${owner}`, { ttl: 10_000 }).catch(() => null),
+  ]).then(([jupiter, phoenix]) => {
+    if (!mine()) return;
+    if (!jupiter && !phoenix) { personData.positions = { failed: true }; paintPersonBody(); return; }
+    personData.positions = [
+      ...(jupiter?.positions ?? []).map((p) => ({ symbol: p.market, logo: MARKET_LOGOS[p.market], venue: "Jupiter", href: `/app/position/${personAddress}/jupiter/${p.market}?side=${p.side}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+      ...(phoenix?.positions ?? []).filter((p) => p.isolated).map((p) => ({ symbol: p.symbol, logo: p.logo ?? MARKET_LOGOS[p.symbol], venue: "Phoenix", href: `/app/position/${personAddress}/phoenix/${encodeURIComponent(p.symbol)}?side=${p.side}`, side: p.side, leverage: p.leverage, value: p.value, pnl: p.pnl, pnlPercent: p.pnlPercent, entry: p.entry, liquidation: p.liquidation })),
+    ];
+    paintPersonHead(); paintPersonBody();
+  });
+  api(`/api/market-snapshot?view=perp-trader&owner=${owner}`, { ttl: 60_000 })
+    .then((out) => {
+      if (!mine()) return;
+      const trades = (out?.trades ?? []).filter((t) => t.pnl != null && /decrease|close|liquidat/i.test(t.action));
+      personData.history = { trades, winRate: out?.month?.winRate ?? null, month: out?.month ?? null };
+      paintPersonHead(); if (personTab === "closed") paintPersonBody();
+    })
+    .catch(() => { if (mine()) { personData.history = { trades: [], failed: true }; if (personTab === "closed") paintPersonBody(); } });
 }
 
 export function closePerson() {
   $("#person").hidden = true;
   personAddress = null;
+  personBar?.destroy();
+  personBar = null;
+}
+
+function showPersonList(which) {
+  if (!personAddress) return;
+  const address = personAddress;
+  const token = personData.token;
+  personTab = which;
+  personData.list = null;
+  $$("#person-tabs [data-ptab]").forEach((b) => b.setAttribute("aria-selected", "false"));
+  paintPersonBody();
+  socialList(address, which)
+    .then((rows) => { personData.list = { rows }; })
+    .catch(() => { personData.list = { failed: true }; })
+    .finally(() => { if (personData.token === token && personTab === which) paintPersonBody(); });
 }
 
 function paintPersonHead() {
   if (!personAddress) return;
   const id = knownIdentity(personAddress);
-  const t = personData.trader;
-  const stats = personData.history?.stats;
-  $("#person-title").innerHTML = `${person(personAddress, id, { size: 44, via: true, link: false })}
-    <div class="sub">${t?.accountId != null ? `<span class="chip chip-brand" style="height:22px;font-size:11px">Perpl #${esc(t.accountId)}</span>` : ""}${id?.name ? `<span class="addr">${esc(short(personAddress))}</span>` : ""}</div>`;
-  const value = t ? t.positions.reduce((sum, p) => sum + Number(p.value || 0), 0) : null;
-  const pnl = t ? t.positions.reduce((sum, p) => sum + Number(p.pnl || 0), 0) : null;
+  const open = Array.isArray(personData.positions) ? personData.positions : null;
+  $("#person-title").innerHTML = person(personAddress, id, { size: 44, via: true, link: false });
+  const value = open ? open.reduce((sum, p) => sum + Math.max(0, Number(p.value) || 0), 0) : null;
+  const pnl = open ? open.reduce((sum, p) => sum + (Number(p.pnl) || 0), 0) : null;
+  const winRate = personData.history?.winRate;
   $("#person-stats").innerHTML = `
     <div class="person-stat"><span>Open value</span><b class="num">${value == null ? "—" : fmtUsd(value, { compact: true })}</b></div>
     <div class="person-stat"><span>Open PnL</span><b class="num ${pnl == null ? "muted" : dirClass(pnl)}">${pnl == null ? "—" : fmtUsd(pnl, { sign: true, compact: true })}</b></div>
-    <div class="person-stat"><span>Win rate</span><b class="num">${stats?.winRate == null ? "—" : fmtPct(stats.winRate, { sign: false, digits: 0 })}</b></div>`;
+    <div class="person-stat"><span>Win rate</span><b class="num">${winRate == null ? "—" : fmtPct(winRate, { sign: false, digits: 0 })}</b></div>`;
   paintPersonFollow();
 }
 
 function paintPersonFollow() {
   const button = $("#person-follow");
   if (!button || !personAddress) return;
-  const on = isFollowing(personAddress);
+  button.hidden = isMe(personAddress);
+  // A Desk user is followed on Desk itself; any other wallet is followed for alerts here.
+  const on = personBar?.desk() ? personBar.following() : isFollowing(personAddress);
   button.textContent = on ? "Following" : "Follow";
   button.classList.toggle("btn-primary", !on);
   button.classList.toggle("btn-line", on);
@@ -811,35 +975,51 @@ document.addEventListener("follows", () => { if (personAddress) paintPersonFollo
 function paintPersonBody() {
   const body = $("#person-body");
   if (!personAddress) return;
-  const decimals = (name) => marketsNow.find((m) => m.name === name)?.priceDecimals ?? 2;
+  const price = (n) => (n == null ? "—" : `$${fmtPrice(Number(n), Number(n) >= 1 ? 2 : 4)}`);
+  if (personTab === "followers" || personTab === "following") {
+    const list = personData.list;
+    const head = `<div class="al-h" style="padding-top:6px">${personTab === "followers" ? "Followers" : "Following"}</div>`;
+    if (!list) { body.innerHTML = head + `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`.repeat(3); return; }
+    if (list.failed) { body.innerHTML = head + `<div class="empty">This list could not be read right now.</div>`; return; }
+    if (!list.rows.length) { body.innerHTML = head + `<div class="empty">${personTab === "followers" ? "No followers yet." : "Not following anyone on Desk yet."}</div>`; return; }
+    body.innerHTML = head + list.rows.map((row) => {
+      const id = row.name || row.tag ? { name: row.name ?? `@${row.tag}`, avatar: row.avatar } : knownIdentity(row.address);
+      const button = isMe(row.address) ? "" : `<button class="btn btn-xs ${row.viewerFollows ? "btn-line" : "btn-primary"}" type="button" data-soc-follow="${esc(row.address)}">${row.viewerFollows ? "Following" : "Follow"}</button>`;
+      return `<div class="al-row">${person(row.address, id ?? undefined, { size: 28, via: false })}${button}</div>`;
+    }).join("");
+    $$("[data-person]", body).forEach((el) => { el.dataset.via = "off"; });
+    hydratePeople(body);
+    return;
+  }
   if (personTab === "positions") {
-    const t = personData.trader;
-    if (!t) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
-    if (t.unreadable || t.failed) { body.innerHTML = `<div class="empty">Perpl could not be read right now.</div>`; return; }
-    if (!t.positions.length) { body.innerHTML = `<div class="empty">No open positions on Perpl.</div>`; return; }
-    body.innerHTML = [...t.positions].sort((a, b) => Number(b.value) - Number(a.value)).map((p) => {
-      const pnl = Number(p.pnl); const d = decimals(p.market);
-      return `<a class="person-row" href="/app/trade/${esc(p.market)}" data-link>
-        <span class="mkt">${logo(MARKET_LOGOS[p.market], p.market, 18)}${esc(p.market)} <span class="side-chip ${p.side}">${p.side} ${p.leverage ?? "—"}×</span></span>
+    const open = personData.positions;
+    if (!open) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div><div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
+    if (open.failed) { body.innerHTML = `<div class="empty">Positions could not be read right now.</div>`; return; }
+    if (!open.length) { body.innerHTML = `<div class="empty">No open positions.</div>`; return; }
+    body.innerHTML = [...open].sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)).map((p) => {
+      const pnl = Number(p.pnl) || 0;
+      return `<a class="person-row" href="${esc(p.href)}" data-link>
+        <span class="mkt">${logo(p.logo, p.symbol, 18)}${p.side === "long" ? "Long" : "Short"} ${esc(p.symbol)}${p.leverage ? ` · ${Math.round(p.leverage)}×` : ""}</span>
         <b class="num ${dirClass(pnl)}">${fmtUsd(pnl, { sign: true })}</b>
-        <span class="meta"><span>${fmtUsd(p.value, { compact: true })}</span><span>entry ${fmtPrice(Number(p.entry), d)}</span><span>mark ${fmtPrice(Number(p.mark), d)}</span>${p.pnlPercent == null ? "" : `<span class="${dirClass(pnl)}">${fmtPct(p.pnlPercent / 100)}</span>`}</span>
+        <span class="meta"><span>Liq. ${price(p.liquidation)} · ${p.venue}</span><span>${fmtUsd(p.value, { compact: true })}</span><span>entry ${price(p.entry)}</span>${p.pnlPercent == null ? "" : `<span class="${dirClass(pnl)}">${fmtPct(p.pnlPercent / 100)}</span>`}</span>
       </a>`;
     }).join("");
     return;
   }
   const h = personData.history;
   if (!h) { body.innerHTML = `<div class="skel-row"><div class="skel"></div><div class="skel"></div></div>`; return; }
-  const trades = (h.trades ?? []).slice(0, 20);
+  if (h.failed) { body.innerHTML = `<div class="empty">Closed trades could not be read right now.</div>`; return; }
+  const trades = h.trades.slice(0, 20);
   if (!trades.length) { body.innerHTML = `<div class="empty">No closed trades on record.</div>`; return; }
-  const s = h.stats;
-  const line = s?.trades ? `<div class="meta" style="padding:6px 0 10px;font-size:11px;color:var(--muted)">${s.trades} trades · realised <b class="${dirClass(s.realised)}">${fmtUsd(s.realised, { sign: true, compact: true })}</b>${s.liquidations ? ` · <b class="down">${s.liquidations} liquidated</b>` : ""}</div>` : "";
+  const m = h.month;
+  const line = m?.closes ? `<div class="meta" style="padding:6px 0 10px;font-size:11px;color:var(--muted)">30 days · ${m.closes} closed · realised <b class="${dirClass(m.pnl)}">${fmtUsd(m.pnl, { sign: true, compact: true })}</b></div>` : "";
   body.innerHTML = line + trades.map((x) => {
-    const pnl = Number(x.pnl); const d = decimals(x.market);
-    return `<div class="person-row">
-      <span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 18)}${esc(x.market)} <span class="side-chip ${x.side}">${x.side}${x.leverage ? ` ${Number(x.leverage).toFixed(1)}×` : ""}</span></span>
+    const pnl = Number(x.pnl);
+    return `<a class="person-row" href="/app/position/${esc(personAddress)}/jupiter/${esc(x.market)}?side=${esc(x.side)}${x.at ? `&closed=${Number(x.at) * 1000}` : ""}" data-link>
+      <span class="mkt">${logo(MARKET_LOGOS[x.market], x.market, 18)}${esc(x.market)} <span class="side-chip ${x.side}">${x.side}</span></span>
       <b class="num ${dirClass(pnl)}">${fmtUsd(pnl, { sign: true })}</b>
-      <span class="meta"><span>${fmtPrice(Number(x.entry), d)} → ${fmtPrice(Number(x.exit), d)}</span><span>${ago(Number(x.time))}</span>${x.liquidated ? `<span class="down">liquidated</span>` : ""}</span>
-    </div>`;
+      <span class="meta"><span>${fmtUsd(x.size, { compact: true })} at ${price(x.price)}</span>${x.at ? `<span>${ago(x.at * 1000)}</span>` : ""}${/liquidat/i.test(x.action) ? `<span class="down">liquidated</span>` : ""}</span>
+    </a>`;
   }).join("");
 }
 
@@ -855,8 +1035,23 @@ function startPerson() {
       return;
     }
     if (event.target.closest("#person-follow")) {
-      toggleFollow(personAddress, knownIdentity(personAddress)?.name ?? null);
+      if (personBar?.desk()) personBar.follow(knownIdentity(personAddress)?.name ?? null).then(paintPersonFollow);
+      else toggleFollow(personAddress, knownIdentity(personAddress)?.name ?? null);
       paintPersonFollow();
+      return;
+    }
+    // Message went to the conversation (the bar navigates first); the drawer leaves with it.
+    if (event.target.closest("[data-soc-message]") && location.pathname.startsWith("/app/messages/")) { closePerson(); return; }
+    const follow = event.target.closest("[data-soc-follow]");
+    if (follow) {
+      const row = personData.list?.rows?.find((r) => r.address === follow.dataset.socFollow);
+      if (!row) return;
+      follow.disabled = true;
+      followDeskUser(row.address, !row.viewerFollows, row.name ?? null).then((problem) => {
+        if (problem) toast({ title: "That didn't go through", sub: problem });
+        else row.viewerFollows = !row.viewerFollows;
+        paintPersonBody();
+      });
       return;
     }
     // A link inside the drawer (a market, the full page) navigates; the drawer leaves first.
@@ -866,5 +1061,6 @@ function startPerson() {
 }
 startPerson();
 startFollows();
+startUnread();
 // The first paint comes last: a ?person= link opens the drawer, whose state is declared above.
 render();

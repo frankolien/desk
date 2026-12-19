@@ -11,8 +11,8 @@
 /// from Solana Tracker, perps and prediction rankings from Jupiter.
 
 import { leaderboard } from "./_jupiter.mjs";
-import { leaders as jupiterPerpLeaders, traderProfile as jupiterPerpProfile } from "./_jupiter-perps.mjs";
-import { account as phoenixAccount, leaders as phoenixLeaders } from "./_phoenix.mjs";
+import { MARKETS as JUPITER_MARKETS, jupiterCycles, leaders as jupiterPerpLeaders, marketHistory as jupiterHistory, openPositions as jupiterOpen, traderProfile as jupiterPerpProfile } from "./_jupiter-perps.mjs";
+import { account as phoenixAccount, candles as phoenixCandles, historyOf as phoenixFills, leaders as phoenixLeaders, phoenixCycles } from "./_phoenix.mjs";
 import { leaderOf, MIN_BETS } from "./_bet-leaders.mjs";
 import { kolLeaders } from "./_kols.mjs";
 import { redisStore } from "./_store.mjs";
@@ -626,8 +626,74 @@ async function perpPosition({ fetchImpl, store, wallet, coin, at, closed, range,
   };
 }
 
-export async function traderPosition({ fetchImpl = fetch, store = null, address, kind, chain, asset, at = null, closed = null, range = "trade", now = Date.now() }) {
+/// The position a page asks for: the one opened at `at`, or closed at `closed`, or else the
+/// largest still open, or else the latest closed.
+export function pickCycle(cycles, { at = null, closed = null, side = null } = {}) {
+  const mine = side ? cycles.filter((c) => c.side === side) : cycles;
+  if (at != null) return mine.find((c) => c.openedAt === at) ?? null;
+  if (closed != null) return mine.find((c) => c.closedAt === closed) ?? null;
+  return mine.filter((c) => c.closedAt == null).sort((a, b) => b.peak - a.peak)[0] ?? [...mine].sort((a, b) => b.closedAt - a.closedAt)[0] ?? null;
+}
+
+/// A Solana venue's position as the page reads it: the cycle, and while it is open what the
+/// venue says it is worth now (`live.value` is the position's size in dollars).
+function venuePosition(cycle, live, { chain, venue }) {
+  return withId({
+    kind: "perp", chain, venue, chainIndex: null, asset: cycle.market, symbol: cycle.market, name: live?.name ?? null, logo: live?.logo ?? null,
+    side: cycle.side, leverage: live?.leverage ?? null, pnl: cents(live ? live.pnl : cycle.pnl),
+    pct: live ? live.pnlPercent ?? null : cycle.peak > 0 ? Math.round((cycle.pnl / cycle.peak) * 10_000) / 100 : null,
+    bought: null, sold: null, value: cents(live ? live.value : cycle.peak), entry: live?.entry ?? null, liquidation: live?.liquidation ?? null,
+    openedAt: firstFill(cycle), closedAt: cycle.closedAt, fills: cycle.fills.length,
+  });
+}
+
+const hyperliquidLine = (fetchImpl, coin, frame) => hyperliquid(fetchImpl, { type: "candleSnapshot", req: { coin, interval: frame.period, startTime: frame.from, endTime: frame.to } })
+  .then((rows) => (Array.isArray(rows) ? rows : []).map((c) => [num(c.t), num(c.c)]).filter(([t, c]) => t != null && c != null)).catch(() => []);
+
+function pageOf(position, cycle, line, frame, range) {
+  const fills = [...cycle.fills].sort((a, b) => b.at - a.at);
+  return {
+    position, price: line.at(-1)?.[1] ?? null, fills, marks: marksOf(fills.filter((f) => f.at >= frame.from && f.at <= frame.to), frame.stepMs),
+    line, range, period: frame.period, shownFills: fills.length,
+  };
+}
+
+const firstFill = (cycle) => cycle.openedAt ?? (cycle.fills.length ? Math.min(...cycle.fills.map((f) => f.at)) : null);
+
+/// A Jupiter Perps position: its trades on the market, and the coin's price from Hyperliquid
+/// (Jupiter keeps no candles; both follow the same coin).
+async function jupiterPosition({ fetchImpl, wallet, market, at, closed, side, range, now }) {
+  const [trades, live] = await Promise.all([jupiterHistory({ fetchImpl, owner: wallet, market }), jupiterOpen({ fetchImpl, owner: wallet }).catch(() => null)]);
+  if (trades == null) throw new Error("jupiter trades");
+  const lives = (live ?? []).filter((p) => p.market === market);
+  const cycle = pickCycle(jupiterCycles(trades, lives), { at, closed, side });
+  if (!cycle) return null;
+  const held = cycle.closedAt == null ? lives.find((p) => p.id === cycle.position) ?? lives.find((p) => p.side === cycle.side) ?? null : null;
+  const frame = windowFor(range, { openedAt: firstFill(cycle), closedAt: cycle.closedAt, now });
+  const line = await hyperliquidLine(fetchImpl, market, frame);
+  return pageOf(venuePosition(cycle, held && { ...held, value: held.size }, { chain: "jupiter", venue: "Jupiter" }), cycle, line, frame, range);
+}
+
+/// A Phoenix position: the trader's fills on the market and sub-account, and Phoenix's candles.
+async function phoenixPosition({ fetchImpl, wallet, market, at, closed, side, range, now }) {
+  const [fills, account] = await Promise.all([phoenixFills(fetchImpl, wallet), phoenixAccount({ fetchImpl, owner: wallet }).catch(() => null)]);
+  if (fills == null) throw new Error("phoenix fills");
+  const cycles = phoenixCycles(fills);
+  const cycle = pickCycle([...cycles.closed, ...cycles.open].filter((c) => c.market === market), { at, closed, side });
+  if (!cycle) return null;
+  const held = cycle.closedAt == null ? (account?.positions ?? []).find((p) => p.symbol === market && (p.subaccount ?? 0) === cycle.subaccount) ?? null : null;
+  const frame = windowFor(range, { openedAt: firstFill(cycle), closedAt: cycle.closedAt, now });
+  // Phoenix has no weekly candle; a long stretch is drawn in days.
+  const [interval, stepMs] = frame.period === "1w" ? ["1d", DAY] : [frame.period, frame.stepMs];
+  const bars = await phoenixCandles({ fetchImpl, symbol: market, interval, count: Math.ceil((frame.to - frame.from) / stepMs) + 2, now: frame.to }).catch(() => []);
+  const line = bars.map((b) => [num(b.t) * 1000, num(b.c)]).filter(([t, c]) => Number.isFinite(t) && c != null && t >= frame.from - stepMs);
+  return pageOf(venuePosition(cycle, held && { ...held, value: held.size * (held.mark ?? held.entry ?? 0) }, { chain: "phoenix", venue: "Phoenix" }), cycle, line, frame, range);
+}
+
+export async function traderPosition({ fetchImpl = fetch, store = null, address, kind, chain, asset, at = null, closed = null, side = null, range = "trade", now = Date.now() }) {
   const wallet = evmAddress(address) ? address.toLowerCase() : address;
+  if (kind === "perp" && chain === "jupiter") return solanaAddress(wallet) && Object.hasOwn(JUPITER_MARKETS, String(asset)) ? jupiterPosition({ fetchImpl, wallet, market: String(asset), at, closed, side, range, now }) : null;
+  if (kind === "perp" && chain === "phoenix") return solanaAddress(wallet) && /^[A-Za-z0-9]{1,16}$/.test(String(asset)) ? phoenixPosition({ fetchImpl, wallet, market: String(asset), at, closed, side, range, now }) : null;
   if (kind === "perp") return evmAddress(wallet) && /^[A-Za-z0-9:]{1,24}$/.test(String(asset)) ? perpPosition({ fetchImpl, store, wallet, coin: String(asset), at, closed, range, now }) : null;
   if (!/^(evm:\d{1,9}|solana:solana)$/.test(String(chain)) || !(evmAddress(asset) || solanaAddress(asset))) return null;
   return spotPosition({ fetchImpl, wallet, chain: String(chain), asset: String(asset), at, range, now });
@@ -660,8 +726,9 @@ export async function handleTraders(req, res, { fetchImpl = fetch, store = redis
       const stamp = (value) => (/^\d{10,14}$/.test(String(value ?? "")) ? Number(value) : null);
       const at = stamp(req.query.at), closed = stamp(req.query.closed);
       const range = ["1D", "1W", "1M", "3M", "1Y"].includes(String(req.query.range)) ? String(req.query.range) : "trade";
-      const key = `swr:trader-position:3:${wallet}:${kind}:${chain}:${asset}:${at ?? closed ?? "open"}:${range}`.slice(0, 220);
-      const { value } = await lastGood(store, key, { freshMs: 45_000, keepS: 900 }, () => traderPosition({ fetchImpl, store, address: wallet, kind, chain, asset, at, closed, range }));
+      const side = ["long", "short"].includes(req.query.side) ? req.query.side : null;
+      const key = `swr:trader-position:3:${wallet}:${kind}:${chain}:${asset}:${at ?? closed ?? "open"}:${range}${side ? `:${side}` : ""}`.slice(0, 220);
+      const { value } = await lastGood(store, key, { freshMs: 45_000, keepS: 900 }, () => traderPosition({ fetchImpl, store, address: wallet, kind, chain, asset, at, closed, side, range }));
       if (!value) return res.status(404).json({ error: "That position isn't on record." });
       res.setHeader("Cache-Control", "public, s-maxage=20, stale-while-revalidate=120");
       return res.status(200).json({ observedAt: Date.now(), ...value });

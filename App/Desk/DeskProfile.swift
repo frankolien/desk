@@ -73,3 +73,38 @@ struct DeskProfile: Sendable {
         return try JSONDecoder().decode(Envelope.self, from: data).profile
     }
 }
+
+/// Ties the account's Solana address to its Desk profile, so the name shows there too. Both
+/// keys sign the same message; sent once per address, in the background.
+enum SolanaLink {
+    private static let endpoint = URL(string: "https://web-lovat-nine-49.vercel.app/api/traders?view=link")!
+
+    static func sendOnce(wallet: WalletKey, solana: SolanaKey) {
+        let evm = wallet.address.checksummed.lowercased()
+        let address = solana.address
+        let remembered = "desk.link.\(address)"
+        guard UserDefaults.standard.string(forKey: remembered) != evm else { return }
+        let timestamp = Int64(Date.now.timeIntervalSince1970 * 1000)
+        let message = "Desk link\n\(evm)\n\(address)\n\(timestamp)"
+        guard let signature = try? WalletSigner.sign(digest: PersonalMessage.digest(message), with: wallet),
+              let solanaSignature = try? solana.sign(Data(message.utf8))
+        else { return }
+        let payload: [String: Any] = [
+            "address": evm,
+            "solana": address,
+            "timestamp": timestamp,
+            "signature": "0x" + signature.serialized.map { String(format: "%02x", $0) }.joined(),
+            "solanaSignature": solanaSignature.base64EncodedString(),
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        var request = URLRequest(url: endpoint, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        Task.detached {
+            guard let (_, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            UserDefaults.standard.set(evm, forKey: remembered)
+        }
+    }
+}

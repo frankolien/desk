@@ -157,6 +157,10 @@ struct MarketScreen: View {
                 }
             }
             .task(id: model.address) { await PredictionsAccount.shared.keepFresh(wallet: model.address?.checksummed, model: model) }
+            // The balance above counts these too; without them it is short until Profile loads them.
+            .task(id: model.address) { await SolanaPerpsAccount.shared.keepFresh(wallet: model.address?.checksummed, every: 15) }
+            .task(id: model.address) { await SolanaTokensAccount.shared.keepFresh(wallet: model.address?.checksummed) }
+            .task(id: model.address) { await PhoenixPerps.shared.keepAccountFresh(wallet: model.address?.checksummed) }
             .task { await directory.run() }
             .task(id: model.address) { if Showcase.spotTrading { await spot.run(for: model.address) } }
             .task { if Showcase.spotTrading { await discovery.run() } }
@@ -275,11 +279,8 @@ struct MarketScreen: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.hasTradingAccount {
-                        HStack(alignment: .center, spacing: 9) {
-                            TokenLogo(asset: .ausd, size: 30)
-                            AmountText(everything.map { DisplayCurrency.shared.format($0) } ?? model.collateral.value?.display() ?? Unavailable.text, size: 38)
-                        }
-                        .frame(height: 44)
+                        AmountText(everything.map { DisplayCurrency.shared.format($0) } ?? model.collateral.value?.display() ?? Unavailable.text, size: 38)
+                            .frame(height: 44)
                         HStack(spacing: 6) {
                             if let pnl = openPnL {
                                 Text((pnl < 0 ? "▼ −" : "▲ +") + DisplayCurrency.shared.format(abs(pnl)))
@@ -1578,7 +1579,13 @@ private extension View {
 
 extension MarketScreen {
     fileprivate func openRequestedMarket() async {
+        let venue = MarketOpenRequest.shared.venue
         guard let symbol = MarketOpenRequest.shared.take() else { return }
+        switch venue {
+        case "jupiter": openJupiter = symbol; return
+        case "phoenix": openPhoenix = symbol; return
+        default: break
+        }
         for _ in 0..<40 where market.allMarkets.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         guard let found = market.allMarkets.first(where: { $0.symbol.caseInsensitiveCompare(symbol) == .orderedSame }) else { return }
         market.select(found)

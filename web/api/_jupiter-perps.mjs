@@ -11,6 +11,7 @@
 ///   POST view=perp-send         { transaction, action } → sent
 ///   GET  view=perp-market&market=   the pool behind a market (who's long, who's short, rates)
 ///                               and this week's top traders on it
+///   GET  view=perp-holders&market=   open positions on a market among its top traders this week
 ///   GET  view=perp-leaders       this week's best Jupiter Perps traders across BTC, ETH and SOL
 ///   GET  view=perp-trader&owner=   a wallet's Jupiter Perps record: 7 and 30 day profit, win
 ///                               rate and volume from its closes, recent trades, open positions
@@ -26,6 +27,9 @@ import { protectionWindow } from "./_predictions.mjs";
 import { cover } from "./_cover.mjs";
 import { expect, landed } from "./_usage.mjs";
 import { inspectTransaction } from "./_solana-tx.mjs";
+import { solanaRpc } from "./_solana.mjs";
+import { redisStore } from "./_store.mjs";
+import { waitUntil } from "@vercel/functions";
 
 export const PERPS = "https://perps-api.jup.ag/v1";
 export const PERPS_PROGRAM = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu";
@@ -283,6 +287,7 @@ export function tradeRow(t) {
     pnl: num(t?.pnl),
     at: num(t?.createdTime),
     tx: t?.txHash ? String(t.txHash) : null,
+    position: t?.positionPubkey ? String(t.positionPubkey) : null,
   };
 }
 
@@ -365,6 +370,189 @@ export async function traderProfile({ fetchImpl = fetch, owner, now = Date.now()
   };
 }
 
+/// A wallet's trades on one market, newest first, as far back as five pages reach. Null when
+/// the first page can't be read.
+export async function marketHistory({ fetchImpl = fetch, owner, market, pages = 5 }) {
+  if (!solanaAddress(owner)) return null;
+  const out = [];
+  for (let start = 0; start < pages * 100; start += 100) {
+    const { ok, json } = await call(fetchImpl, `/trades?walletAddress=${owner}&start=${start}&end=${start + 100}`).catch(() => ({ ok: false }));
+    if (!ok) { if (start === 0) return null; break; }
+    const page = Array.isArray(json?.dataList) ? json.dataList.map(tradeRow) : [];
+    out.push(...page.filter((t) => t.market === market));
+    if (page.length < 100) break;
+  }
+  return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+
+/// Jupiter's trades as positions. A position account is reused for every trade on a market and
+/// side, and a trade only says how much it added or took away, so positions are read back from
+/// now: from the size open today (or none), each trade undone in turn, and a position began at
+/// the add that leaves nothing before it. Only the oldest may have begun before the history read.
+export function jupiterCycles(trades, live = []) {
+  const groups = new Map();
+  for (const t of trades) {
+    if (!t?.at || !(t.size > 0)) continue;
+    const key = t.position ?? `${t.market}:${t.side}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)).push(t);
+  }
+  const cycles = [];
+  for (const [key, list] of groups) {
+    list.sort((a, b) => b.at - a.at);
+    const { market, side } = list[0];
+    const now = live.find((p) => p.id === key) ?? live.find((p) => p.market === market && p.side === side && !groups.has(p.id));
+    let size = now?.size ?? 0;
+    const peak = Math.max(size, ...list.map((t) => t.size));
+    const flat = (n) => n <= Math.max(1, peak * 0.002);
+    let cycle = size > 0 ? { market, side, position: key, openedAt: null, closedAt: null, pnl: 0, peak: size, fills: [] } : null;
+    for (const t of list) {
+      const adds = t.action === "Increase";
+      const before = Math.max(0, adds ? size - t.size : size + t.size);
+      cycle ??= { market, side, position: key, openedAt: null, closedAt: t.at * 1000, pnl: 0, peak: 0, fills: [] };
+      const label = adds ? (flat(before) ? "Opened" : "Added") : /liquidat/i.test(t.action) ? "Liquidated" : flat(size) ? "Closed" : "Reduced";
+      const buy = adds === (side === "long");
+      cycle.fills.push({ at: t.at * 1000, label, side: buy ? "buy" : "sell", usd: Math.round(t.size * 100) / 100, price: t.price, tx: t.tx });
+      cycle.pnl += adds ? 0 : t.pnl ?? 0;
+      cycle.peak = Math.max(cycle.peak, before, size);
+      size = before;
+      if (adds && flat(before)) { cycle.openedAt = t.at * 1000; cycles.push(cycle); cycle = null; size = 0; }
+    }
+    if (cycle) cycles.push(cycle);
+  }
+  return cycles.map((c) => ({ ...c, pnl: Math.round(c.pnl * 100) / 100 }));
+}
+
+/// The open positions on one market among the week's top traders on it: Jupiter keeps no list
+/// of everyone holding a market, so the people its own boards name stand in.
+// ---------- every open position, read from the chain ----------
+
+/// Each market's custody: a position account names it at byte 72.
+export const CUSTODIES = {
+  SOL: "7xS2gz2bTp3fwCC7knJvUWTEU9Tycczu6VhJYKgi1wdz",
+  ETH: "AQCGyheWPLeo6Qp9WpYS9m3Qj479t7R636N9ey1rEjEn",
+  BTC: "5Pv3gM9JrFFH883SWAhvJC9RPYmo8UNxuFtv5bMMALkm",
+};
+const POSITION_SIZE = 216;
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base58(bytes) {
+  let n = 0n;
+  for (const b of bytes) n = (n << 8n) | BigInt(b);
+  let out = "";
+  while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; }
+  for (const b of bytes) { if (b === 0) out = "1" + out; else break; }
+  return out;
+}
+
+/// A Jupiter Perps position account: owner at 8, custody at 72, opened at 136 (unix seconds),
+/// side at 152 (1 long, 2 short), entry price at 153, size and collateral at 161 and 169, all
+/// in micro-dollars. A closed position keeps its account with size 0.
+export function decodePosition(bytes) {
+  const b = Buffer.from(bytes);
+  if (b.length < 177) return null;
+  const size = Number(b.readBigUInt64LE(161)) / 1e6;
+  if (!(size > 0)) return null;
+  return {
+    owner: base58(b.subarray(8, 40)), custody: base58(b.subarray(72, 104)),
+    openedAt: Number(b.readBigInt64LE(136)) * 1000, side: b[152] === 2 ? "short" : "long",
+    entry: Number(b.readBigUInt64LE(153)) / 1e6, size, collateral: Number(b.readBigUInt64LE(169)) / 1e6,
+  };
+}
+
+/// Every open position on a market. Solana keeps closed positions' accounts too (about 590,000
+/// on SOL), so only their size is read first, and the full accounts only of the open ones.
+export async function allPositions({ rpc = solanaRpc(), market }) {
+  const custody = CUSTODIES[market];
+  if (!custody) return null;
+  const sized = await rpc("getProgramAccounts", [PERPS_PROGRAM, {
+    encoding: "base64", dataSlice: { offset: 161, length: 8 },
+    filters: [{ dataSize: POSITION_SIZE }, { memcmp: { offset: 72, bytes: custody } }],
+  }]);
+  const open = (sized ?? []).filter((a) => { const d = Buffer.from(a.account.data[0], "base64"); return d.length === 8 && d.readBigUInt64LE(0) > 0n; }).map((a) => a.pubkey);
+  const positions = [];
+  for (let i = 0; i < open.length; i += 100) {
+    const chunk = open.slice(i, i + 100);
+    const read = await rpc("getMultipleAccounts", [chunk, { encoding: "base64", dataSlice: { offset: 0, length: 177 } }]);
+    (read?.value ?? []).forEach((acc, j) => { const p = acc && decodePosition(Buffer.from(acc.data[0], "base64")); if (p) positions.push({ ...p, position: chunk[j] }); });
+  }
+  return positions;
+}
+
+/// A position as the holders table shows it, at the market's price now.
+export function holderRow(p, mark, symbol) {
+  const move = mark && p.entry ? (mark - p.entry) / p.entry : 0;
+  const pnl = p.size * (p.side === "long" ? move : -move);
+  return {
+    address: p.owner, position: p.position, side: p.side, size: p.size, units: p.entry > 0 ? p.size / p.entry : null,
+    collateral: p.collateral, leverage: p.collateral > 0 ? Math.round((p.size / p.collateral) * 10) / 10 : null,
+    entry: p.entry, mark, pnl, pnlPercent: p.collateral > 0 ? (pnl / p.collateral) * 100 : null, openedAt: p.openedAt || null, market: symbol,
+  };
+}
+
+const HOLDERS_FRESH_MS = 180_000;
+/// Where the scan is kept when there's no Redis (a preview): this instance's memory.
+const memory = new Map();
+const memoryStore = {
+  get: async (k) => memory.get(k) ?? null,
+  set: async (k, v, o = {}) => { if (o.nx && memory.has(k)) return null; memory.set(k, v); if (o.ex) setTimeout(() => memory.delete(k), o.ex * 1000).unref?.(); return "OK"; },
+  del: async (k) => memory.delete(k),
+};
+const HOLDERS_SHOWN = 100;
+
+export async function marketHolders({ fetchImpl = fetch, market, now = Date.now(), store = redisStore() ?? memoryStore, rpc = solanaRpc(undefined, fetchImpl), background = waitUntil }) {
+  const symbol = String(market ?? "").toUpperCase();
+  if (!MARKETS[symbol]) return refusal(400, "A market is required.", "invalid");
+  const key = `perp-holders:all:${symbol}`;
+  const held = await store.get(key).then((t) => (t ? JSON.parse(t) : null)).catch(() => null);
+  const build = async () => {
+    const positions = await allPositions({ rpc, market: symbol });
+    if (!positions) return null;
+    const value = { at: Date.now(), positions };
+    await store.set(key, JSON.stringify(value), { ex: 3600 }).catch(() => {});
+    return value;
+  };
+  // The scan takes up to half a minute: it runs after the answer, never in front of it.
+  if (!held || now - held.at > HOLDERS_FRESH_MS) {
+    const claimed = await store.set(`${key}:building`, "1", { nx: true, ex: 120 }).catch(() => false);
+    if (claimed) {
+      const work = build().catch((error) => { console.error(`holders scan ${symbol}: ${error?.message ?? error}`); return null; }).finally(() => store.del(`${key}:building`).catch(() => {}));
+      try { background(work); } catch {}
+    }
+  }
+  if (held?.positions?.length) {
+    const stats = await call(fetchImpl, `/market-stats?mint=${MARKETS[symbol].mint}`).catch(() => null);
+    const mark = num(stats?.json?.price) ?? null;
+    const rows = held.positions.map((p) => holderRow(p, mark, symbol)).sort((a, b) => b.size - a.size);
+    const longs = rows.filter((r) => r.side === "long"), shorts = rows.filter((r) => r.side === "short");
+    return { status: 200, body: {
+      market: symbol, everyone: true, observedAt: held.at, count: rows.length,
+      longs: { count: longs.length, size: longs.reduce((t, r) => t + r.size, 0) }, shorts: { count: shorts.length, size: shorts.reduce((t, r) => t + r.size, 0) },
+      holders: rows.slice(0, HOLDERS_SHOWN),
+    } };
+  }
+  return topHolders({ fetchImpl, market: symbol, now });
+}
+
+/// Until the chain has been read once: the open positions of the week's top traders.
+export async function topHolders({ fetchImpl = fetch, market, now = Date.now(), owners = 20 }) {
+  const symbol = String(market ?? "").toUpperCase();
+  const m = MARKETS[symbol];
+  if (!m) return refusal(400, "A market is required.", "invalid");
+  const year = new Date(now).getUTCFullYear();
+  const { ok, json } = await call(fetchImpl, `/top-traders?marketMint=${m.mint}&year=${year}&week=current`).catch(() => ({ ok: false }));
+  if (!ok) return refusal(502, "Jupiter couldn't be reached right now.", "unavailable");
+  const names = [...new Set([...(json?.topTradersByPnl ?? []), ...(json?.topTradersByVolume ?? [])].map((t) => String(t?.owner ?? "")).filter(solanaAddress))].slice(0, owners);
+  const read = [];
+  for (let i = 0; i < names.length; i += 5) {
+    read.push(...await Promise.all(names.slice(i, i + 5).map((owner) => openPositions({ fetchImpl, owner }).then((list) => list && { owner, list }).catch(() => null))));
+  }
+  const holders = read.filter(Boolean).flatMap(({ owner, list }) => list.filter((p) => p.market === symbol).map((p) => ({
+    address: owner, side: p.side, size: p.size, units: p.entry > 0 ? p.size / p.entry : null, value: p.value, collateral: p.collateral,
+    leverage: p.leverage, entry: p.entry, mark: p.mark, liquidation: p.liquidation, pnl: p.pnl, pnlPercent: p.pnlPercent,
+    openedAt: p.opened ? p.opened * 1000 : null,
+  }))).sort((a, b) => b.size - a.size);
+  return { status: 200, body: { market: symbol, read: read.filter(Boolean).length, count: holders.length, holders } };
+}
+
 /// Below this, a dollar of protection pays back too little to be worth selling to anyone.
 export const PROTECTION_FLOOR = 1.15;
 
@@ -432,6 +620,9 @@ export async function handlePerps(req, res, { fetchImpl = fetch } = {}) {
     }
     else if (view === "perp-market") {
       out = await marketDetail({ fetchImpl, market: req.query.market });
+      if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    } else if (view === "perp-holders") {
+      out = await marketHolders({ fetchImpl, market: req.query.market });
       if (out.status === 200) res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
     } else if (view === "perp-leaders") {
       out = await leaders({ fetchImpl });

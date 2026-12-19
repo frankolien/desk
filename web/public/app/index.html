@@ -1,22 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="glass">
 <head>
 <meta charset="utf-8">
-<title>Desk · Trade anything from one balance</title>
+<title>Desk · Perps and predictions on Solana</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="Tokens, perps and Up or Down rounds, paid from one balance. The same account as the app, signed in with your passkey.">
-<meta name="theme-color" content="#000000">
-<meta name="robots" content="noindex">
+<meta name="description" content="Trade every Solana perp and prediction market from one dollar balance, signed with your passkey. The same account as the Desk iPhone app.">
+<meta name="theme-color" content="#06070b">
 <link rel="icon" href="/brand/apple-touch-icon.png">
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="preload" href="/fonts/manrope-variable-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app/app.css">
+<link rel="stylesheet" href="/app/glass.css">
 <script src="/app/vendor/lightweight-charts.js" defer></script>
 <script src="/app/vendor/qrcode.js" defer></script>
 <script type="module" src="/app/app.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="lg-refract" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.011" numOctaves="2" seed="11" result="noise"/>
+    <feGaussianBlur in="noise" stdDeviation="3" result="soft"/>
+    <feDisplacementMap in="SourceGraphic" in2="soft" scale="22" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
   <symbol id="i-trade" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></symbol>
   <symbol id="i-markets" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5 20V10M12 20V4M19 20v-7"/></symbol>
   <symbol id="i-traders" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
@@ -47,21 +52,26 @@
 <div class="app" id="app">
   <header class="top">
     <div class="top-left">
-      <button class="icon-btn disc-open" id="disc-open" type="button" aria-label="Show markets" title="Markets · ["><svg><use href="#i-list"/></svg></button>
-      <a class="brand" href="/app" data-link aria-label="Desk"><img src="/brand/mark.webp" alt="" width="28" height="28"><b>Desk</b></a>
+      <a class="brand" href="/app" data-link aria-label="Desk"><img src="/brand/mark.webp" alt="" width="26" height="26"><b>Desk</b></a>
       <nav class="top-nav" id="top-nav" aria-label="Sections">
-        <a href="/app" data-link data-section="trade">Trade</a>
+        <a href="/app/perps" data-link data-section="perps">Perps</a>
+        <a href="/app/predict" data-link data-section="predict">Predictions</a>
+        <a href="/app/spot" data-link data-section="spot">Spot</a>
+        <a href="/app/traders" data-link data-section="traders">Traders</a>
         <a href="/app/portfolio" data-link data-section="portfolio">Portfolio</a>
+        <a href="/app/messages" data-link data-section="messages">Messages<i class="nav-badge" id="msg-badge" hidden></i></a>
+        <a href="/app/docs" data-link data-section="docs">Docs</a>
       </nav>
     </div>
     <div class="top-search">
-      <button class="search-box" id="search-open" type="button" aria-label="Search tokens, perps and traders">
+      <button class="search-box" id="search-open" type="button" aria-label="Search markets, tokens and traders">
         <svg><use href="#i-search"/></svg>
-        <span>Search tokens, perps or traders…</span>
+        <span>Search</span>
         <kbd class="kbd">/</kbd>
       </button>
     </div>
     <div class="top-actions">
+      <a class="get-app" href="https://testflight.apple.com/join/zjQdZzMX" target="_blank" rel="noopener"><svg width="12" height="14" aria-hidden="true"><use href="#i-apple"/></svg>Get the app</a>
       <a class="cash" id="cash" href="/app/portfolio" data-link hidden><b class="num" id="cash-total">—</b><span>Balance</span></a>
       <button class="btn btn-primary" id="connect" type="button">Sign in</button>
       <div class="popover" id="connect-sheet" role="dialog" aria-label="Connect a wallet" hidden>
@@ -86,13 +96,14 @@
             <span class="name"><b>Watch an address</b></span>
             <svg width="18" height="18"><use href="#i-chevron"/></svg>
           </button>
-          <form class="field" id="watch-form" hidden><input id="watch-input" placeholder="0x…, name.nad, name.eth or @handle" autocomplete="off" spellcheck="false"><button class="btn btn-ghost btn-sm" type="submit">Open</button></form>
+          <form class="field" id="watch-form" hidden><input id="watch-input" placeholder="Address, name.sol, name.eth or @handle" autocomplete="off" spellcheck="false"><button class="btn btn-ghost btn-sm" type="submit">Open</button></form>
           <div class="popover-or"><span class="divider"></span>or<span class="divider"></span></div>
           <button class="btn btn-primary btn-lg btn-block" type="button" data-connect="create">Create an account</button>
           <div class="note" style="text-align:center" id="connect-note">Your passkey is the account. It works here and in the app.</div>
         </div>
         <div class="menu" id="wallet-menu" hidden>
           <a href="/app/portfolio" data-link>Portfolio</a>
+          <a href="/app/messages" data-link>Messages</a>
           <button type="button" data-lock hidden>Lock</button>
           <button type="button" data-unlock hidden>Unlock with passkey</button>
           <button type="button" data-disconnect>Disconnect</button>
@@ -101,7 +112,6 @@
   </header>
 
   <div class="work" id="work">
-    <aside class="disc" id="discover" aria-label="Markets"></aside>
     <main class="view" id="view"></main>
   </div>
 
@@ -150,6 +160,7 @@
       <div class="person-title" id="person-title"></div>
       <button class="person-close" type="button" data-close aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
     </div>
+    <div class="person-social" id="person-social" hidden></div>
     <div class="person-stats" id="person-stats"></div>
     <div class="tabs person-tabs" id="person-tabs" role="tablist">
       <button role="tab" aria-selected="true" data-ptab="positions">Positions</button>

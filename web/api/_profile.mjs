@@ -1,5 +1,6 @@
 import { verifyMessage } from "viem";
 
+import { forgetIdentities } from "./_link.mjs";
 import { hiddenProfiles } from "./_moderation.mjs";
 export const MAX_NAME = 24;
 export const MAX_BIO = 160;
@@ -75,7 +76,7 @@ export async function deleteProfile(store, body, { now = Date.now(), verify = ve
   const previous = await readProfile(store, address);
   if (previous?.tag && (await tagOwner(store, previous.tag)) === address.toLowerCase()) await store.del(tagKey(previous.tag)).catch(() => {});
   await store.del(profileKey(address));
-  await store.del(`id2:${address.toLowerCase()}`).catch(() => {});
+  await forgetIdentities(store, address);
   return { status: 200, body: { deleted: true } };
 }
 
@@ -198,6 +199,6 @@ export async function saveProfile(store, body, { now = Date.now(), verify = veri
   };
   await store.set(profileKey(address), JSON.stringify(stored));
   // The identity cache holds the merged answer; it must be rebuilt with this in it.
-  await store.del(`id2:${address.toLowerCase()}`).catch(() => {});
+  await forgetIdentities(store, address);
   return { status: 200, body: { profile: publicProfile(address, stored) } };
 }

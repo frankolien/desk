@@ -7,9 +7,9 @@ struct WelcomeScreen: View {
     @State private var showsCreateWarning = false
 
     private let features: [(symbol: String, title: String)] = [
-        ("person.2.wave.2.fill", "Follow wallet moves"),
-        ("scope", "Inspect every signal"),
-        ("chart.line.uptrend.xyaxis", "Trade on Monad"),
+        ("person.2.wave.2.fill", "Follow top traders"),
+        ("chart.line.uptrend.xyaxis", "Trade 100+ perps"),
+        ("chart.bar.xaxis", "Bet on what happens next"),
         ("faceid", "Confirm with Face ID"),
     ]
 
@@ -40,7 +40,7 @@ struct WelcomeScreen: View {
                         .padding(.horizontal, contentInset)
                         .padding(.top, compact ? 18 : 24)
 
-                    Text("Track wallets, inspect confirmed movements, then trade perpetuals on Monad. No seed phrase or wallet app.")
+                    Text("Trade perps and prediction markets on Solana from one dollar balance. No seed phrase or wallet app.")
                         .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.62))
                         .fixedSize(horizontal: false, vertical: true)

@@ -49,21 +49,27 @@ Let the sentence sit on screen for two seconds before you read it.
 
 ## 1:50–2:30 · The rest of the app
 
-**Shot:** quick cuts, two or three seconds each: the prediction board with a live match and its
-score; dragging a spread ruler; an Up or Down round counting down; Top traders with the
-Predictions chip; a trader's profile with their latest bets.
+**Shot:** quick cuts, two or three seconds each:
+- Markets → Perps scrolling past Tesla, NVIDIA and gold;
+- a $5 Phoenix trade going through;
+- a position alert on the lock screen (only if a real one came);
+- an Up or Down round counting down;
+- Top traders, then a trader's chart with their buys and sells;
+- Follow, then Messages;
+- the same Phoenix market open at trydesk.trade/app.
 
-> "Around that is a whole app. A prediction board read from Jupiter, with live scores and
-> spreads you drag. Five minute rounds on Bitcoin, drawn against the exact price they settle on.
-> The best traders, by what they actually trade: perps, predictions, memecoins. And one balance
-> in dollars the whole way through. Desk moves what a trade needs to Solana and brings it back,
-> inside the same Face ID."
+> "Around that is a whole app. Every perp on Solana in one list: Jupiter for the majors, Phoenix
+> for more than a hundred others, Tesla, gold, currencies, each on the venue that trades it most.
+> Desk tells me every time my trade moves two percent, and warns me before liquidation. Five
+> minute rounds on Bitcoin, priced on the exact feed they settle on. The best traders, with every
+> buy and sell on their chart, and the people I follow a message away. One dollar balance the
+> whole way through, held on Solana, and the same account in the browser with the same passkey."
 
 ## 2:30–2:55 · Why it holds up
 
 **Shot:** you.
 
-> "The key never leaves the phone. Desk's server builds a transaction and passes the signed one
+> "The key never leaves my device. Desk's server builds a transaction and passes the signed one
 > on; it holds no key and can't trade for anyone. Before I sign, the app checks every
 > instruction is one that trade is allowed to make.
 >
@@ -75,5 +81,6 @@ Predictions chip; a trader's profile with their latest bets.
 - Every number you say must be the number on screen. Read it off the phone, not off this page.
 - Don't say the stake is "protected" or "safe". Say what it costs and what it pays.
 - Don't show the simulator's demo balance. Use your own account.
+- Only show the lock-screen alert if a real one arrived while you were recording.
 - If the covered trade has not paid out by the time you record, don't claim it has. "It pays if"
   is true; "it paid" needs the receipt.

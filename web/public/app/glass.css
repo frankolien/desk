@@ -1,0 +1,257 @@
+/* Liquid Glass: Desk's web look in the manner of Apple's material. Glass needs something behind
+   it, so the page sits on a dim, slowly lit field; every panel is a translucent sheet that
+   blurs and brightens what is under it, lit along its top edge, with pill-shaped controls on it.
+   Chromium also bends the light at the edges of the floating layers (the top bar, menus, the
+   picker), through an SVG displacement filter; Safari and Firefox keep the frosted sheet.
+   The whole look is this file and data-theme="glass" on <html>: drop either to go back. */
+
+:root[data-theme="glass"] {
+  --bg: #000;
+  --panel: rgba(255, 255, 255, 0.028);
+  --card: rgba(255, 255, 255, 0.045);
+  --card-2: rgba(255, 255, 255, 0.065);
+  --chip: rgba(255, 255, 255, 0.07);
+  --chip-hover: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #f2f2f2;
+  --text-2: #d6d6db;
+  --muted: #a6a6ae;
+  --faint: #7c7c85;
+  --brand: #f2f2f2;
+  --brand-deep: #cfcfd4;
+  --brand-soft: rgba(255, 255, 255, 0.09);
+  --rise: #2ebd85;
+  --rise-soft: rgba(46, 189, 133, 0.14);
+  --fall: #f6465d;
+  --fall-soft: rgba(246, 70, 93, 0.14);
+  --amber: #c8b27c;
+  --gap: 10px;
+  --r-pane: 16px;
+
+  --glass: radial-gradient(140% 70% at 50% -10%, rgba(255, 255, 255, 0.09), transparent 60%), linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025) 45%, rgba(255, 255, 255, 0.018));
+  --glass-strong: radial-gradient(140% 90% at 50% -20%, rgba(255, 255, 255, 0.12), transparent 65%), linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035) 55%, rgba(255, 255, 255, 0.025));
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.075), inset 0 -1px 0 rgba(0, 0, 0, 0.4);
+  --glass-lift: 0 20px 60px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.6);
+  --blur: blur(24px) saturate(100%);
+}
+
+/* The field the glass floats over: matte black and one cold light from above. */
+:root[data-theme="glass"] body {
+  background:
+    radial-gradient(90vw 60vh at 50% -25%, rgba(255, 255, 255, 0.07), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* ── Sheets ───────────────────────────────────────────── */
+
+[data-theme="glass"] .pane,
+[data-theme="glass"] .pcard,
+[data-theme="glass"] .docs-card,
+[data-theme="glass"] .docs-nav,
+[data-theme="glass"] .updown-strip,
+[data-theme="glass"] .view[data-kind="page"] .card {
+  background: var(--glass);
+  border: 0;
+  box-shadow: var(--glass-edge), var(--glass-lift);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+}
+
+/* The terminal: panels float apart instead of meeting at hairlines. */
+[data-theme="glass"] .work { padding: 0 10px 8px; }
+[data-theme="glass"] .term.pro { gap: var(--gap); padding-top: 10px; }
+[data-theme="glass"] .term.pro .term-main { gap: var(--gap); border-right: 0; }
+[data-theme="glass"] .term.pro .ahead { border-bottom: 0; border-radius: var(--r-pane); background: var(--glass); box-shadow: var(--glass-edge), var(--glass-lift); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+[data-theme="glass"] .term.pro .cpane,
+[data-theme="glass"] .term.pro .spane,
+[data-theme="glass"] .term.pro .bpane { border: 0; border-radius: var(--r-pane); overflow: hidden; }
+[data-theme="glass"] .term.pro .term-side { gap: var(--gap); }
+[data-theme="glass"] .term.pro .term-side > .pane { border: 0; border-radius: var(--r-pane); }
+[data-theme="glass"] .term.pro .bhead,
+[data-theme="glass"] .cbar { border-bottom-color: rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .bbody .table th,
+[data-theme="glass"] .tape-head { background: transparent; }
+
+/* ── The top bar and the strip under the page ─────────── */
+
+[data-theme="glass"] .top {
+  margin: 10px 10px 0; height: calc(var(--topbar) - 10px); border: 0; border-radius: 20px;
+  background: var(--glass-strong);
+  box-shadow: var(--glass-edge), var(--glass-lift);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+[data-theme="glass"] .app { grid-template-rows: var(--topbar) minmax(0, 1fr) var(--status); }
+[data-theme="glass"] .top-nav a { height: 34px; border-radius: 999px; }
+[data-theme="glass"] .top-nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .top-nav a[aria-current="page"]::after { display: none; }
+[data-theme="glass"] .search-box,
+[data-theme="glass"] .get-app,
+[data-theme="glass"] .cash { border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .status { border-top: 0; background: transparent; }
+
+/* ── Controls: pills of glass, the chosen one lit ──────── */
+
+[data-theme="glass"] .btn { border-radius: 999px; }
+[data-theme="glass"] .btn-primary { background: linear-gradient(180deg, #ffffff, #e6e6ef); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 6px 20px rgba(255, 255, 255, 0.12); }
+[data-theme="glass"] .btn-ghost { background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .btn-ghost:hover { background: rgba(255, 255, 255, 0.13); }
+
+[data-theme="glass"] .bhead button,
+[data-theme="glass"] .cbar button,
+[data-theme="glass"] .picker-tabs button,
+[data-theme="glass"] .board-tabs > button { border-radius: 999px; }
+[data-theme="glass"] .bhead button + button::before { display: none; }
+[data-theme="glass"] .bhead button[aria-selected="true"],
+[data-theme="glass"] .cbar button[aria-selected="true"],
+[data-theme="glass"] .cbar button[aria-pressed="true"],
+[data-theme="glass"] .picker-tabs button[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+[data-theme="glass"] .board-tabs { border-bottom: 0; gap: 6px; }
+[data-theme="glass"] .board-tabs > button { height: 34px; border-bottom: 0; }
+[data-theme="glass"] .board-tabs > button[aria-selected="true"] { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+
+/* The ticket. */
+[data-theme="glass"] .tix-types { border-bottom: 0; }
+[data-theme="glass"] .tix-types button { height: 30px; padding: 0 14px; margin-right: 4px; border: 0; border-radius: 999px; }
+[data-theme="glass"] .tix-types button[aria-selected="true"] { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+[data-theme="glass"] .tix-mode { border-radius: 999px; padding: 0 11px; background: rgba(255, 255, 255, 0.07); }
+[data-theme="glass"] .tix-sides.big { padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+[data-theme="glass"] .tix-sides.big button { height: 50px; border-radius: 999px; }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].rise { background: rgba(46, 189, 133, 0.18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(46, 189, 133, 0.45); color: #4fd9a0; }
+[data-theme="glass"] .tix-sides button[aria-pressed="true"].fall { background: rgba(246, 70, 93, 0.18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(246, 70, 93, 0.45); color: #ff6b7e; }
+[data-theme="glass"] .tix-mark,
+[data-theme="glass"] .tix-field { border-radius: 16px; background: rgba(0, 0, 0, 0.22); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+[data-theme="glass"] .tix-field:focus-within { border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.35); }
+[data-theme="glass"] .tix-quick button { border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+[data-theme="glass"] .tix-quick button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+[data-theme="glass"] .tix-go { height: 50px; border-radius: 999px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(0, 0, 0, 0.15); }
+[data-theme="glass"] .tix-go.rise { background: #2ebd85; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 24px rgba(46, 189, 133, 0.22); }
+[data-theme="glass"] .tix-go.fall { background: #f6465d; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 24px rgba(246, 70, 93, 0.22); }
+[data-theme="glass"] .tix-go.plain { background: linear-gradient(180deg, #ffffff, #e2e2ec); }
+[data-theme="glass"] .tix-go:disabled { background: rgba(255, 255, 255, 0.06); color: var(--muted); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+[data-theme="glass"] .tix.pro .tix-rows { border-top-color: rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .tix-range::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; border: 0; background: radial-gradient(circle at 50% 35%, #ffffff, #dcdce8); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 -1px 2px rgba(0, 0, 0, 0.15); }
+[data-theme="glass"] .tix-range::-moz-range-thumb { width: 18px; height: 18px; border: 0; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
+[data-theme="glass"] .tix-switch[aria-checked="true"] { background: #f2f2f2; }
+[data-theme="glass"] .tix-switch[aria-checked="true"]::after { background: #000; }
+
+/* Prediction answers and cards. */
+[data-theme="glass"] .pcard-buy, [data-theme="glass"] .ans-buy { border-radius: 999px; }
+[data-theme="glass"] .ans { border-bottom-color: rgba(255, 255, 255, 0.05); }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].yes { background: #2ebd85; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+[data-theme="glass"] .ans-buy[aria-pressed="true"].no { background: #f6465d; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+[data-theme="glass"] .pcard-foot { border-top-color: rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .updown-coin { border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+[data-theme="glass"] .updown-odds span { border-radius: 999px; }
+
+/* ── Floating layers: the picker, menus, sheets, toasts ─ */
+
+[data-theme="glass"] .picker,
+[data-theme="glass"] .popover,
+[data-theme="glass"] .menu,
+[data-theme="glass"] .sheet,
+[data-theme="glass"] .toast > div {
+  border: 0;
+  background: radial-gradient(140% 60% at 50% -10%, rgba(255, 255, 255, 0.1), transparent 60%), linear-gradient(180deg, #1c1c1f, #0e0e10);
+  box-shadow: var(--glass-edge), 0 30px 90px rgba(0, 0, 0, 0.6);
+  -webkit-backdrop-filter: blur(34px) saturate(180%);
+  backdrop-filter: blur(34px) saturate(180%);
+}
+[data-theme="glass"] .picker { border-radius: 22px; }
+[data-theme="glass"] .picker-search { border: 0; border-radius: 999px; background: rgba(0, 0, 0, 0.28); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .picker-row { margin: 0 6px; border-radius: 12px; }
+[data-theme="glass"] .picker-row:hover, [data-theme="glass"] .picker-row.on { background: rgba(255, 255, 255, 0.07); }
+[data-theme="glass"] .picker-head { border-bottom-color: rgba(255, 255, 255, 0.06); }
+[data-theme="glass"] .overlay { background: rgba(4, 4, 10, 0.4); }
+
+/* Chromium bends what is behind the floating layers at their edges (html.lg-refract is set
+   only there, because Safari and Firefox don't run SVG filters in backdrop-filter). */
+.lg-refract[data-theme="glass"] .top,
+.lg-refract[data-theme="glass"] .picker,
+.lg-refract[data-theme="glass"] .popover,
+.lg-refract[data-theme="glass"] .menu {
+  -webkit-backdrop-filter: url(#lg-refract) blur(14px) saturate(180%);
+  backdrop-filter: url(#lg-refract) blur(14px) saturate(180%);
+}
+
+@media (max-width: 900px) {
+  [data-theme="glass"] .top { margin: 8px 8px 0; height: auto; border-radius: 18px; }
+  [data-theme="glass"] .term.pro { padding-top: 8px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="glass"] { --panel: #101016; --card: #16161e; --card-2: #1c1c25; }
+  [data-theme="glass"] .pane, [data-theme="glass"] .top, [data-theme="glass"] .picker, [data-theme="glass"] .popover, [data-theme="glass"] .menu, [data-theme="glass"] .sheet {
+    background: #121219; -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}
+
+/* Spider black: white is the only accent; colour stays only where money is up or down, quiet. */
+[data-theme="glass"] .lev { background: rgba(255, 255, 255, 0.08); color: var(--text-2); }
+[data-theme="glass"] .story-tag { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+[data-theme="glass"] .nav-badge { background: #f2f2f2; color: #000; }
+[data-theme="glass"] .tix-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
+[data-theme="glass"] .tix-range::-moz-range-track { background: linear-gradient(90deg, #f2f2f2 var(--fill), rgba(255, 255, 255, 0.1) var(--fill)); }
+[data-theme="glass"] .pcard-buy.yes, [data-theme="glass"] .ans-buy.yes { background: var(--rise-soft); color: var(--rise); }
+[data-theme="glass"] .pcard-buy.no, [data-theme="glass"] .ans-buy.no { background: var(--fall-soft); color: var(--fall); }
+[data-theme="glass"] .updown-odds .up, [data-theme="glass"] .updown-odds .down { background: rgba(255, 255, 255, 0.05); }
+[data-theme="glass"] .picker-modes button[aria-selected="true"], [data-theme="glass"] .top-nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.11); }
+[data-theme="glass"] .book2-row i { opacity: 0.1; }
+[data-theme="glass"] .sbar { background: rgba(216, 145, 154, 0.55); }
+[data-theme="glass"] .sbar i { background: rgba(143, 207, 176, 0.75); border-right-color: #000; }
+[data-theme="glass"] ::selection { background: rgba(255, 255, 255, 0.25); }
+
+/* Prediction cards and the board's strip catch more light: they sit straight on the black. */
+[data-theme="glass"] .pcard,
+[data-theme="glass"] .updown-strip {
+  background: radial-gradient(130% 80% at 50% -15%, rgba(255, 255, 255, 0.13), transparent 62%), linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 20px 60px rgba(0, 0, 0, 0.7);
+}
+[data-theme="glass"] .pcard:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 20px 60px rgba(0, 0, 0, 0.7); }
+[data-theme="glass"] .pcard-head img, [data-theme="glass"] .pcard-noimg { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1); }
+[data-theme="glass"] .updown-coin { background: rgba(255, 255, 255, 0.06); }
+
+/* Every other floating layer and drawer: the search, the account menu and sign-in sheet, the
+   trader drawer, the handoff sheet, the colour panel. */
+[data-theme="glass"] .sheet-drawer,
+[data-theme="glass"] .sheet-person,
+[data-theme="glass"] .cpop {
+  border: 0;
+  background: radial-gradient(140% 50% at 50% -10%, rgba(255, 255, 255, 0.1), transparent 60%), linear-gradient(180deg, #1c1c1f, #0c0c0e);
+  box-shadow: var(--glass-edge), 0 30px 90px rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: blur(34px); backdrop-filter: blur(34px);
+}
+[data-theme="glass"] .search-head { border-bottom-color: rgba(255, 255, 255, 0.07); }
+[data-theme="glass"] .search-row[aria-selected="true"], [data-theme="glass"] .search-row:hover,
+[data-theme="glass"] .connect-row:hover, [data-theme="glass"] .menu a:hover, [data-theme="glass"] .menu button:hover { background: rgba(255, 255, 255, 0.07); }
+[data-theme="glass"] .connect-row { border-radius: 14px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+[data-theme="glass"] .search-foot { border-top-color: rgba(255, 255, 255, 0.07); color: var(--faint); }
+[data-theme="glass"] .dchip { border-color: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+[data-theme="glass"] .dchip[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); }
+[data-theme="glass"] .mine-seg button[aria-selected="true"], [data-theme="glass"] .mine-seg button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+
+/* Reading: small labels and secondary text are a step brighter and a touch heavier, so nothing
+   needs squinting on the black. */
+[data-theme="glass"] body { -webkit-font-smoothing: auto; }
+[data-theme="glass"] .term.pro .astat span,
+[data-theme="glass"] .tix-mark span,
+[data-theme="glass"] .tix-field > span,
+[data-theme="glass"] .mfacts-grid span,
+[data-theme="glass"] .picker-head button,
+[data-theme="glass"] .book2-head,
+[data-theme="glass"] .tape-head,
+[data-theme="glass"] .news-label,
+[data-theme="glass"] .cpop-title { color: var(--muted); font-weight: 650; }
+[data-theme="glass"] .tix-rows div,
+[data-theme="glass"] .mfacts-list div,
+[data-theme="glass"] .srow,
+[data-theme="glass"] .bbody .table th { color: var(--muted); }
+[data-theme="glass"] .tix-say,
+[data-theme="glass"] .snote,
+[data-theme="glass"] .book2-note,
+[data-theme="glass"] .pcard-foot { color: var(--muted); }
+[data-theme="glass"] .tix-sides.big button { color: var(--muted); }
+[data-theme="glass"] .tix-sides.big button small { color: var(--faint); }

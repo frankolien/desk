@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BUILDER, EMBER, EMBER_AUTHORITY, FLIGHT, PHOENIX, aboutMarket, close, handlePhoenix, kindOf, marketTraders, open, phoenixRefusal, poolOf, quote, summarizeMarket, weekByMarket } from "../api/_phoenix.mjs";
+import { BUILDER, EMBER, EMBER_AUTHORITY, FLIGHT, PHOENIX, aboutMarket, close, handlePhoenix, kindOf, marketTraders, open, phoenixCycles, phoenixRefusal, poolOf, quote, summarizeMarket, weekByMarket } from "../api/_phoenix.mjs";
 import { compileTransaction } from "../api/_solana-tx.mjs";
 
 const OWNER = "9VvSdwH2HaHgjMfwkXRU8AvY1Ax9FzHShtRfbrP3zx8K";
@@ -187,4 +187,12 @@ test("a market's traders are built once in the background, then read from what w
   const read = await marketTraders({ store, symbol: "SOL", background: () => {} });
   assert.deepEqual([read.building, read.traders.length, read.basis.traders], [false, 1, 70]);
   assert.deepEqual((await marketTraders({ store, symbol: "TSLA", background: () => {} })).traders, []);
+});
+
+test("Phoenix fills become positions per market and sub-account: from flat back to flat, a flip closing one and opening the next", () => {
+  const f = (at, before, after, quote, pnl = "0", subaccountIndex = 0, marketSymbol = "SOL") => ({ marketSymbol, subaccountIndex, timestamp: new Date(at * 1000).toISOString(), baseLotsBefore: String(before), baseLotsAfter: String(after), virtualQuoteLotsDelta: String(quote), price: "100", realizedPnl: pnl, fees: "1", signature: `s${at}` });
+  const { closed, open } = phoenixCycles([f(30, 15, -5, 2000, "40"), f(10, 0, 10, -1000), f(20, 10, 15, -500), f(15, 0, 3, -300, "0", 2)]);
+  assert.deepEqual(closed.map((c) => [c.side, c.openedAt, c.closedAt, c.pnl]), [["long", 10_000, 30_000, 37]]);
+  assert.deepEqual(closed[0].fills.map((x) => [x.label, x.side, x.usd]), [["Opened", "buy", 1000], ["Added", "buy", 500], ["Closed", "sell", 1500]]);
+  assert.deepEqual(open.map((c) => [c.market, c.subaccount, c.side, c.fills[0].usd]).sort(), [["SOL", 0, "short", 500], ["SOL", 2, "long", 300]]);
 });

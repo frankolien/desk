@@ -110,6 +110,7 @@ struct TradingShell: View {
         .onChange(of: tab) { _, _ in Haptics.selection() }
         .onChange(of: TokenOpenRequest.shared.pending) { _, target in if target != nil { tab = .search } }
         .onChange(of: MarketOpenRequest.shared.pending) { _, symbol in if symbol != nil { tab = .perps } }
+        .onChange(of: FeedOpenRequest.shared.pending, initial: true) { _, owner in if owner != nil { tab = .signals } }
         .sheet(isPresented: $showsAccount) {
             AccountScreen(model: model)
                 .presentationDetents([.large])
@@ -160,6 +161,7 @@ struct TradingShell: View {
         }
         .sheet(isPresented: $showsSetup) { AddFundsSheet(model: model) }
         .task { market.start() }
+        .task(id: model.address) { await TrackedSync.restore(model: model) }
         .modifier(SocialShellLinks(model: model) { closeSheets() })
         .task {
             // A bank transfer lands on its own time: followed here so it shows up with Add funds closed.

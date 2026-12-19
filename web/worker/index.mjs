@@ -156,9 +156,12 @@ async function scanAlerts() {
   const round = body.rounds?.[0];
   const sent = round?.sent ?? 0;
   if (sent) {
-    const parts = { wallets: round.wallets?.sent ?? 0, prices: round.prices?.sent ?? 0, receipts: round.receipts?.sent ?? 0 };
-    const traders = sent - parts.wallets - parts.prices - parts.receipts;
-    console.log(`worker: scan sent ${sent} (traders ${traders}, wallets ${parts.wallets}, prices ${parts.prices}, receipts ${parts.receipts})`);
+    const parts = {
+      wallets: round.wallets?.sent ?? 0, prices: round.prices?.sent ?? 0, receipts: round.receipts?.sent ?? 0,
+      perps: round.perps?.sent ?? 0, feed: round.feed?.sent ?? 0,
+    };
+    const traders = sent - Object.values(parts).reduce((sum, count) => sum + count, 0);
+    console.log(`worker: scan sent ${sent} (traders ${traders}, wallets ${parts.wallets}, prices ${parts.prices}, receipts ${parts.receipts}, perps ${parts.perps}, feed ${parts.feed})`);
   }
   if (round?.errors?.length) console.error(`worker: scan skipped ${round.errors.join("; ")}`);
 }

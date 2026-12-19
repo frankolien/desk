@@ -6,7 +6,7 @@ import { handleTraders, TRADER_VIEWS } from "./_traders-global.mjs";
 import { handlePerps } from "./_jupiter-perps.mjs";
 import { handlePhoenix } from "./_phoenix.mjs";
 import { handlePerpsAll } from "./_perps-all.mjs";
-import { filter, headlines } from "./_news.mjs";
+import { eventNews, filter, headlines } from "./_news.mjs";
 import { handlePredictions } from "./_predictions.mjs";
 import { handleUsage } from "./_usage.mjs";
 import { handleSolanaTokens } from "./_solana-tokens.mjs";
@@ -68,6 +68,17 @@ export default async function handler(req, res) {
   if (TRADER_VIEWS.includes(req.query.view)) return handleTraders(req, res);
   if (["board", "board-event", "board-top", "board-leaders", "board-trader", "pulse", "kol-leaders"].includes(req.query.view)) return handleBoard(req, res);
   if (req.query.view === "usage") return handleUsage(req, res);
+  if (req.query.view === "event-news") {
+    try {
+      const title = String(req.query.q ?? "").slice(0, 200);
+      const answers = String(req.query.terms ?? "").split("|").map((t) => t.slice(0, 60)).filter(Boolean).slice(0, 12);
+      const items = title ? await eventNews({ store: redisStore(), category: String(req.query.category ?? "world"), title, answers }) : [];
+      res.setHeader("Cache-Control", "public, s-maxage=600, stale-while-revalidate=1800");
+      return res.status(200).json({ observedAt: Date.now(), items });
+    } catch {
+      return res.status(502).json({ error: "News could not be read right now." });
+    }
+  }
   if (req.query.view === "news") {
     try {
       const items = filter(await headlines({ store: redisStore() }), req.query.symbols);
